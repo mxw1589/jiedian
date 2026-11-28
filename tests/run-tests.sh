@@ -2,8 +2,24 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 js_tmp=""
-cleanup() { [ -z "$js_tmp" ] || rm -f "$js_tmp"; }
+exec_tmpdir=""
+cleanup() {
+  [ -z "$js_tmp" ] || rm -f "$js_tmp"
+  [ -z "$exec_tmpdir" ] || rm -rf "$exec_tmpdir"
+}
 trap cleanup EXIT HUP INT TERM
+probe_dir="${TMPDIR:-/tmp}"
+probe_file="$probe_dir/.jiedian-exec-probe-$$"
+if ( : > "$probe_file" && chmod 0700 "$probe_file" && "$probe_file" ) 2>/dev/null; then
+  rm -f "$probe_file"
+else
+  rm -f "$probe_file" 2>/dev/null || true
+  exec_tmpdir="$ROOT/.jiedian-test-tmp-$$"
+  mkdir -p "$exec_tmpdir"
+  chmod 0700 "$exec_tmpdir"
+  TMPDIR="$exec_tmpdir"
+  export TMPDIR
+fi
 sh -n "$ROOT/sb-manager-debian-alpine.sh"
 echo "PASS: POSIX sh syntax"
 if command -v busybox >/dev/null 2>&1; then

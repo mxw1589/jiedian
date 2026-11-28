@@ -445,6 +445,15 @@ domain_belongs_to_zone() {
     esac
 }
 
+cert_matches_domain() {
+    [ -n "${1:-}" ] && [ -r "$1" ] && [ -n "${2:-}" ] || return 1
+    cert_host_out=$(openssl x509 -in "$1" -noout -checkhost "$2" 2>/dev/null) || return 1
+    case "$cert_host_out" in
+        *'does match certificate'*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 valid_host() {
     v=$1
     [ -n "$v" ] || return 1
@@ -899,7 +908,7 @@ debian_core_is_installed() {
 install_debian_core_package() {
     core_preinstalled=0
     if debian_core_is_installed; then core_preinstalled=1; fi
-    DEBIAN_FRONTEND=noninteractive apt-get install -y sing-box || return 1
+    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y sing-box || return 1
     if [ "$core_preinstalled" = 0 ]; then mark_managed_core apt-core; fi
 }
 
@@ -989,7 +998,7 @@ install_dependencies_and_core() {
         OS_FAMILY=debian
         msg '检测到 Debian，安装系统依赖……'
         apt-get update
-        DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl jq openssl iproute2 procps kmod
+        DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y ca-certificates curl jq openssl iproute2 procps kmod
     else
         err '仅支持 Debian 和 Alpine Linux。'
     fi
@@ -1125,7 +1134,8 @@ domain=$(jq -r '.tls_domain // ""' "$STATE" 2>/dev/null) || exit 0
 cert=$(jq -r '.cert_file // "/etc/sing-box/cert/fullchain.pem"' "$STATE" 2>/dev/null) || exit 0
 key=$(jq -r '.key_file // "/etc/sing-box/cert/privkey.pem"' "$STATE" 2>/dev/null) || exit 0
 [ -n "$domain" ] && [ -r "$cert" ] && [ -r "$key" ] || exit 0
-openssl x509 -in "$cert" -noout -checkhost "$domain" >/dev/null 2>&1 || exit 0
+host_check=$(openssl x509 -in "$cert" -noout -checkhost "$domain" 2>/dev/null) || exit 0
+case "$host_check" in *'does match certificate'*) ;; *) exit 0 ;; esac
 openssl x509 -in "$cert" -noout -checkend 0 >/dev/null 2>&1 || exit 0
 cert_pub=$(openssl x509 -in "$cert" -pubkey -noout 2>/dev/null) || exit 0
 key_pub=$(openssl pkey -in "$key" -pubout 2>/dev/null) || exit 0
@@ -1187,7 +1197,7 @@ start_cron() {
             rc-service crond start >/dev/null 2>&1 || true
         fi
     else
-        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends cron
+        DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-install-recommends cron
         if [ "$SERVICE_KIND" = systemd ]; then
             systemctl enable --now cron >/dev/null 2>&1 || warn 'cron 服务未能自动启动；请检查系统服务状态。'
         elif [ "$SERVICE_KIND" = openrc ]; then
@@ -1274,7 +1284,7 @@ acme_install_from_system_package() {
             return 1
         fi
         msg 'GitHub 源码不可用，尝试 Debian/Ubuntu 官方 APT 软件源安装 acme.sh……'
-        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends acme.sh || return 1
+        DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-install-recommends acme.sh || return 1
     else
         return 1
     fi
@@ -1449,7 +1459,7 @@ issue_cloudflare_cert() {
                     restore_acme_cf_credentials || true
                     return 1
                 fi
-                if ! openssl x509 -in "$acme_internal_cert" -noout -checkhost "$domain" >/dev/null 2>&1 ||
+                if ! cert_matches_domain "$acme_internal_cert" "$domain" ||
                    ! openssl x509 -in "$acme_internal_cert" -noout -checkend 0 >/dev/null 2>&1; then
                     warn 'acme.sh 现有证书不匹配当前域名或已经过期，拒绝安装。'
                     restore_acme_cf_credentials || true
@@ -1523,7 +1533,7 @@ issue_http_cert() {
         if [ "$OS_FAMILY" = alpine ]; then
             apk add --no-cache socat || return 1
         else
-            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends socat || return 1
+            DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-install-recommends socat || return 1
         fi
     fi
     install_acme '' || { warn 'acme.sh 安装或检查失败。'; return 1; }
@@ -1598,7 +1608,11 @@ check_cert_pair() {
     [ -r "$key" ] || { warn "私钥文件不可读：$key"; return 1; }
     openssl x509 -in "$cert" -noout >/dev/null 2>&1 || { warn '证书 PEM 格式无效。'; return 1; }
     openssl pkey -in "$key" -noout >/dev/null 2>&1 || { warn '私钥 PEM 格式无效或带有不受支持的口令。'; return 1; }
-    openssl x509 -in "$cert" -noout -checkhost "$domain" >/dev/null 2>&1 || { warn "证书不包含域名 $domain。"; return 1; }
+    cert_host_out=$(openssl x509 -in "$cert" -noout -checkhost "$domain" 2>/dev/null) || { warn "证书不包含域名 $domain。"; return 1; }
+    case "$cert_host_out" in
+        *'does match certificate'*) ;;
+        *) warn "证书不包含域名 $domain。"; return 1 ;;
+    esac
     openssl x509 -in "$cert" -noout -checkend 0 >/dev/null 2>&1 || { warn "证书已过期：$domain。"; return 1; }
     cert_pub=$(openssl x509 -in "$cert" -pubkey -noout 2>/dev/null) || { warn '无法读取证书公钥。'; return 1; }
     key_pub=$(openssl pkey -in "$key" -pubout 2>/dev/null) || { warn '无法读取私钥对应的公钥。'; return 1; }
@@ -3624,7 +3638,7 @@ install_web_config() {
     [ -n "$web_cfg" ] && [ -s "$web_cfg" ] || err '请提供网页生成的 JSON 配置文件。'
     if ! command -v jq >/dev/null 2>&1; then
         if [ -f /etc/alpine-release ]; then apk add --no-cache jq curl openssl ca-certificates
-        elif [ -f /etc/debian_version ]; then apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y jq curl openssl ca-certificates
+        elif [ -f /etc/debian_version ]; then apt-get update && DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y jq curl openssl ca-certificates
         else err '网页配置安装仅支持 Debian/Ubuntu 和 Alpine。'; fi
     fi
     jq -e '
@@ -3792,7 +3806,7 @@ change_tls_sni() {
             return 0
         fi
     else
-        if ! openssl x509 -in "$CERT_FILE" -noout -checkhost "$TLS_DOMAIN" >/dev/null 2>&1; then
+        if ! cert_matches_domain "$CERT_FILE" "$TLS_DOMAIN"; then
             TLS_DOMAIN=$old_domain
             WS_HOST=$old_ws_host
             rm -rf "$backup_dir"
@@ -4830,7 +4844,7 @@ uninstall_manager() {
         rm -f /etc/init.d/sing-box "/etc/init.d/$CLOUDFLARED_SERVICE"
     elif [ -f /etc/debian_version ]; then
         if [ -f "$APP_DIR/managed-apt-core" ] && debian_core_is_installed; then
-            DEBIAN_FRONTEND=noninteractive apt-get purge -y sing-box || warn 'sing-box apt 软件包卸载失败，请手动执行 apt-get purge sing-box。'
+            DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get purge -y sing-box || warn 'sing-box apt 软件包卸载失败，请手动执行 apt-get purge sing-box。'
         fi
         rm -f /etc/systemd/system/sing-box.service "/etc/systemd/system/$CLOUDFLARED_SERVICE.service"
         rm -f /etc/init.d/sing-box "/etc/init.d/$CLOUDFLARED_SERVICE"
@@ -4868,7 +4882,7 @@ diagnose_naive() {
     [ -s "$CERT_FILE" ] || { warn "证书文件不存在：$CERT_FILE"; return 1; }
     [ -s "$KEY_FILE" ] || { warn "私钥文件不存在：$KEY_FILE"; return 1; }
 
-    if ! openssl x509 -in "$CERT_FILE" -noout -checkhost "$TLS_DOMAIN" >/dev/null 2>&1; then
+    if ! cert_matches_domain "$CERT_FILE" "$TLS_DOMAIN"; then
         warn "证书不包含 TLS 域名 $TLS_DOMAIN。"
         return 1
     fi
@@ -5047,7 +5061,7 @@ main() {
             apk add --no-cache kmod >/dev/null
         elif [ -f /etc/debian_version ]; then
             OS_FAMILY=debian
-            DEBIAN_FRONTEND=noninteractive apt-get install -y procps kmod >/dev/null
+            DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y procps kmod >/dev/null
         else
             err '仅支持 Debian 和 Alpine Linux。'
         fi

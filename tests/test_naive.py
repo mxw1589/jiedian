@@ -19,7 +19,7 @@ assert 'naive+https://${NAIVE_USERNAME}:${NAIVE_PASSWORD}@${origin6_uri}:${NAIVE
 assert 'udp_over_tcp:{enabled:true,version:2}' in SOURCE
 assert 'quic:false' in SOURCE
 assert 'naive-client-uot.json' in SOURCE
-assert 'openssl x509 -in "$CERT_FILE" -noout -checkhost "$TLS_DOMAIN"' in SOURCE
+assert 'cert_matches_domain "$CERT_FILE" "$TLS_DOMAIN"' in SOURCE and "does match certificate" in SOURCE
 assert 'openssl x509 -in "$CERT_FILE" -noout -checkend 604800' in SOURCE
 assert 'openssl pkey -in "$KEY_FILE" -pubout' in SOURCE
 assert 'ALPN protocol: h2' in SOURCE
