@@ -2068,20 +2068,39 @@ build_config() {
         warn '无法生成 sing-box 配置；原配置未更改。'
         return 1
     }
-    # Apply optional Cloudflare WARP SOCKS proxy routing and custom domain suffix rules.
+    # Optional Cloudflare WARP local-proxy routing.
+    # Keep the VPS default route untouched: only TCP connections matching
+    # explicitly configured domains may use the local SOCKS5 proxy.
     if [ -n "${WARP_STATE_FILE:-}" ] && [ -s "$WARP_STATE_FILE" ] && command -v jq >/dev/null 2>&1; then
         warp_enabled=$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null || printf false)
-        if [ "$warp_enabled" = true ]; then
-            if ! jq --argjson port "$WARP_PROXY_PORT" '
-                .outbounds += [{type:"socks",tag:"warp-proxy",server:"127.0.0.1",server_port:$port}]
-                | .route = (.route // {})
-                | .route.rules = ([.route.rules[]?] + [{domain_suffix:(input.domain_suffixes // []),outbound:"warp-proxy"}] | map(select((.domain_suffix // [])|length>0)))
-            ' "$tmp" "$WARP_STATE_FILE" > "$tmp.warp"; then
-                rm -f "$tmp" "$tmp.warp"
-                warn '无法应用 WARP 域名分流配置；原配置未更改。'
-                return 1
+        warp_suffix_count=$(jq -r '(.domain_suffixes // []) | if type == "array" then length else 0 end' "$WARP_STATE_FILE" 2>/dev/null || printf 0)
+        if [ "$warp_enabled" = true ] && [ "$warp_suffix_count" -gt 0 ]; then
+            if ! command -v warp_proxy_healthcheck >/dev/null 2>&1 || ! warp_proxy_healthcheck; then
+                warn 'WARP SOCKS5 健康检查失败；本次配置将对所有域名使用原有 direct 出站，避免把流量送入失效代理。'
+            else
+                if ! jq --argjson port "$WARP_PROXY_PORT" --slurpfile warp_state "$WARP_STATE_FILE" '
+                    ($warp_state[0].domain_suffixes // []) as $suffixes
+                    | .outbounds = ((.outbounds // []) | map(select(.tag != "warp-proxy")) + [
+                        {type:"socks",tag:"warp-proxy",server:"127.0.0.1",server_port:$port}
+                      ])
+                    | .route = (.route // {})
+                    | .route.final = (if ((.route.final // "") == "") then "direct" else .route.final end)
+                    | .route.rules = ((.route.rules // []) | map(select(.outbound != "warp-proxy")) + [
+                        {
+                          network:["tcp"],
+                          domain:$suffixes,
+                          domain_suffix:([$suffixes[] | "." + .]),
+                          action:"route",
+                          outbound:"warp-proxy"
+                        }
+                      ])
+                ' "$tmp" > "$tmp.warp"; then
+                    rm -f "$tmp" "$tmp.warp"
+                    warn '无法生成安全的 WARP 分流配置；原配置未更改。'
+                    return 1
+                fi
+                mv -f "$tmp.warp" "$tmp" || { rm -f "$tmp" "$tmp.warp"; return 1; }
             fi
-            mv -f "$tmp.warp" "$tmp" || { rm -f "$tmp"; return 1; }
         fi
     fi
 
@@ -4990,10 +5009,87 @@ diagnose_naive() {
 }
 
 
+warp_settings_is_proxy() {
+    settings_text=$1
+    printf '%s\n' "$settings_text" | grep -Eiq 'WarpProxy|Mode:[[:space:]]*proxy|Service mode:[[:space:]]*proxy' &&
+        printf '%s\n' "$settings_text" | grep -Eq "(^|[^0-9])${WARP_PROXY_PORT}([^0-9]|$)"
+}
+
+warp_proxy_healthcheck() {
+    command -v curl >/dev/null 2>&1 || return 1
+    warp_trace=$(curl -fsS --connect-timeout 5 --max-time 15 \
+        --socks5-hostname "127.0.0.1:${WARP_PROXY_PORT}" \
+        'https://www.cloudflare.com/cdn-cgi/trace' 2>/dev/null) || return 1
+    printf '%s\n' "$warp_trace" | grep -Eq '^warp=(on|plus)$'
+}
+
+warp_configure_proxy_mode() {
+    need_root
+    command -v warp-cli >/dev/null 2>&1 || { warn '未安装 Cloudflare WARP 客户端。'; return 1; }
+
+    # Disconnect first so a previous full-tunnel mode cannot replace the VPS
+    # default route. Local proxy mode must be configured and verified before
+    # any subsequent connect command is allowed.
+    warp-cli disconnect >/dev/null 2>&1 || true
+
+    # Cloudflare Local Proxy mode requires MASQUE; WireGuard is not supported.
+    if ! warp-cli tunnel protocol set MASQUE >/dev/null 2>&1; then
+        warp_settings=$(warp-cli settings 2>&1 || true)
+        if ! printf '%s\n' "$warp_settings" | grep -Eiq 'MASQUE'; then
+            warn '无法将 WARP 隧道协议设为 MASQUE。为防止全局 WARP 接管 VPS 默认路由，已停止连接。请升级 Cloudflare WARP 客户端后重试。'
+            return 1
+        fi
+    fi
+
+    warp-cli mode proxy || { warn '设置 WARP Local Proxy 模式失败；没有执行 connect，VPS 默认路由不会被本脚本切换。'; return 1; }
+    warp-cli proxy port "$WARP_PROXY_PORT" || { warn '设置 WARP SOCKS5 代理端口失败；没有执行 connect。'; return 1; }
+
+    warp_settings=$(warp-cli settings 2>&1 || true)
+    if ! warp_settings_is_proxy "$warp_settings"; then
+        warn "WARP 设置未能确认 Local Proxy / WarpProxy 模式和端口 $WARP_PROXY_PORT；为避免全局隧道导致断网，已停止连接。"
+        printf '%s\n' "$warp_settings"
+        return 1
+    fi
+    return 0
+}
+
+warp_connect_and_verify() {
+    warp_configure_proxy_mode || return 1
+    warp-cli connect || { warn 'WARP connect 命令失败。'; return 1; }
+
+    warp_attempt=0
+    while [ "$warp_attempt" -lt 15 ]; do
+        if warp_proxy_healthcheck; then
+            msg "WARP Local Proxy 检查通过：127.0.0.1:$WARP_PROXY_PORT，Cloudflare trace 返回 warp=on/plus。"
+            return 0
+        fi
+        sleep 2
+        warp_attempt=$((warp_attempt + 1))
+    done
+
+    warn 'WARP 已执行 connect，但 SOCKS5 连通性检查失败。不会启用 sing-box 分流；正在断开 WARP 以避免误用全局隧道。'
+    warp-cli disconnect >/dev/null 2>&1 || true
+    if [ -s "$WARP_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null)" = true ]; then
+        warn '检测到已有 WARP 分流处于启用状态；正在关闭分流并恢复 direct 出站。'
+        warp_disable_routing || warn '自动关闭分流失败，请执行：sb-manager warp recover'
+    fi
+    return 1
+}
+
 warp_status() {
     if command -v warp-cli >/dev/null 2>&1; then
         warp-cli status 2>&1 || true
-        warp-cli settings 2>&1 || true
+        warp_settings=$(warp-cli settings 2>&1 || true)
+        printf '%s\n' "$warp_settings"
+        if warp_settings_is_proxy "$warp_settings"; then
+            if warp_proxy_healthcheck; then
+                msg "WARP SOCKS5 代理可用：127.0.0.1:$WARP_PROXY_PORT。"
+            else
+                warn "WARP 显示代理模式，但 127.0.0.1:$WARP_PROXY_PORT 健康检查失败。"
+            fi
+        else
+            warn '当前不是已确认的 WARP Local Proxy 模式；不要直接执行 warp-cli connect，否则可能切换为全局隧道。'
+        fi
     else
         printf '%s\n' 'Cloudflare WARP 客户端未安装。'
     fi
@@ -5010,36 +5106,93 @@ warp_install() {
         return 1
     fi
     [ -f /etc/debian_version ] || { warn 'WARP 自动安装仅支持 Debian/Ubuntu。'; return 1; }
-    command -v curl >/dev/null 2>&1 || { apt-get update && apt-get install -y curl gpg; }
+    command -v curl >/dev/null 2>&1 || { apt-get update && apt-get install -y curl; }
+    command -v gpg >/dev/null 2>&1 || { apt-get update && apt-get install -y gpg; }
     install -d -m 0755 /usr/share/keyrings
     curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --dearmor --yes -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg || return 1
     printf '%s\n' "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(. /etc/os-release && printf '%s' "$VERSION_CODENAME") main" > /etc/apt/sources.list.d/cloudflare-client.list
-    apt-get update
-    DEBIAN_FRONTEND=noninteractive apt-get install -y cloudflare-warp
+    apt-get update || return 1
+    DEBIAN_FRONTEND=noninteractive apt-get install -y cloudflare-warp || return 1
     command -v warp-cli >/dev/null 2>&1 || return 1
-    warp-cli --accept-tos registration new || true
-    warp-cli mode proxy || true
-    warp-cli proxy port "$WARP_PROXY_PORT" || true
-    warp-cli connect
-    msg 'WARP 客户端已安装并尝试连接。请运行 sb-manager warp status 检查连接状态。'
+
+    if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl enable --now warp-svc.service || { warn '无法启动 warp-svc.service。'; return 1; }
+    elif command -v service >/dev/null 2>&1; then
+        service warp-svc start || { warn '无法启动 warp-svc 服务。'; return 1; }
+    else
+        warn '未找到可用的服务管理器，无法启动 warp-svc。'
+        return 1
+    fi
+
+    if ! warp-cli registration show >/dev/null 2>&1; then
+        warp-cli --accept-tos registration new || { warn 'WARP 注册失败。'; return 1; }
+    fi
+
+    # Never connect until Local Proxy mode, MASQUE and its port are verified.
+    warp_connect_and_verify || return 1
+    if [ -s "$WARP_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null)" = true ]; then
+        build_config || return 1
+    fi
+    msg 'WARP 安装和 Local Proxy 连通性检查完成。VPS 默认路由保持直连。'
 }
 
 warp_enable_routing() {
     need_root
     command -v warp-cli >/dev/null 2>&1 || { warn '请先安装 Cloudflare WARP：sb-manager warp install'; return 1; }
-    install -d -m 0700 "$APP_DIR"
-    if [ -s "$WARP_STATE_FILE" ]; then
-        jq '.enabled=true' "$WARP_STATE_FILE" > "$WARP_STATE_FILE.tmp" && mv "$WARP_STATE_FILE.tmp" "$WARP_STATE_FILE"
-    else
-        printf '%s\n' '{"enabled":true,"domain_suffixes":[]}' > "$WARP_STATE_FILE"
-        chmod 0600 "$WARP_STATE_FILE"
+    [ -s "$WARP_STATE_FILE" ] || { warn '请先添加域名后缀，例如：sb-manager domain add example.com'; return 1; }
+    jq -e '(.domain_suffixes // []) | type == "array" and length > 0' "$WARP_STATE_FILE" >/dev/null 2>&1 ||
+        { warn '没有可用的域名后缀规则。请先执行 sb-manager domain add example.com。'; return 1; }
+
+    # Verify the actual SOCKS5 proxy before writing an enabled route.
+    warp_connect_and_verify || { warn 'WARP 代理不可用，未启用域名分流；原 sing-box 配置保持不变。'; return 1; }
+
+    warp_state_backup="$WARP_STATE_FILE.rollback.$$"
+    cp -p "$WARP_STATE_FILE" "$warp_state_backup" || { warn '无法备份 WARP 分流状态。'; return 1; }
+    warp_state_tmp="$WARP_STATE_FILE.tmp.$$"
+    if ! jq '.enabled=true' "$WARP_STATE_FILE" > "$warp_state_tmp" ||
+        ! chmod 0600 "$warp_state_tmp" ||
+        ! mv -f "$warp_state_tmp" "$WARP_STATE_FILE"; then
+        rm -f "$warp_state_tmp"
+        cp -p "$warp_state_backup" "$WARP_STATE_FILE"
+        rm -f "$warp_state_backup"
+        warn '无法保存 WARP 分流状态；原配置未更改。'
+        return 1
     fi
-    warp-cli mode proxy || return 1
-    warp-cli proxy port "$WARP_PROXY_PORT" || return 1
-    warp-cli connect || return 1
-    build_config || { warn 'WARP 分流已保存，但 sing-box 配置未能应用。'; return 1; }
-    service_restart || return 1
-    msg "WARP SOCKS 代理已启用，监听 127.0.0.1:$WARP_PROXY_PORT。"
+
+    if ! build_config || ! jq -e '.route.rules[]? | select(.outbound == "warp-proxy" and .action == "route" and .network == ["tcp"])' "$CONFIG_FILE" >/dev/null 2>&1; then
+        cp -p "$warp_state_backup" "$WARP_STATE_FILE"
+        rm -f "$warp_state_backup"
+        build_config >/dev/null 2>&1 || true
+        warn 'WARP 分流配置未能安全应用，已恢复 direct 出站和原分流状态。'
+        return 1
+    fi
+    rm -f "$warp_state_backup"
+    msg "已启用 TCP 域名后缀 WARP 分流；UDP、DNS 和未匹配域名继续使用原有直连路径。"
+}
+
+warp_disable_routing() {
+    need_root
+    [ -s "$WARP_STATE_FILE" ] || { msg 'WARP 分流尚未配置。'; return 0; }
+    warp_state_backup="$WARP_STATE_FILE.rollback.$$"
+    cp -p "$WARP_STATE_FILE" "$warp_state_backup" || { warn '无法备份 WARP 分流状态。'; return 1; }
+    warp_state_tmp="$WARP_STATE_FILE.tmp.$$"
+    if ! jq '.enabled=false' "$WARP_STATE_FILE" > "$warp_state_tmp" ||
+        ! chmod 0600 "$warp_state_tmp" ||
+        ! mv -f "$warp_state_tmp" "$WARP_STATE_FILE"; then
+        rm -f "$warp_state_tmp"
+        cp -p "$warp_state_backup" "$WARP_STATE_FILE"
+        rm -f "$warp_state_backup"
+        warn '无法关闭 WARP 分流状态。'
+        return 1
+    fi
+    if ! build_config; then
+        cp -p "$warp_state_backup" "$WARP_STATE_FILE"
+        rm -f "$warp_state_backup"
+        warn '关闭 WARP 分流失败，已恢复原状态和配置。'
+        return 1
+    fi
+    rm -f "$warp_state_backup"
+    msg '已关闭 sing-box 的 WARP 域名分流；所有流量恢复原有直连规则。WARP 客户端仍保持连接。'
 }
 
 domain_suffix_command() {
@@ -5047,47 +5200,101 @@ domain_suffix_command() {
     action=${1:-list}
     suffix=${2:-}
     install -d -m 0700 "$APP_DIR"
+
+    if [ "$action" = list ]; then
+        [ -s "$WARP_STATE_FILE" ] && jq -r '.domain_suffixes[]? // empty' "$WARP_STATE_FILE" || true
+        return 0
+    fi
+
     [ -s "$WARP_STATE_FILE" ] || printf '%s\n' '{"enabled":false,"domain_suffixes":[]}' > "$WARP_STATE_FILE"
-    chmod 0600 "$WARP_STATE_FILE"
+    jq -e 'type == "object" and ((.domain_suffixes // []) | type == "array")' "$WARP_STATE_FILE" >/dev/null 2>&1 ||
+        { warn 'WARP 分流状态文件格式无效；为保护现有配置，停止修改。'; return 1; }
+
     case "$action" in
-        list)
-            jq -r '.domain_suffixes[]? // empty' "$WARP_STATE_FILE"
-            ;;
         add)
             [ -n "$suffix" ] || err '用法：sb-manager domain add example.com'
             suffix=$(printf '%s' "$suffix" | tr '[:upper:]' '[:lower:]')
-            printf '%s\n' "$suffix" | awk -F. 'NF > 0 { for (i=1; i<=NF; i++) if ($i !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/ || length($i)>63) exit 1; if (length($0)>253) exit 1; exit 0 } END { if (NF==0) exit 1 }' || err '域名后缀格式无效；请使用 example.com 这种不带通配符的域名后缀。'
-            jq --arg s "$suffix" '.domain_suffixes=((.domain_suffixes // []) + [$s] | unique)' "$WARP_STATE_FILE" > "$WARP_STATE_FILE.tmp"
-            mv "$WARP_STATE_FILE.tmp" "$WARP_STATE_FILE"
-            msg "已添加域名后缀：$suffix"
+            printf '%s\n' "$suffix" | awk -F. 'NF > 0 { for (i=1; i<=NF; i++) if ($i !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/ || length($i)>63) exit 1; if (length($0)>253) exit 1; exit 0 } END { if (NF==0) exit 1 }' ||
+                err '域名后缀格式无效；请使用 example.com 这种不带通配符的域名后缀。'
+            if [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE")" = true ] && ! warp_proxy_healthcheck; then
+                warn 'WARP 代理当前不可用；未添加规则，避免新域名被路由到失效代理。'
+                return 1
+            fi
             ;;
         remove|del|delete)
             [ -n "$suffix" ] || err '用法：sb-manager domain remove example.com'
-            jq --arg s "$suffix" '.domain_suffixes=((.domain_suffixes // []) | map(select(. != $s)))' "$WARP_STATE_FILE" > "$WARP_STATE_FILE.tmp"
-            mv "$WARP_STATE_FILE.tmp" "$WARP_STATE_FILE"
-            msg "已删除域名后缀：$suffix"
             ;;
         clear)
-            jq '.domain_suffixes=[]' "$WARP_STATE_FILE" > "$WARP_STATE_FILE.tmp"
-            mv "$WARP_STATE_FILE.tmp" "$WARP_STATE_FILE"
-            msg '已清空自定义域名后缀。'
             ;;
         *)
             err '用法：sb-manager domain {list|add|remove|clear} [domain-suffix]'
             ;;
     esac
-    if [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE")" = true ]; then
-        build_config && service_restart || warn '规则已保存，但配置重载失败；请检查 sing-box 日志。'
+
+    warp_state_backup="$WARP_STATE_FILE.rollback.$$"
+    cp -p "$WARP_STATE_FILE" "$warp_state_backup" || { warn '无法备份 WARP 分流状态。'; return 1; }
+    warp_state_tmp="$WARP_STATE_FILE.tmp.$$"
+    case "$action" in
+        add)
+            jq --arg s "$suffix" '.domain_suffixes=((.domain_suffixes // []) + [$s] | unique)' "$WARP_STATE_FILE" > "$warp_state_tmp" || {
+                rm -f "$warp_state_tmp" "$warp_state_backup"; return 1;
+            }
+            ;;
+        remove|del|delete)
+            jq --arg s "$suffix" '.domain_suffixes=((.domain_suffixes // []) | map(select(. != $s)))' "$WARP_STATE_FILE" > "$warp_state_tmp" || {
+                rm -f "$warp_state_tmp" "$warp_state_backup"; return 1;
+            }
+            ;;
+        clear)
+            jq '.domain_suffixes=[]' "$WARP_STATE_FILE" > "$warp_state_tmp" || {
+                rm -f "$warp_state_tmp" "$warp_state_backup"; return 1;
+            }
+            ;;
+    esac
+    if ! chmod 0600 "$warp_state_tmp" || ! mv -f "$warp_state_tmp" "$WARP_STATE_FILE"; then
+        rm -f "$warp_state_tmp"
+        cp -p "$warp_state_backup" "$WARP_STATE_FILE"
+        rm -f "$warp_state_backup"
+        warn '无法保存域名后缀规则。'
+        return 1
     fi
+
+    if [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE")" = true ]; then
+        if ! build_config; then
+            cp -p "$warp_state_backup" "$WARP_STATE_FILE"
+            rm -f "$warp_state_backup"
+            warn '域名规则应用失败，已恢复原规则和 sing-box 配置。'
+            return 1
+        fi
+        if [ "$action" = add ] && ! jq -e '.route.rules[]? | select(.outbound == "warp-proxy" and .action == "route" and .network == ["tcp"])' "$CONFIG_FILE" >/dev/null 2>&1; then
+            cp -p "$warp_state_backup" "$WARP_STATE_FILE"
+            rm -f "$warp_state_backup"
+            build_config >/dev/null 2>&1 || true
+            warn 'WARP 路由未能通过健康检查，已撤销本次域名规则修改。'
+            return 1
+        fi
+    fi
+    rm -f "$warp_state_backup"
+
+    case "$action" in
+        add) msg "已添加域名后缀：$suffix" ;;
+        remove|del|delete) msg "已删除域名后缀：$suffix" ;;
+        clear) msg '已清空自定义域名后缀。' ;;
+    esac
 }
 
-warp_disable_routing() {
+warp_recover() {
     need_root
-    [ -s "$WARP_STATE_FILE" ] || return 0
-    jq '.enabled=false' "$WARP_STATE_FILE" > "$WARP_STATE_FILE.tmp" && mv "$WARP_STATE_FILE.tmp" "$WARP_STATE_FILE" || return 1
-    build_config || return 1
-    service_restart || return 1
-    msg '已关闭 sing-box 的 WARP 域名分流；WARP 客户端本身仍保持当前连接状态。'
+    # Disconnect first: if an older/failed setup left WARP in full-tunnel mode,
+    # this restores the host's normal routing table immediately.
+    if command -v warp-cli >/dev/null 2>&1; then
+        warp-cli disconnect >/dev/null 2>&1 || true
+    fi
+    warp_disable_routing || {
+        warn 'WARP 已断开；但 sing-box 分流配置恢复失败，请检查 sing-box 配置和日志。'
+        return 1
+    }
+    msg 'WARP 已断开，sing-box WARP 分流已关闭；VPS 恢复使用原始网络出口。'
 }
 
 warp_command() {
@@ -5095,10 +5302,20 @@ warp_command() {
         install) warp_install ;;
         enable) warp_enable_routing ;;
         disable) warp_disable_routing ;;
-        connect) warp-cli connect ;;
-        disconnect) warp-cli disconnect ;;
+        connect)
+            warp_connect_and_verify || return 1
+            if [ -s "$WARP_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null)" = true ]; then
+                build_config || return 1
+            fi
+            ;;
+        recover) warp_recover ;;
+        disconnect)
+            # Remove sing-box routes before disconnecting the local proxy.
+            warp_disable_routing || return 1
+            warp-cli disconnect
+            ;;
         status) warp_status ;;
-        *) err '用法：sb-manager warp {install|enable|disable|connect|disconnect|status}' ;;
+        *) err '用法：sb-manager warp {install|enable|disable|connect|disconnect|recover|status}' ;;
     esac
 }
 
@@ -5168,7 +5385,7 @@ menu() {
             18) add_missing_protocols ;;
             19) remove_protocol ;;
             20) edit_selected_protocol ;;
-            21) warp_status; printf 'WARP 操作：1安装 2启用分流 3关闭分流 4连接 5断开 0返回：'; IFS= read -r warp_choice || warp_choice=0; case "$warp_choice" in 1) warp_install;; 2) warp_enable_routing;; 3) warp_disable_routing;; 4) warp-cli connect;; 5) warp-cli disconnect;; esac ;;
+            21) warp_status; printf 'WARP 操作：1安装 2启用分流 3关闭分流 4连接 5断开 6网络恢复 0返回：'; IFS= read -r warp_choice || warp_choice=0; case "$warp_choice" in 1) warp_install;; 2) warp_enable_routing;; 3) warp_disable_routing;; 4) warp_command connect;; 5) warp_command disconnect;; 6) warp_recover;; esac ;;
             22) printf '域名规则：1查看 2添加 3删除 4清空 0返回：'; IFS= read -r domain_choice || domain_choice=0; case "$domain_choice" in 1) domain_suffix_command list;; 2) printf '输入域名后缀（如 example.com）：'; IFS= read -r domain_value || domain_value=; domain_suffix_command add "$domain_value";; 3) printf '输入要删除的后缀：'; IFS= read -r domain_value || domain_value=; domain_suffix_command remove "$domain_value";; 4) domain_suffix_command clear;; esac ;;
             0) exit 0 ;;
             *) warn '无效选项。' ;;

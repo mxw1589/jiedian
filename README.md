@@ -255,9 +255,16 @@ git push origin main
 若所选模式需要 IPv4 或 IPv6，而 VPS 没有对应可用地址，安装器会提示补充地址或切换模式，不会把 NAT64 出口地址误当作 IPv4 入站地址。节点 IP 类型保存在 manager.json，旧安装默认按双栈显示。
 
 
-## Cloudflare WARP 与自定义域名后缀分流
+## Cloudflare WARP 与自定义域名后缀分流（安全模式）
 
-Debian/Ubuntu 可使用管理器安装 Cloudflare WARP 客户端，并将其运行在本机 SOCKS 代理模式（默认 `127.0.0.1:40000`）。启用后，sing-box 会增加 `warp-proxy` SOCKS 出站，并只将配置的域名后缀路由到该出站；未匹配的流量继续使用原有 `direct` 出站。
+Debian/Ubuntu 可使用管理器安装 Cloudflare WARP 客户端，并将其运行在本机 Local Proxy / WarpProxy 模式（默认 `127.0.0.1:40000`）。脚本会先断开旧 WARP 会话，再强制设置 MASQUE、Local Proxy 模式和代理端口，并检查 `warp-cli settings`；只有 SOCKS5 实测访问 Cloudflare trace 返回 `warp=on/plus` 后，才允许启用 sing-box 分流。
+
+分流只匹配 TCP：
+- 输入 `example.com` 会同时匹配精确域名 `example.com` 和子域名 `.example.com`，不会误匹配 `notexample.com`。
+- UDP / QUIC、DNS 查询以及未匹配域名继续走原有 direct 路径。
+- sing-box 显式设置 `route.final: direct`，作为未匹配流量的兜底。
+- 重新生成配置时，如果本地 WARP SOCKS5 健康检查失败，会跳过 WARP 出站和路由规则，让所有流量恢复 direct；不会把流量送进失效代理。
+- WARP 模式、MASQUE 或代理端口无法确认时，脚本绝不继续执行 `warp-cli connect`，避免意外启用全局 WARP 隧道并接管 VPS 默认路由。
 
 ```sh
 # 安装 Cloudflare WARP（Debian/Ubuntu）
@@ -276,9 +283,12 @@ sb-manager warp enable
 
 # 查看状态或单独连接/断开 WARP
 sb-manager warp status
-sb-manager warp disable   # 仅关闭 sing-box 的 WARP 分流
-sb-manager warp connect
-sb-manager warp disconnect
+sb-manager warp disable   # 关闭 sing-box 的 WARP 分流，WARP 本地代理保持连接
+sb-manager warp connect   # 重新连接并通过 SOCKS5 健康检查
+sb-manager warp disconnect  # 先关闭分流，再断开 WARP
+
+# 紧急网络恢复：断开可能存在的全局 WARP 隧道，再关闭 sing-box 分流
+sb-manager warp recover
 
 # 清空域名后缀规则
 sb-manager domain clear
@@ -286,6 +296,13 @@ sb-manager domain clear
 
 注意：
 - 自动安装仅覆盖 Debian/Ubuntu；Alpine 需要自行安装 Cloudflare 官方支持的 `warp-cli`，再使用 `sb-manager warp enable`。
-- WARP 必须先完成注册并成功连接；WARP 客户端的 SOCKS 代理端口必须与脚本的 `40000` 一致。
-- 域名后缀规则使用 sing-box `route.rules[].domain_suffix`。它只影响匹配的域名流量，不会把全部 VPS 流量切换到 WARP。
+- WARP 必须完成注册，并且 Local Proxy / WarpProxy 与 MASQUE 设置通过检查；WARP 客户端的 SOCKS5 代理端口必须与脚本的 `40000` 一致。
+- 域名规则使用 sing-box `route.rules` 的 `network: [tcp]`、`domain`、`domain_suffix` 和 `action: route`。Local Proxy 不接管 VPS 系统默认路由。
+- `sb-manager warp recover` 是紧急恢复入口：先断开 WARP 客户端，再关闭 sing-box WARP 分流。
 - SSH 断开时管理器会忽略 `SIGHUP`，已启动的安装/更新步骤可继续执行；如果任务正在等待交互输入，建议先完成输入再断开。可重新 SSH 后查看 `journalctl -u sing-box` 和管理器日志。
+
+参考文档：
+- Cloudflare WARP modes / Local proxy：<https://developers.cloudflare.com/warp-client/warp-modes/>
+- Cloudflare One Local proxy 的 MASQUE 要求与限制：<https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/configure/modes/>
+- sing-box Route Rule / Rule Action：<https://sing-box.sagernet.org/configuration/route/rule/> 和 <https://sing-box.sagernet.org/configuration/route/rule_action/>
+
