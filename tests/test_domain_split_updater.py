@@ -14,7 +14,7 @@ expected = hashlib.sha256(shell.read_bytes()).hexdigest()
 pin = re.search(r"EXPECTED_SHA256='([0-9a-f]{64})'", text)
 assert pin and pin.group(1) == expected
 raw = re.search(r"RAW_URL='([^']+)'", text)
-assert raw and "sb-manager-debian-alpine.sh?v=1.5.1-tcp-tune-20261129" in raw.group(1)
+assert raw and "sb-manager-debian-alpine.sh?v=1.5.3-wireproxy-warp-cli-update-20261130" in raw.group(1)
 assert re.search(rf'const EXPECTED_SHA256="{expected}";', html)
 assert "warp recover" in text
 assert text.index('"$MANAGER_PATH" warp recover') < text.index("curl -fsSL")

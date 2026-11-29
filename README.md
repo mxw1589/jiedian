@@ -1,4 +1,4 @@
-# Jiedian 管理器 1.5.1 — TCP BBR 智能调优
+# Jiedian 管理器 1.5.3 — WARP 域名分流与命令行更新
 
 本版本基于 Jiedian Manager 1.4.9 继续开发，保留现有协议、Snell v6、NaiveProxy、Argo Tunnel、证书管理、端口历史、状态备份和安装回滚逻辑，并新增 **节点 IPv4 / IPv6 类型选择**。
 
@@ -26,25 +26,25 @@ GitHub：<https://github.com/mxw1589/jiedian/>
 本 ZIP 对应的 Shell 文件 SHA-256：
 
 ```text
-d9b3106b30aa56e6e60bc75d9c6d74673388cbbefadf6a8c0c59addf0d51e96e
+1a2b22b19c6ab230023b324b8938bb4189da0ed974db1ec29ca18c096b6e7695
 ```
 
 也可以在 VPS 上直接检查 GitHub raw 文件：
 
 ```bash
-curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.1-tcp-tune-20261129' -o /tmp/sb-manager-debian-alpine.sh
+curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.3-wireproxy-warp-cli-update-20261130' -o /tmp/sb-manager-debian-alpine.sh
 sha256sum /tmp/sb-manager-debian-alpine.sh
 ```
 
 输出应与上面的 SHA-256 完全一致，才能继续安装。
 
-## 1.5.1 更新内容
+## 1.5.3 更新内容
 
 ### TCP BBR 智能调优
 
 - 新增菜单 23 和 `sb-manager tcp-tune` 命令，按带宽/地区计算 TCP 缓冲区，并按物理内存封顶；按 ehash/current-value 安全计算 `tcp_max_tw_buckets`。
 - 按系统页大小计算 `tcp_mem`；内核不支持的参数跳过，写入后逐项回读验证。
-- Debian/Ubuntu 与 Alpine 分别使用独立持久化配置；首次应用备份原值，支持恢复。网页顶部显示版本号 v1.5.1。
+- Debian/Ubuntu 与 Alpine 分别使用独立持久化配置；首次应用备份原值，支持恢复。网页顶部显示版本号 v1.5.3。
 - 不自动安装 XanMod、不改现有 CAKE/HTB/网卡 qdisc、不修改用户已有 sysctl 文件。
 
 ### 节点 IP 类型选择
@@ -71,13 +71,21 @@ TLS 域名型节点（例如 NaiveProxy，以及 WS / Argo 使用域名连接地
 apt-get update
 apt-get install -y unzip python3 jq
 mkdir -p /opt/jiedian
-unzip -o Jiedian_HTTP01_1.5.1_NodeIPModes_TCP_Tune.zip -d /opt/jiedian
-cd /opt/jiedian/Jiedian_HTTP01_1.5.1_NodeIPModes_TCP_Tune
+unzip -o Jiedian_HTTP01_1.5.3_WARP_WireProxy_CLI_Update.zip -d /opt/jiedian
+cd /opt/jiedian/Jiedian_HTTP01_1.5.3_NodeIPModes_TCP_Tune
 sha256sum -c SHA256SUMS.txt
 sh tests/run-tests.sh
 ```
 
 以上只解压和测试源码，不会自动覆盖运行中的管理器。网页安装仍须通过同版本 `index.html` 生成的命令，远端 Shell 版本和 SHA-256 必须匹配。
+
+
+### WARP 域名分流与 CLI 更新
+
+- `sb-manager warp wireproxy-install` 使用 WGCF + WireProxy 为 Linux VPS 建立用户态 WARP WireGuard/SOCKS5 后端，不创建 wg0、不替换系统默认路由。
+- `sb-manager warp diagnose [domain]` 检查后端健康、SOCKS5 出站、sing-box route/sniff、域名后缀匹配和服务状态。
+- `sb-manager version` 显示管理器版本；`sb-manager update --check` 检查更新；`sb-manager update` 校验 `release.json` 的 SHA-256 后备份并原子更新管理器。
+- WARP 域名分流仍为 TCP-only；UDP/QUIC、DNS、裸 IP、ECH 隐藏 SNI 不保证按域名后缀匹配。
 
 ## 1.4.9 更新内容
 
@@ -231,8 +239,8 @@ sh tests/run-tests.sh
 apt-get update
 apt-get install -y unzip python3 jq
 mkdir -p /opt/jiedian
-unzip -o Jiedian_HTTP01_1.5.1_NodeIPModes_TCP_Tune.zip -d /opt/jiedian
-cd /opt/jiedian/Jiedian_HTTP01_1.5.1_NodeIPModes_TCP_Tune
+unzip -o Jiedian_HTTP01_1.5.3_WARP_WireProxy_CLI_Update.zip -d /opt/jiedian
+cd /opt/jiedian/Jiedian_HTTP01_1.5.3_NodeIPModes_TCP_Tune
 sha256sum -c SHA256SUMS.txt
 sh tests/run-tests.sh
 ```
@@ -245,10 +253,10 @@ sh tests/run-tests.sh
 将 ZIP 解压到本地，然后将项目文件同步到仓库 `mxw1589/jiedian` 的 `main` 分支。示例（假设 ZIP 和解压目录位于当前用户目录）：
 
 ```bash
-unzip -o Jiedian_HTTP01_1.5.1_NodeIPModes_TCP_Tune.zip -d /tmp/jiedian-release
+unzip -o Jiedian_HTTP01_1.5.3_WARP_WireProxy_CLI_Update.zip -d /tmp/jiedian-release
 
 git clone https://github.com/mxw1589/jiedian.git /tmp/jiedian-repo
-cp -a /tmp/jiedian-release/Jiedian_HTTP01_1.5.1_NodeIPModes_TCP_Tune/. /tmp/jiedian-repo/
+cp -a /tmp/jiedian-release/Jiedian_HTTP01_1.5.3_NodeIPModes_TCP_Tune/. /tmp/jiedian-repo/
 cd /tmp/jiedian-repo
 sha256sum -c SHA256SUMS.txt
 
@@ -297,7 +305,7 @@ git push origin main
 
 ## Cloudflare WARP 与自定义域名后缀分流（安全模式）
 
-Debian/Ubuntu 可使用管理器安装 Cloudflare WARP 客户端，并将其运行在本机 Local Proxy / WarpProxy 模式（默认 `127.0.0.1:40000`）。脚本会先断开旧 WARP 会话，再强制设置 MASQUE、Local Proxy 模式和代理端口，并检查 `warp-cli settings`；只有 SOCKS5 实测访问 Cloudflare trace 返回 `warp=on/plus` 后，才允许启用 sing-box 分流。
+Linux VPS 推荐使用 `sb-manager warp wireproxy-install`：它通过 WGCF 生成 Cloudflare WARP WireGuard 配置，再由 WireProxy 在用户态提供 `127.0.0.1:40000` SOCKS5，不创建 wg0、不接管 VPS 默认路由。该方式依赖第三方开源工具 WGCF / WireProxy，并非 Cloudflare 官方客户端。旧的 `sb-manager warp install` 仍保留 Cloudflare 官方 warp-cli Local Proxy 兼容路径；Cloudflare 官方说明 Local Proxy 目前仅适用于桌面客户端，headless Linux 不应默认假定支持。只有实际 SOCKS5 访问 Cloudflare trace 返回 `warp=on/plus` 后，才允许启用 sing-box 分流。
 
 分流只匹配 TCP：
 - 在 WARP 域名规则前先执行 sing-box `action: sniff`，识别 TLS SNI / HTTP Host；解决客户端先把域名解析为 IP、服务端仅看到 IP 而无法命中后缀规则的问题。
@@ -309,7 +317,10 @@ Debian/Ubuntu 可使用管理器安装 Cloudflare WARP 客户端，并将其运�
 - WARP 模式、MASQUE 或代理端口无法确认时，脚本绝不继续执行 `warp-cli connect`，避免意外启用全局 WARP 隧道并接管 VPS 默认路由。
 
 ```sh
-# 安装 Cloudflare WARP（Debian/Ubuntu）
+# 推荐：安装 Linux 用户态 WARP 后端（Debian/Ubuntu systemd）
+sb-manager warp wireproxy-install
+
+# 可选：安装 Cloudflare 官方 warp-cli（仅当该版本实际支持 Local Proxy 时使用）
 sb-manager warp install
 
 # 一次添加多个后缀（空格分隔）
@@ -327,6 +338,9 @@ sb-manager warp enable
 
 # 查看状态或单独连接/断开 WARP
 sb-manager warp status
+sb-manager warp diagnose              # 诊断 WARP 后端、SOCKS5、sing-box 路由和服务状态
+sb-manager warp diagnose example.com # 额外模拟检查域名是否命中后缀列表
+sb-manager warp wireproxy-install      # Linux VPS 推荐的用户态 WireGuard/SOCKS5 后端
 sb-manager warp disable   # 关闭 sing-box 的 WARP 分流，WARP 本地代理保持连接
 sb-manager warp connect   # 重新连接并通过 SOCKS5 健康检查
 sb-manager warp disconnect  # 先关闭分流，再断开 WARP
@@ -340,11 +354,12 @@ sb-manager domain clear
 
 ### 更新已有 VPS（不重装协议）
 
-先把本 ZIP 中以下三个文件同步到 GitHub `main`：
+先把本 ZIP 中以下文件同步到 GitHub `main`：
 
 - `index.html`
 - `sb-manager-debian-alpine.sh`
 - `scripts/update-domain-split-hotfix.sh`
+- `release.json`（命令行 `sb-manager update` 使用的版本与 SHA-256 清单）
 - `THIRD_PARTY_NOTICES.md`
 
 然后在 VPS root 终端执行：
@@ -357,9 +372,9 @@ sh /tmp/update-domain-split-hotfix.sh
 更新脚本会先调用旧管理器恢复 direct，再下载并严格校验新 Shell，备份后原子替换管理器。若更新前 WARP 分流已启用，会用新规则自动重新启用；若 WARP 检查失败，分流保持关闭、VPS 走 direct。它不会重新安装协议，也不会改写现有端口、UUID、密码或证书。旧管理器备份保留在 `/usr/local/sbin/sb-manager.backup.*`。
 
 注意：
-- 自动安装仅覆盖 Debian/Ubuntu；Alpine 需要自行安装 Cloudflare 官方支持的 `warp-cli`，再使用 `sb-manager warp enable`。
-- WARP 必须完成注册，并且 Local Proxy / WarpProxy 与 MASQUE 设置通过检查；WARP 客户端的 SOCKS5 代理端口必须与脚本的 `40000` 一致。
-- 域名规则使用 sing-box `route.rules` 的 `network: [tcp]`、`domain`、`domain_suffix` 和 `action: route`。Local Proxy 不接管 VPS 系统默认路由。
+- WireProxy 自动安装仅支持 Debian/Ubuntu systemd；Alpine 可继续使用已验证可用的本地 SOCKS5 代理后端，但本版不自动部署 WireProxy OpenRC 服务。
+- 使用 WireProxy 后端时，WGCF 注册和 WireGuard 配置生成必须成功，WireProxy SOCKS5 端口为 `127.0.0.1:40000`；使用旧版 warp-cli 后端时，Local Proxy / WarpProxy 与 MASQUE 设置必须通过检查。
+- 域名规则使用 sing-box `route.rules` 的 `network: [tcp]`、`domain`、`domain_suffix` 和 `action: route`。WireProxy 用户态后端不接管 VPS 系统默认路由；旧 Local Proxy 兼容路径也不应切换为全局 WARP。
 - `sb-manager warp recover` 是紧急恢复入口：先断开 WARP 客户端，再关闭 sing-box WARP 分流。
 - 如果旧版开启分流后出现无法上网，先执行 `sb-manager warp recover` 恢复直连，再更新管理器；更新后重新添加多个后缀并启用分流。
 - 域名规则通过 TLS SNI / HTTP Host 嗅探；未携带可识别域名信息的裸 IP 连接、ECH 隐藏的内层 SNI 或非 HTTP/TLS TCP 流量不能保证按域名后缀分流，会按 direct 兜底处理。
@@ -370,7 +385,7 @@ sh /tmp/update-domain-split-hotfix.sh
 - Cloudflare One Local proxy 的 MASQUE 要求与限制：<https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/configure/modes/>
 - sing-box Route Rule / Rule Action：<https://sing-box.sagernet.org/configuration/route/rule/> 和 <https://sing-box.sagernet.org/configuration/route/rule_action/>
 
-## TCP BBR 智能网络调优（v1.5.1）
+## TCP BBR 智能网络调优（v1.5.3）
 
 本功能参考 `Eric86777/vps-tcp-tune` 的 BBR 直连/落地优化思路，将核心 TCP 缓冲区调优合并进 Jiedian。它复用 Jiedian 已有的 BBR 检测与启用功能，不下载或安装第三方内核。
 
@@ -413,3 +428,29 @@ sb-manager tcp-tune restore
 
 上游功能 3 还包含内核安装、Swap、VM、RPS/RFS、MSS clamp、网卡 qdisc 和其他系统工具；这些并非纯 TCP sysctl 调优，未直接搬入 Jiedian，以免影响现有 VPS 网络和其他服务。上游 MIT 许可与适配范围见 `THIRD_PARTY_NOTICES.md`。
 
+
+
+## 命令行版本检查与更新（1.5.3）
+
+```sh
+# 显示当前管理器版本
+sb-manager version
+
+# 只检查 GitHub release.json，不修改文件
+sb-manager update --check
+
+# 下载、SHA-256 校验、Shell 语法检查、备份并原子更新管理器
+sb-manager update
+```
+
+首次使用命令行更新前，必须先把本 ZIP 中的 `sb-manager-debian-alpine.sh`、`release.json`、`index.html` 和 `scripts/update-domain-split-hotfix.sh` 发布到 GitHub `main`。更新命令只替换 `/usr/local/sbin/sb-manager`，不会重建 sing-box 配置或修改节点端口、UUID、证书、WARP 域名列表。旧版备份保存在 `/usr/local/sbin/sb-manager.backup.*`。
+
+## 管理器锁诊断（1.5.3 lock / WARP update）
+
+安装器提示已有管理器实例时，先执行只读检查：
+
+```bash
+sb-manager lock-status
+```
+
+它会显示锁 PID、进程启动时间标识和命令行。若显示管理器仍在运行，请等待原安装任务退出；不要直接删除 `/run/lock/sb-manager.lock` 或 kill 未确认的 PID。若进程已退出或 PID 被复用，下一次正常启动会安全回收旧锁。

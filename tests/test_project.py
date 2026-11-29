@@ -26,14 +26,14 @@ assert ids_arr
 for ref in re.findall(r'"([^"]+)"', ids_arr.group(1)):
     assert ref in ids, f"event binding references missing DOM id: {ref}"
 
-assert 'v1.5.1' in html and 'PROJECT_VERSION=1.5.1' in shell
-assert '<meta name="application-version" content="1.5.1">' in html
-assert '<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.1</strong>' in html
+assert 'v1.5.3' in html and 'PROJECT_VERSION=1.5.3' in shell
+assert '<meta name="application-version" content="1.5.3">' in html
+assert '<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.3</strong>' in html
 assert html.index('<div class="version-banner">') < html.index('<div class="wrap">')
 assert 'schema:11' in html
 assert 'WEB_CERT_ROLLBACK=1' in shell and 'WEB_SERVICE_MANAGER_DETECT=1' in shell and 'WEB_SECURE_TMPFILES=1' in shell
 assert "require_marker 'WEB_CERT_ROLLBACK=1'" in html
-assert 'EXPECTED_VERSION=\"1.5.1\"' in html
+assert 'EXPECTED_VERSION=\"1.5.3\"' in html
 assert 'EXPECTED_SHA256=\"' in html
 assert 'sh -n \"$SH\"' in html and 'sha256sum \"$SH\"' in html
 assert 'MANAGER_BACKUP=\"$MANAGER_DIR/.sb-manager.backup.$$\"' in html
@@ -74,7 +74,7 @@ assert 'install_acme_cert_pair' in shell
 assert 'detect_service_manager' in shell and 'systemd_run_dir=/run/systemd/system' in shell and 'openrc_run_dir=/run/openrc' in shell
 assert 'STATE=${SB_MANAGER_STATE_FILE:-/etc/sing-box/manager.json}' in shell
 assert 'cert_pub=$(openssl x509 -in "$cert" -pubkey -noout 2>/dev/null)' in shell
-assert 'PROJECT_VERSION=1.5.1' in shell
+assert 'PROJECT_VERSION=1.5.3' in shell
 assert 'Object.prototype.hasOwnProperty.call(historyFields,id)' in html
 assert 'setTimeout(()=>URL.revokeObjectURL(url),1000)' in html
 assert 'WEB_INSTALL_INTEGRITY=1' in shell and 'WEB_CRON_OWNERSHIP=1' in shell
@@ -97,4 +97,6 @@ print("PASS: active systemd/OpenRC detection and certificate-aware renewal hook"
 print("PASS: Snell v6 manager, version gate, client JSON, and compact inline port rows")
 
 assert "fail_preflight()" in html and "版本不匹配" in html and "SHA-256 不匹配" in html
+assert "show_manager_lock_status()" in shell and ' = lock-status ]' in shell
+assert "manager_process_start_time()" in shell
 assert "require_marker 'WEB_INSTALL_DIAGNOSTICS=1'" in html

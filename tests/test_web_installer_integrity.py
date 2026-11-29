@@ -14,7 +14,7 @@ expected = re.search(r'const EXPECTED_SHA256="([0-9a-f]{64})";', html)
 assert expected, "expected SHA-256 pin missing or malformed"
 actual = hashlib.sha256(shell).hexdigest()
 assert expected.group(1) == actual, f"HTML SHA-256 pin mismatch: expected {expected.group(1)}, actual {actual}"
-assert 'const EXPECTED_VERSION="1.5.1";' in html
+assert 'const EXPECTED_VERSION="1.5.3";' in html
 assert "ACTUAL_VERSION=$(sed -n" in html
 assert 'sh -n "$SH"' in html
 assert 'sha256sum "$SH"' in html and 'busybox sha256sum "$SH"' in html
@@ -34,7 +34,7 @@ assert 'RUNNER_FILE="$RUNNER"' in html
 assert 'MANAGER_BACKUP' in html and '严重警告：旧管理器恢复失败；备份已保留' in html
 assert '为保护现有管理器，本次未替换' in html
 assert 'require_marker()' in html and 'WEB_INSTALL_DIAGNOSTICS=1' in html
-assert '?v=1.5.1-tcp-tune-20261129' in html
+assert '?v=1.5.3-wireproxy-warp-cli-update-20261130' in html
 
 # Render the actual command template and parse it with POSIX sh.
 if shutil.which("node"):

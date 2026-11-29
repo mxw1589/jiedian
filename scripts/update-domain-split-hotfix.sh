@@ -4,8 +4,8 @@
 set -eu
 umask 077
 
-EXPECTED_SHA256='d9b3106b30aa56e6e60bc75d9c6d74673388cbbefadf6a8c0c59addf0d51e96e'
-RAW_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.1-tcp-tune-20261129'
+EXPECTED_SHA256='1a2b22b19c6ab230023b324b8938bb4189da0ed974db1ec29ca18c096b6e7695'
+RAW_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.3-wireproxy-warp-cli-update-20261130'
 MANAGER_PATH=/usr/local/sbin/sb-manager
 STATE_FILE=/etc/sing-box/warp-routing.json
 

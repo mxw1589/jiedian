@@ -30,6 +30,10 @@ assert 'action:"sniff"' in shell
 assert '.route.final = (if ((.route.final // "") == "") then "direct" else .route.final end)' in shell
 assert "warp_disable_routing || return 1" in shell
 assert "warp_recover()" in shell
+assert "warp_diagnose()" in shell
+assert "warp diagnose" in shell
+assert "Cloudflare 官方说明 Local Proxy" in shell
+assert "TCP-only" in shell or "UDP/QUIC" in shell
 assert "WARP SOCKS5 健康检查失败" in shell
 assert "domain_suffix_command()" in shell
 assert "suffixes_json=$(jq -cn --args" in shell

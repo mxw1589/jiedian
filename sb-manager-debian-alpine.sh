@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.1
+# PROJECT_VERSION=1.5.3
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -40,6 +40,13 @@ PORT_HISTORY_FILTER='
 STATE_FILE="$APP_DIR/manager.json"
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_PROXY_PORT=40000
+MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
+MANAGER_RAW_BASE='https://raw.githubusercontent.com/mxw1589/jiedian/main'
+WARP_WIREPROXY_DIR=/etc/sing-box/warp-wireproxy
+WARP_WIREPROXY_CONFIG=/etc/sing-box/warp-wireproxy.conf
+WARP_WIREPROXY_SERVICE=sing-box-warp-wireproxy.service
+WARP_WIREPROXY_BIN=/usr/local/bin/wireproxy
+WARP_WGCF_BIN=/usr/local/bin/wgcf
 CONFIG_FILE="$APP_DIR/config.json"
 CERT_DIR="$APP_DIR/cert"
 CERT_FILE="$CERT_DIR/fullchain.pem"
@@ -117,11 +124,85 @@ run_with_timeout() {
 }
 need_root() { [ "$(id -u)" -eq 0 ] || err '请使用 root 运行。'; }
 
+manager_process_start_time() {
+    manager_pid=$1
+    [ -r "/proc/$manager_pid/stat" ] || return 1
+    manager_stat=$(cat "/proc/$manager_pid/stat" 2>/dev/null) || return 1
+    # Strip PID and parenthesized comm; remaining first field is stat field 3.
+    manager_stat=${manager_stat##*) }
+    set -f
+    set -- $manager_stat
+    set +f
+    # starttime is field 22, i.e. field 20 after the comm field.
+    [ "$#" -ge 20 ] || return 1
+    printf '%s\n' "${20}"
+}
+
+manager_lock_owner_alive() {
+    owner_pid=$1
+    [ "$owner_pid" -gt 1 ] 2>/dev/null || return 1
+    kill -0 "$owner_pid" 2>/dev/null || return 1
+
+    if [ -r "$LOCK_DIR/starttime" ]; then
+        saved_start=$(cat "$LOCK_DIR/starttime" 2>/dev/null || true)
+        current_start=$(manager_process_start_time "$owner_pid" 2>/dev/null || true)
+        # If procfs is temporarily unavailable, fail closed and retain the lock.
+        [ -n "$current_start" ] || return 0
+        [ -n "$saved_start" ] && [ "$saved_start" = "$current_start" ]
+        return $?
+    fi
+
+    # Compatibility with PID-only locks from earlier 1.5.x builds.
+    # A live but unrelated process may have reused the old PID.
+    if [ -r "/proc/$owner_pid/cmdline" ]; then
+        owner_cmdline=$(tr '\000' ' ' < "/proc/$owner_pid/cmdline" 2>/dev/null || true)
+        case "$owner_cmdline" in
+            *sb-manager*|*sb-manager-debian-alpine.sh*) return 0 ;;
+            *) return 1 ;;
+        esac
+    fi
+
+    # Without procfs, conservatively preserve a live legacy lock.
+    return 0
+}
+
+show_manager_lock_status() {
+    if [ ! -d "$LOCK_DIR" ]; then
+        printf '管理器锁：不存在（当前没有锁目录）。\n'
+        return 0
+    fi
+    status_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+    status_start=$(cat "$LOCK_DIR/starttime" 2>/dev/null || true)
+    printf '锁目录：%s\n' "$LOCK_DIR"
+    printf '锁 PID：%s\n' "${status_pid:-未知}"
+    printf '启动时间标识：%s\n' "${status_start:-旧版 PID-only / 尚未写入}"
+    case "$status_pid" in
+        ''|*[!0-9]*) printf '状态：PID 无效或锁正在初始化；请稍后重试。\n' ;;
+        *)
+            if manager_lock_owner_alive "$status_pid"; then
+                printf '状态：管理器进程仍然存在；不要删除锁或终止进程。\n'
+                if [ -r "/proc/$status_pid/cmdline" ]; then
+                    printf '命令：'
+                    tr '\000' ' ' < "/proc/$status_pid/cmdline" 2>/dev/null || true
+                    printf '\n'
+                fi
+            else
+                printf '状态：锁对应进程已退出或 PID 已被其他进程复用；下次正常启动会安全回收。\n'
+            fi
+            ;;
+    esac
+}
+
 release_manager_lock() {
     [ "$manager_lock_owned" = 1 ] || return 0
     lock_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
     [ "$lock_pid" = "$$" ] || return 0
-    rm -f "$LOCK_DIR/pid"
+    saved_start=$(cat "$LOCK_DIR/starttime" 2>/dev/null || true)
+    if [ -n "$saved_start" ]; then
+        current_start=$(manager_process_start_time "$$" 2>/dev/null || true)
+        [ -n "$current_start" ] && [ "$saved_start" = "$current_start" ] || return 0
+    fi
+    rm -f "$LOCK_DIR/pid" "$LOCK_DIR/starttime"
     rmdir "$LOCK_DIR" 2>/dev/null || true
     manager_lock_owned=0
     return 0
@@ -138,10 +219,17 @@ acquire_manager_lock() {
                 rmdir "$LOCK_DIR" 2>/dev/null || true
                 err '无法写入管理器锁 PID。'
             fi
+            own_start=$(manager_process_start_time "$$" 2>/dev/null || true)
+            if [ -n "$own_start" ]; then
+                if ! printf '%s\n' "$own_start" > "$LOCK_DIR/starttime"; then
+                    rm -f "$LOCK_DIR/pid"
+                    rmdir "$LOCK_DIR" 2>/dev/null || true
+                    err '无法写入管理器锁进程标识。'
+                fi
+            fi
             manager_lock_owned=1
             trap 'release_manager_lock' 0
             # Keep long-running install/update jobs alive if the SSH transport drops.
-            # The process remains manageable through its PID/log files.
             trap '' HUP
             trap 'exit 130' INT
             trap 'exit 143' TERM
@@ -153,7 +241,7 @@ acquire_manager_lock() {
             case "$lock_pid" in
                 ''|*[!0-9]*) ;;
                 *)
-                    if [ "$lock_pid" -gt 1 ] 2>/dev/null && kill -0 "$lock_pid" 2>/dev/null; then
+                    if manager_lock_owner_alive "$lock_pid"; then
                         err "检测到另一个管理器实例正在运行（PID $lock_pid）；为避免配置并发写入，本次操作已停止。"
                     fi
                     ;;
@@ -897,6 +985,103 @@ valid_argo_token() {
     case "$token_value" in eyJ*) ;; *) return 1 ;; esac
     case "$token_value" in *[!A-Za-z0-9+/=_-]*) return 1 ;; esac
     return 0
+}
+
+manager_show_version() {
+    current_version=$(sed -n 's/^# PROJECT_VERSION=//p' "$0" | head -n 1)
+    [ -n "$current_version" ] || current_version=unknown
+    printf 'Jiedian Manager %s\n' "$current_version"
+}
+
+manager_update() {
+    need_root
+    update_mode=${1:-install}
+    case "$update_mode" in install|--check) ;; *) err '用法：sb-manager update [--check]' ;; esac
+    command -v jq >/dev/null 2>&1 || err '缺少 jq；请先执行 apt-get update && apt-get install -y jq。'
+    if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+        err '缺少 curl 或 wget；请先安装其中一个。'
+    fi
+    if ! command -v sha256sum >/dev/null 2>&1 && ! command -v busybox >/dev/null 2>&1; then
+        err '缺少 SHA-256 校验工具；拒绝更新。'
+    fi
+
+    update_dir=$(mktemp -d "${TMPDIR:-/tmp}/sb-manager-update.XXXXXX") || err '无法创建更新临时目录。'
+    update_cleanup() { rm -rf "$update_dir"; }
+    trap 'update_cleanup; release_manager_lock' 0
+    trap '' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    manifest="$update_dir/release.json"
+    candidate="$update_dir/sb-manager-debian-alpine.sh"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 60 "$MANAGER_RELEASE_URL" -o "$manifest" || err '无法下载 release.json；请确认已将本版发布到 GitHub main。'
+    else
+        wget -q -T 60 -O "$manifest" "$MANAGER_RELEASE_URL" || err '无法下载 release.json；请确认已将本版发布到 GitHub main。'
+    fi
+    jq -e 'type == "object" and (.version|type=="string") and (.sha256|type=="string" and test("^[0-9a-f]{64}$")) and (.manager_url|type=="string")' "$manifest" >/dev/null 2>&1 || err 'release.json 格式无效。'
+
+    remote_version=$(jq -r '.version' "$manifest")
+    expected_hash=$(jq -r '.sha256' "$manifest")
+    manager_url=$(jq -r '.manager_url' "$manifest")
+    case "$remote_version" in *[!0-9.]*|'') err 'release.json 中的版本号无效。' ;; esac
+    [ "$manager_url" = "$MANAGER_RAW_BASE/sb-manager-debian-alpine.sh" ] || err 'release.json 中的管理器 URL 不在可信仓库固定路径。'
+    current_version=$(sed -n 's/^# PROJECT_VERSION=//p' "$0" | head -n 1)
+
+    printf '当前版本：%s\n远端版本：%s\n' "${current_version:-unknown}" "$remote_version"
+    if [ "$remote_version" = "$current_version" ]; then
+        msg '当前已经是最新版本。'
+        return 0
+    fi
+    if printf '%s\n' "$current_version" "$remote_version" | grep -Eqv '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+        err '当前或远端版本不是标准 x.y.z 格式，拒绝自动更新。'
+    fi
+    if ! awk -v current="$current_version" -v candidate="$remote_version" 'BEGIN { split(current,a,"."); split(candidate,b,"."); for (i=1;i<=3;i++) { if ((b[i]+0)>(a[i]+0)) exit 0; if ((b[i]+0)<(a[i]+0)) exit 1 } exit 1 }'; then
+        if [ "$update_mode" = --check ]; then
+            msg '本机版本不低于远端版本；不会执行降级。'
+            return 0
+        fi
+        err '远端版本不高于本机版本，拒绝降级。'
+    fi
+    if [ "$update_mode" = --check ]; then
+        msg '发现可用更新；未修改任何文件。'
+        return 0
+    fi
+
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 180 "${manager_url}?v=${remote_version}" -o "$candidate" || err '下载新版管理器失败。'
+    else
+        wget -q -T 180 -O "$candidate" "${manager_url}?v=${remote_version}" || err '下载新版管理器失败。'
+    fi
+    [ -s "$candidate" ] || err '下载的新管理器文件为空。'
+    [ "$(head -n 1 "$candidate")" = '#!/bin/sh' ] || err '下载内容不是预期的 Shell 脚本。'
+    actual_hash=$(sha256sum "$candidate" 2>/dev/null | awk '{print $1}' || busybox sha256sum "$candidate" | awk '{print $1}')
+    [ "$actual_hash" = "$expected_hash" ] || err "SHA-256 校验失败。期望：$expected_hash；实际：$actual_hash"
+    sh -n "$candidate" || err '新版管理器 Shell 语法检查失败。'
+    candidate_version=$(sed -n 's/^# PROJECT_VERSION=//p' "$candidate" | head -n 1)
+    [ "$candidate_version" = "$remote_version" ] || err 'release.json 版本与下载脚本版本不一致。'
+
+    manager_path=/usr/local/sbin/sb-manager
+    [ -f "$manager_path" ] || err "当前安装路径不存在：$manager_path"
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    backup="$manager_path.backup.$stamp"
+    manager_tmp="$manager_path.new.$$"
+    cp -p "$manager_path" "$backup" || err '无法备份当前管理器。'
+    if ! install -m 0700 "$candidate" "$manager_tmp" || ! sh -n "$manager_tmp" || ! mv -f "$manager_tmp" "$manager_path"; then
+        rm -f "$manager_tmp"
+        cp -p "$backup" "$manager_path" || warn "严重：自动回滚失败，旧版备份位于 $backup"
+        err '更新安装失败，已尝试恢复旧版本。'
+    fi
+
+    installed_version=$(/bin/sh "$manager_path" version 2>/dev/null | awk '{print $NF}')
+    if [ "$installed_version" != "$remote_version" ]; then
+        cp -p "$backup" "$manager_path" || warn "严重：版本验证失败且回滚失败，旧版备份位于 $backup"
+        err '安装后的版本验证失败，已尝试回滚。'
+    fi
+    msg "更新成功：$current_version -> $remote_version"
+    printf '旧版备份：%s\n' "$backup"
+    printf '%s\n' 'sing-box 配置、节点端口、UUID、证书、WARP 状态和域名列表未被更新命令重建。'
+    printf '%s\n' '如需检查 WARP：sb-manager warp diagnose'
 }
 
 valid_domain() {
@@ -5543,6 +5728,10 @@ warp_configure_proxy_mode() {
 }
 
 warp_connect_and_verify() {
+    if warp_wireproxy_configured; then
+        warp_wireproxy_start_and_verify || { warn 'Linux WireProxy 后端不可用；没有启用 sing-box WARP 分流。'; return 1; }
+        return 0
+    fi
     warp_configure_proxy_mode || return 1
     warp-cli connect || { warn 'WARP connect 命令失败。'; return 1; }
 
@@ -5566,7 +5755,18 @@ warp_connect_and_verify() {
 }
 
 warp_status() {
-    if command -v warp-cli >/dev/null 2>&1; then
+    if warp_wireproxy_configured; then
+        printf '%s\n' 'Linux WireProxy 后端：已配置'
+        systemctl status "$WARP_WIREPROXY_SERVICE" --no-pager 2>&1 | tail -n 12 || true
+        if warp_proxy_healthcheck; then
+            msg "WireProxy SOCKS5 可用：127.0.0.1:$WARP_PROXY_PORT。"
+        else
+            warn 'WireProxy SOCKS5 健康检查失败。'
+        fi
+    else
+        printf '%s\n' 'Linux WireProxy 后端：未配置'
+    fi
+    if ! warp_wireproxy_configured && command -v warp-cli >/dev/null 2>&1; then
         warp-cli status 2>&1 || true
         warp_settings=$(warp-cli settings 2>&1 || true)
         printf '%s\n' "$warp_settings"
@@ -5586,6 +5786,156 @@ warp_status() {
         printf '\nWARP 分流状态：'
         jq -r '"enabled=" + ((.enabled // false)|tostring) + "\n域名后缀=" + ((.domain_suffixes // [])|join(","))' "$WARP_STATE_FILE" 2>/dev/null || cat "$WARP_STATE_FILE"
     fi
+}
+
+warp_wireproxy_configured() {
+    [ -x "$WARP_WIREPROXY_BIN" ] &&
+        [ -s "$WARP_WIREPROXY_CONFIG" ] &&
+        [ -s "/etc/systemd/system/$WARP_WIREPROXY_SERVICE" ]
+}
+
+warp_wireproxy_service_active() {
+    command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$WARP_WIREPROXY_SERVICE"
+}
+
+warp_wireproxy_start_and_verify() {
+    warp_wireproxy_configured || return 1
+    systemctl start "$WARP_WIREPROXY_SERVICE" || return 1
+    warp_attempt=0
+    while [ "$warp_attempt" -lt 20 ]; do
+        if warp_proxy_healthcheck; then
+            msg "Linux WireGuard/WARP SOCKS5 已就绪：127.0.0.1:$WARP_PROXY_PORT；Cloudflare trace 返回 warp=on/plus。"
+            return 0
+        fi
+        sleep 2
+        warp_attempt=$((warp_attempt + 1))
+    done
+    warn 'WireProxy 服务已启动，但 SOCKS5/WARP trace 健康检查失败。'
+    return 1
+}
+
+warp_wireproxy_install() {
+    need_root
+    [ -f /etc/debian_version ] || { warn 'WireProxy 自动部署目前仅支持 Debian/Ubuntu systemd。'; return 1; }
+    [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 || { warn '未检测到运行中的 systemd。'; return 1; }
+    command -v curl >/dev/null 2>&1 || { apt-get update && apt-get install -y curl; }
+    command -v jq >/dev/null 2>&1 || { apt-get update && apt-get install -y jq; }
+    command -v tar >/dev/null 2>&1 || { apt-get update && apt-get install -y tar; }
+    command -v sha256sum >/dev/null 2>&1 || { apt-get update && apt-get install -y coreutils; }
+
+    case "$(uname -m)" in
+        x86_64|amd64) wgcf_asset=wgcf_2.3.1_linux_amd64; wireproxy_asset=wireproxy_linux_amd64.tar.gz ;;
+        aarch64|arm64) wgcf_asset=wgcf_2.3.1_linux_arm64; wireproxy_asset=wireproxy_linux_arm64.tar.gz ;;
+        *) warn "WireProxy/WGCF 自动安装暂不支持架构：$(uname -m)"; return 1 ;;
+    esac
+
+    install -d -m 0700 "$WARP_WIREPROXY_DIR"
+    download_dir=$(mktemp -d "${TMPDIR:-/tmp}/sb-warp-wireproxy.XXXXXX") || return 1
+    download_cleanup() { rm -rf "$download_dir"; }
+
+    wgcf_base='https://github.com/ViRb3/wgcf/releases/download/v2.3.1'
+    wireproxy_base='https://github.com/windtf/wireproxy/releases/download/v1.1.3'
+    msg '正在下载并校验 WGCF / WireProxy（均为第三方开源工具，不是 Cloudflare 官方二进制）。'
+
+    curl -fsSL --retry 3 --connect-timeout 10 --max-time 180 "$wgcf_base/checksums.txt" -o "$download_dir/wgcf-checksums.txt" || {
+        download_cleanup; warn '无法下载 WGCF 校验清单。'; return 1;
+    }
+    curl -fsSL --retry 3 --connect-timeout 10 --max-time 180 "$wgcf_base/$wgcf_asset" -o "$download_dir/$wgcf_asset" || {
+        download_cleanup; warn '无法下载 WGCF。'; return 1;
+    }
+    wgcf_expected=$(awk -v file="$wgcf_asset" '$2 == file || $2 == "*" file {print $1; exit}' "$download_dir/wgcf-checksums.txt")
+    [ -n "$wgcf_expected" ] || { download_cleanup; warn 'WGCF 校验清单中没有当前架构的文件。'; return 1; }
+    wgcf_actual=$(sha256sum "$download_dir/$wgcf_asset" | awk '{print $1}')
+    [ "$wgcf_actual" = "$wgcf_expected" ] || { download_cleanup; warn 'WGCF SHA-256 校验失败。'; return 1; }
+
+    curl -fsSL --retry 3 --connect-timeout 10 --max-time 180 "$wireproxy_base/checksums.txt" -o "$download_dir/wireproxy-checksums.txt" || {
+        download_cleanup; warn '无法下载 WireProxy 校验清单。'; return 1;
+    }
+    curl -fsSL --retry 3 --connect-timeout 10 --max-time 180 "$wireproxy_base/$wireproxy_asset" -o "$download_dir/$wireproxy_asset" || {
+        download_cleanup; warn '无法下载 WireProxy。'; return 1;
+    }
+    wireproxy_expected=$(awk -v file="$wireproxy_asset" '$2 == file || $2 == "*" file {print $1; exit}' "$download_dir/wireproxy-checksums.txt")
+    [ -n "$wireproxy_expected" ] || { download_cleanup; warn 'WireProxy 校验清单中没有当前架构的文件。'; return 1; }
+    wireproxy_actual=$(sha256sum "$download_dir/$wireproxy_asset" | awk '{print $1}')
+    [ "$wireproxy_actual" = "$wireproxy_expected" ] || { download_cleanup; warn 'WireProxy SHA-256 校验失败。'; return 1; }
+
+    mkdir -p "$download_dir/wireproxy"
+    tar -xzf "$download_dir/$wireproxy_asset" -C "$download_dir/wireproxy" || { download_cleanup; warn 'WireProxy 压缩包解压失败。'; return 1; }
+    wireproxy_candidate=$(find "$download_dir/wireproxy" -type f -name wireproxy -print | head -n 1)
+    [ -n "$wireproxy_candidate" ] || { download_cleanup; warn '压缩包中没有 wireproxy 可执行文件。'; return 1; }
+    install -m 0755 "$download_dir/$wgcf_asset" "$WARP_WGCF_BIN.new.$$"
+    install -m 0755 "$wireproxy_candidate" "$WARP_WIREPROXY_BIN.new.$$"
+    mv -f "$WARP_WGCF_BIN.new.$$" "$WARP_WGCF_BIN"
+    mv -f "$WARP_WIREPROXY_BIN.new.$$" "$WARP_WIREPROXY_BIN"
+    download_cleanup
+
+    if [ ! -s "$WARP_WIREPROXY_DIR/wgcf-account.toml" ]; then
+        msg '首次注册 Cloudflare WARP 账户。WGCF 会在终端要求确认服务条款，请按提示输入。'
+        (cd "$WARP_WIREPROXY_DIR" && "$WARP_WGCF_BIN" register) || { warn 'WGCF 注册失败。'; return 1; }
+    else
+        msg '检测到已有 WGCF 账户，保留并继续使用。'
+    fi
+    if [ -s "$WARP_WIREPROXY_DIR/wgcf-profile.conf" ]; then
+        cp -p "$WARP_WIREPROXY_DIR/wgcf-profile.conf" "$WARP_WIREPROXY_DIR/wgcf-profile.conf.backup.$(date -u +%Y%m%dT%H%M%SZ)"
+    fi
+    (cd "$WARP_WIREPROXY_DIR" && "$WARP_WGCF_BIN" generate --keepalive=25) || { warn 'WGCF WireGuard 配置生成失败。'; return 1; }
+    [ -s "$WARP_WIREPROXY_DIR/wgcf-profile.conf" ] || { warn 'WGCF 没有生成 wgcf-profile.conf。'; return 1; }
+    chmod 0600 "$WARP_WIREPROXY_DIR/wgcf-account.toml" "$WARP_WIREPROXY_DIR/wgcf-profile.conf"
+
+    wireproxy_tmp="$WARP_WIREPROXY_CONFIG.tmp.$$"
+    cat > "$wireproxy_tmp" <<EOF
+WGConfig = $WARP_WIREPROXY_DIR/wgcf-profile.conf
+
+[Socks5]
+BindAddress = 127.0.0.1:$WARP_PROXY_PORT
+EOF
+    chmod 0600 "$wireproxy_tmp"
+    if ! "$WARP_WIREPROXY_BIN" -c "$wireproxy_tmp" -n >/dev/null 2>&1; then
+        rm -f "$wireproxy_tmp"
+        warn 'WireProxy 配置检查失败；没有覆盖当前配置。'
+        return 1
+    fi
+    if [ -s "$WARP_WIREPROXY_CONFIG" ]; then
+        cp -p "$WARP_WIREPROXY_CONFIG" "$WARP_WIREPROXY_CONFIG.backup.$(date -u +%Y%m%dT%H%M%SZ)"
+    fi
+    mv -f "$wireproxy_tmp" "$WARP_WIREPROXY_CONFIG"
+
+    service_tmp="/etc/systemd/system/$WARP_WIREPROXY_SERVICE.new.$$"
+    cat > "$service_tmp" <<EOF
+[Unit]
+Description=Cloudflare WARP WireGuard userspace SOCKS5 proxy for sing-box
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=$WARP_WIREPROXY_BIN -c $WARP_WIREPROXY_CONFIG
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=$WARP_WIREPROXY_CONFIG $WARP_WIREPROXY_DIR/wgcf-profile.conf
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    chmod 0644 "$service_tmp"
+    mv -f "$service_tmp" "/etc/systemd/system/$WARP_WIREPROXY_SERVICE"
+    systemctl daemon-reload || { warn 'systemd daemon-reload 失败。'; return 1; }
+    systemctl enable "$WARP_WIREPROXY_SERVICE" || { warn 'WireProxy systemd 服务启用失败。'; return 1; }
+    systemctl restart "$WARP_WIREPROXY_SERVICE" || { warn 'WireProxy systemd 服务启动失败。'; return 1; }
+
+    if ! warp_wireproxy_start_and_verify; then
+        warn 'WireProxy 已安装但未通过健康检查。日志：journalctl -u '$WARP_WIREPROXY_SERVICE' -n 100 --no-pager'
+        return 1
+    fi
+    if [ -s "$WARP_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null || printf false)" = true ]; then
+        build_config || return 1
+    fi
+    msg 'Linux WARP WireProxy 后端已安装。它使用用户态 WireGuard，不创建 wg0、不修改 VPS 默认路由；sing-box 仍只把配置的 TCP 域名交给本机 SOCKS5。'
 }
 
 warp_install() {
@@ -5627,7 +5977,7 @@ warp_install() {
 
 warp_enable_routing() {
     need_root
-    command -v warp-cli >/dev/null 2>&1 || { warn '请先安装 Cloudflare WARP：sb-manager warp install'; return 1; }
+    (command -v warp-cli >/dev/null 2>&1 || warp_wireproxy_configured) || { warn '请先运行 sb-manager warp install 或 sb-manager warp wireproxy-install。'; return 1; }
     [ -s "$WARP_STATE_FILE" ] || { warn '请先添加一个或多个域名后缀，例如：sb-manager domain add example.com google.com'; return 1; }
     jq -e '(.domain_suffixes // []) | type == "array" and length > 0 and all(.[]; type == "string")' "$WARP_STATE_FILE" >/dev/null 2>&1 ||
         { warn '没有可用的域名后缀规则。请先执行 sb-manager domain add example.com google.com。'; return 1; }
@@ -5817,12 +6167,132 @@ domain_suffix_command() {
         clear) msg '已清空域名后缀并关闭域名分流。' ;;
     esac
 }
+warp_diagnose() {
+    need_root
+    diagnose_domain=${1:-}
+    diagnose_failed=0
+    msg '========== WARP 域名分流诊断 =========='
+    printf '系统：'
+    if [ -r /etc/os-release ]; then . /etc/os-release; printf '%s %s\n' "${PRETTY_NAME:-${ID:-Linux}}" "${VERSION_ID:-}"; else printf '未知\n'; fi
+    printf 'sing-box：%s\n' "${SB_BIN:-未检测}"
+
+    if [ -s "$WARP_STATE_FILE" ]; then
+        if jq -e 'type == "object" and ((.enabled // false) | type == "boolean") and ((.domain_suffixes // []) | type == "array" and all(.[]; type == "string"))' "$WARP_STATE_FILE" >/dev/null 2>&1; then
+            diagnose_enabled=$(jq -r '.enabled // false' "$WARP_STATE_FILE")
+            diagnose_suffixes=$(jq -r '(.domain_suffixes // []) | join(", ")' "$WARP_STATE_FILE")
+            printf '分流开关：%s\n域名后缀：%s\n' "$diagnose_enabled" "${diagnose_suffixes:-（空）}"
+            [ "$diagnose_enabled" = true ] || { warn '分流状态未启用。'; diagnose_failed=1; }
+            [ -n "$diagnose_suffixes" ] || { warn '域名后缀列表为空。'; diagnose_failed=1; }
+        else
+            warn "WARP 状态文件格式无效：$WARP_STATE_FILE"
+            diagnose_failed=1
+        fi
+    else
+        warn "WARP 状态文件不存在：$WARP_STATE_FILE"
+        diagnose_failed=1
+    fi
+
+    if warp_wireproxy_configured; then
+        printf '\n--- Linux WireProxy / WGCF 后端 ---\n'
+        "$WARP_WIREPROXY_BIN" --version 2>&1 || true
+        systemctl is-active --quiet "$WARP_WIREPROXY_SERVICE" && msg 'WireProxy systemd 服务：active' || { warn 'WireProxy systemd 服务未运行。'; diagnose_failed=1; }
+        if warp_proxy_healthcheck; then
+            msg 'WireProxy SOCKS5 实际出站测试：通过（Cloudflare trace warp=on/plus）。'
+        else
+            warn 'WireProxy SOCKS5 实际出站测试失败。'
+            diagnose_failed=1
+        fi
+    elif command -v warp-cli >/dev/null 2>&1; then
+        printf '\n--- Cloudflare WARP 客户端 ---\n'
+        warp-cli --version 2>&1 || true
+        warp-cli status 2>&1 || true
+        diagnose_settings=$(warp-cli settings 2>&1 || true)
+        printf '%s\n' "$diagnose_settings"
+        if warp_settings_is_proxy "$diagnose_settings"; then
+            msg "WARP Local Proxy 模式与端口 $WARP_PROXY_PORT 已从 settings 确认。"
+        else
+            warn 'warp-cli settings 未确认 Local Proxy / WarpProxy 模式及指定端口。部分 Linux/headless 客户端不提供 Local Proxy；此时当前方案无法建立 SOCKS5 分流。'
+            diagnose_failed=1
+        fi
+        if command -v ss >/dev/null 2>&1 && ss -lnt 2>/dev/null | grep -Eq "127\.0\.0\.1:${WARP_PROXY_PORT}([[:space:]]|$)|\[::1\]:${WARP_PROXY_PORT}([[:space:]]|$)"; then
+            msg "SOCKS5 监听端口：127.0.0.1:$WARP_PROXY_PORT 正在监听。"
+        else
+            warn "未检测到 127.0.0.1:$WARP_PROXY_PORT TCP 监听。"
+            diagnose_failed=1
+        fi
+        if warp_proxy_healthcheck; then
+            msg 'SOCKS5 实际出站测试：通过（Cloudflare trace warp=on/plus）。'
+        else
+            warn 'SOCKS5 实际出站测试失败。此时不应启用 sing-box WARP 路由。'
+            diagnose_failed=1
+        fi
+    else
+        warn '未安装 warp-cli。'
+        diagnose_failed=1
+    fi
+
+    printf '\n--- sing-box 实际配置 ---\n'
+    if [ -s "$CONFIG_FILE" ] && jq empty "$CONFIG_FILE" >/dev/null 2>&1; then
+        if jq -e '
+          ([.outbounds[]? | select(.tag == "warp-proxy" and .type == "socks")] | length == 1) and
+          ([.route.rules[]? | select(.action == "sniff" and .network == ["tcp"])] | length == 1) and
+          ([.route.rules[]? | select(.action == "route" and .outbound == "warp-proxy" and .network == ["tcp"])] | length == 1) and
+          (.route.final == "direct")
+        ' "$CONFIG_FILE" >/dev/null 2>&1; then
+            msg 'sing-box 配置包含 SOCKS WARP outbound、TCP sniff、WARP route 和 direct fallback。'
+            jq -r '
+              "WARP outbound：" + ([.outbounds[]? | select(.tag == "warp-proxy") | (.server + ":" + (.server_port|tostring))][0] // "missing") ,
+              "路由规则：" + ([.route.rules[]? | select(.outbound == "warp-proxy") | ((.domain // []) + (.domain_suffix // [])) | join(", ")][0] // "missing") ,
+              "route.final：" + (.route.final // "未设置")
+            ' "$CONFIG_FILE"
+        else
+            warn 'sing-box 当前配置缺少完整的 WARP route / sniff / SOCKS outbound 规则。'
+            diagnose_failed=1
+        fi
+        if "$SB_BIN" check -c "$CONFIG_FILE" >/dev/null 2>&1; then
+            msg 'sing-box 配置校验：通过。'
+        else
+            warn 'sing-box check 未通过；请查看 sing-box 日志。'
+            diagnose_failed=1
+        fi
+    else
+        warn "sing-box 配置不存在或不是有效 JSON：$CONFIG_FILE"
+        diagnose_failed=1
+    fi
+
+    if [ "$SERVICE_KIND" = systemd ] && command -v systemctl >/dev/null 2>&1; then
+        systemctl is-active --quiet sing-box && msg 'sing-box 服务：active' || { warn 'sing-box 服务未处于 active 状态。'; diagnose_failed=1; }
+    fi
+
+    if [ -n "$diagnose_domain" ]; then
+        printf '\n--- 域名匹配模拟：%s ---\n' "$diagnose_domain"
+        if printf '%s' "$diagnose_domain" | grep -Eq '^[A-Za-z0-9.-]+$' &&
+            jq -e --arg host "$(printf '%s' "$diagnose_domain" | tr '[:upper:]' '[:lower:]' | sed 's/\.$//')" '
+              any((.domain_suffixes // [])[]; . as $suffix | $host == $suffix or ($host | endswith("." + $suffix)))
+            ' "$WARP_STATE_FILE" >/dev/null 2>&1; then
+            msg '该域名命中当前保存的后缀列表（前提是 sing-box 能从代理请求或 TLS SNI/HTTP Host 获得域名）。'
+        else
+            warn '该域名没有命中当前保存的后缀列表。'
+        fi
+    fi
+
+    printf '\n--- 匹配范围说明 ---\n'
+    printf '%s\n' '当前分流只处理 TCP。UDP/QUIC、普通 DNS、裸 IP、TLS ECH 隐藏的内层 SNI，以及无法嗅探出域名的流量不会命中 WARP 域名规则，按 direct 处理。'
+    printf '%s\n' 'Cloudflare 官方说明 Local Proxy 目前仅适用于桌面客户端；Linux VPS 推荐使用 wireproxy-install 部署用户态 WireGuard + SOCKS5 后端。'
+
+    [ "$diagnose_failed" -eq 0 ] || return 1
+    msg '诊断通过：本机 WARP SOCKS5 与 sing-box WARP 路由配置均已就绪。'
+}
+
 warp_recover() {
     need_root
     # Disconnect first: if an older/failed setup left WARP in full-tunnel mode,
     # this restores the host's normal routing table immediately.
     if command -v warp-cli >/dev/null 2>&1; then
         warp-cli disconnect >/dev/null 2>&1 || true
+    fi
+    if warp_wireproxy_configured && command -v systemctl >/dev/null 2>&1; then
+        systemctl stop "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || true
     fi
     warp_disable_routing || {
         warn 'WARP 已断开；但 sing-box 分流配置恢复失败，请检查 sing-box 配置和日志。'
@@ -5834,6 +6304,7 @@ warp_recover() {
 warp_command() {
     case "${1:-status}" in
         install) warp_install ;;
+        wireproxy-install) warp_wireproxy_install ;;
         enable) warp_enable_routing ;;
         disable) warp_disable_routing ;;
         connect)
@@ -5844,12 +6315,21 @@ warp_command() {
             ;;
         recover) warp_recover ;;
         disconnect)
-            # Remove sing-box routes before disconnecting the local proxy.
+            # Remove sing-box routes before stopping the selected WARP backend.
             warp_disable_routing || return 1
-            warp-cli disconnect
+            if warp_wireproxy_configured; then
+                systemctl stop "$WARP_WIREPROXY_SERVICE"
+                if command -v warp-cli >/dev/null 2>&1; then warp-cli disconnect >/dev/null 2>&1 || true; fi
+            elif command -v warp-cli >/dev/null 2>&1; then
+                warp-cli disconnect
+            else
+                warn '没有可用的 WARP 后端。'
+                return 1
+            fi
             ;;
         status) warp_status ;;
-        *) err '用法：sb-manager warp {install|enable|disable|connect|disconnect|recover|status}' ;;
+        diagnose|diag) shift || true; warp_diagnose "$@" ;;
+        *) err '用法：sb-manager warp {install|wireproxy-install|enable|disable|connect|disconnect|recover|status|diagnose [domain]}' ;;
     esac
 }
 
@@ -5920,7 +6400,7 @@ menu() {
             18) add_missing_protocols ;;
             19) remove_protocol ;;
             20) edit_selected_protocol ;;
-            21) warp_status; printf 'WARP 操作：1安装 2启用分流 3关闭分流 4连接 5断开 6网络恢复 0返回：'; IFS= read -r warp_choice || warp_choice=0; case "$warp_choice" in 1) warp_install;; 2) warp_enable_routing;; 3) warp_disable_routing;; 4) warp_command connect;; 5) warp_command disconnect;; 6) warp_recover;; esac ;;
+            21) warp_status; printf 'WARP 操作：1安装 2启用分流 3关闭分流 4连接 5断开 6网络恢复 7诊断 8安装Linux WireProxy后端 0返回：'; IFS= read -r warp_choice || warp_choice=0; case "$warp_choice" in 1) warp_install;; 2) warp_enable_routing;; 3) warp_disable_routing;; 4) warp_command connect;; 5) warp_command disconnect;; 6) warp_recover;; 7) warp_diagnose;; 8) warp_wireproxy_install;; esac ;;
             22) printf '域名规则：1查看 2批量添加 3批量删除 4清空 0返回：'; IFS= read -r domain_choice || domain_choice=0; case "$domain_choice" in 1) domain_suffix_command list;; 2) printf '输入一个或多个域名后缀（空格/逗号/分号分隔）：'; IFS= read -r domain_value || domain_value=; domain_suffix_command add "$domain_value";; 3) printf '输入要删除的一个或多个后缀（空格/逗号/分号分隔）：'; IFS= read -r domain_value || domain_value=; domain_suffix_command remove "$domain_value";; 4) domain_suffix_command clear;; esac ;;
             23) tcp_tune_menu ;;
             0) exit 0 ;;
@@ -5945,7 +6425,20 @@ install_manager_command() {
 
 main() {
     need_root
+    if [ "${1:-}" = lock-status ]; then
+        show_manager_lock_status
+        return 0
+    fi
+    if [ "${1:-}" = version ] || [ "${1:-}" = --version ]; then
+        manager_show_version
+        return 0
+    fi
     acquire_manager_lock
+    if [ "${1:-}" = update ]; then
+        shift
+        manager_update "$@"
+        return 0
+    fi
     if [ "${1:-}" = bbr ] || [ "${1:-}" = bbr-status ]; then
         if [ -f /etc/alpine-release ]; then
             OS_FAMILY=alpine
