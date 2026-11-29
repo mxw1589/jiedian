@@ -2069,7 +2069,7 @@ build_config() {
         return 1
     }
     # Apply optional Cloudflare WARP SOCKS proxy routing and custom domain suffix rules.
-    if [ -s "$WARP_STATE_FILE" ] && command -v jq >/dev/null 2>&1; then
+    if [ -n "${WARP_STATE_FILE:-}" ] && [ -s "$WARP_STATE_FILE" ] && command -v jq >/dev/null 2>&1; then
         warp_enabled=$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null || printf false)
         if [ "$warp_enabled" = true ]; then
             if ! jq --argjson port "$WARP_PROXY_PORT" '
