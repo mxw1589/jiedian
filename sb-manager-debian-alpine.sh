@@ -38,6 +38,8 @@ PORT_HISTORY_FILTER='
         usable_ports;
 '
 STATE_FILE="$APP_DIR/manager.json"
+WARP_STATE_FILE="$APP_DIR/warp-routing.json"
+WARP_PROXY_PORT=40000
 CONFIG_FILE="$APP_DIR/config.json"
 CERT_DIR="$APP_DIR/cert"
 CERT_FILE="$CERT_DIR/fullchain.pem"
@@ -80,16 +82,6 @@ CLOUDFLARED_SERVICE=cloudflared-sb-tunnel
 MANAGED_SB_BIN=/usr/local/libexec/sb-manager/sing-box
 NEED_CERT=0
 NEED_ORIGIN=1
-WARP_ENABLED=0
-WARP_PRIVATE_KEY=""
-WARP_IPV4=""
-WARP_IPV6=""
-WARP_PEER_PUBLIC_KEY="bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
-WARP_ENDPOINT="162.159.192.1"
-WARP_ENDPOINT_PORT=2408
-WARP_RESERVED="0,0,0"
-WARP_MTU=1280
-WARP_DOMAINS=""
 BBR_SYSCTL_FILE=/etc/sysctl.d/99-sb-manager-bbr.conf
 BBR_MODULES_FILE=/etc/modules-load.d/sb-manager-bbr.conf
 BBR_BACKUP_FILE="$APP_DIR/bbr-previous.conf"
@@ -146,7 +138,9 @@ acquire_manager_lock() {
             fi
             manager_lock_owned=1
             trap 'release_manager_lock' 0
-            trap 'exit 129' HUP
+            # Keep long-running install/update jobs alive if the SSH transport drops.
+            # The process remains manageable through its PID/log files.
+            trap '' HUP
             trap 'exit 130' INT
             trap 'exit 143' TERM
             return 0
@@ -1858,8 +1852,6 @@ cloudflared_status() {
 
 save_state() {
     tmp=$(umask 077; mktemp "$STATE_FILE.tmp.XXXXXX") || { warn '无法创建安全的管理状态临时文件。'; return 1; }
-    warp_reserved_json=$(warp_reserved_to_json "$WARP_RESERVED")
-    warp_domains_json=$(warp_domains_to_json "$WARP_DOMAINS")
     if ! jq -n \
       --argjson saved_ports "$PORT_HISTORY" \
       --arg origin_addr "$ORIGIN_ADDR" \
@@ -1913,17 +1905,7 @@ save_state() {
       --arg enable_vless_reality "$ENABLE_VLESS_REALITY" \
       --arg enable_naive "$ENABLE_NAIVE" \
       --arg enable_anytls_reality "$ENABLE_ANYTLS_REALITY" \
-      --arg enable_warp "$WARP_ENABLED" \
-      --arg warp_private_key "$WARP_PRIVATE_KEY" \
-      --arg warp_ipv4 "$WARP_IPV4" \
-      --arg warp_ipv6 "$WARP_IPV6" \
-      --arg warp_peer_public_key "$WARP_PEER_PUBLIC_KEY" \
-      --arg warp_endpoint "$WARP_ENDPOINT" \
-      --arg warp_endpoint_port "${WARP_ENDPOINT_PORT:-2408}" \
-      --argjson warp_reserved "$warp_reserved_json" \
-      --arg warp_mtu "${WARP_MTU:-1280}" \
-      --argjson warp_domains "$warp_domains_json" \
-      "$PORT_HISTORY_FILTER"'{origin_addr:$origin_addr,origin_ipv6:$origin_ipv6,preferred_ip:$preferred_ip,preferred_ipv6:$preferred_ipv6,ws_server:$ws_server,enabled_ws_argo:($enable_ws_argo=="1"),enabled_ss2022:($enable_ss2022=="1"),ss2022_port:(if $enable_ss2022=="1" then ($ss2022_port|tonumber) else null end),ss2022_password:$ss2022_password,enabled_snell_v6:($enable_snell_v6=="1"),snell_v6_port:(if $enable_snell_v6=="1" then ($snell_v6_port|tonumber) else null end),snell_v6_psk:$snell_v6_psk,snell_v6_mode:$snell_v6_mode,argo_port:(if $enable_ws_argo=="1" then ($argo_port|tonumber) else null end),argo_server:$argo_server,argo_uuid:$argo_uuid,argo_path:$argo_path,argo_host:$argo_host,argo_tunnel_name:$argo_tunnel_name,tls_domain:$tls_domain,ws_host:$ws_host,reality_sni:$reality_sni,enabled_anytls:($enable_anytls=="1"),enabled_ws_tls:($enable_ws_tls=="1"),enabled_vless_reality:($enable_vless_reality=="1"),enabled_naive:($enable_naive=="1"),enabled_anytls_reality:($enable_anytls_reality=="1"),anytls_port:(if $enable_anytls=="1" then ($anytls_port|tonumber) else null end),ws_port:(if $enable_ws_tls=="1" then ($ws_port|tonumber) else null end),reality_port:(if $enable_vless_reality=="1" then ($reality_port|tonumber) else null end),naive_port:(if $enable_naive=="1" then ($naive_port|tonumber) else null end),anyreality_port:(if $enable_anytls_reality=="1" then ($anyreality_port|tonumber) else null end),naive_username:$naive_username,naive_password:$naive_password,anyreality_password:$anyreality_password,anyreality_private:$anyreality_private,anyreality_public:$anyreality_public,anyreality_sid:$anyreality_sid,anytls_password:$anytls_password,ws_uuid:$ws_uuid,reality_uuid:$reality_uuid,reality_private:$reality_private,reality_public:$reality_public,reality_sid:$reality_sid,ws_path:$ws_path,cert_file:$cert_file,key_file:$key_file,cert_mode:$cert_mode,cf_zone_name:$cf_zone_name,node_prefix:$node_prefix,node_ip_mode:$node_ip_mode,enabled_warp:($enable_warp=="1"),warp_private_key:$warp_private_key,warp_ipv4:$warp_ipv4,warp_ipv6:$warp_ipv6,warp_peer_public_key:$warp_peer_public_key,warp_endpoint:$warp_endpoint,warp_endpoint_port:($warp_endpoint_port|tonumber),warp_reserved:$warp_reserved,warp_mtu:($warp_mtu|tonumber),warp_domains:$warp_domains} | .port_history = ($saved_ports + active_ports)' > "$tmp"; then
+      "$PORT_HISTORY_FILTER"'{origin_addr:$origin_addr,origin_ipv6:$origin_ipv6,preferred_ip:$preferred_ip,preferred_ipv6:$preferred_ipv6,ws_server:$ws_server,enabled_ws_argo:($enable_ws_argo=="1"),enabled_ss2022:($enable_ss2022=="1"),ss2022_port:(if $enable_ss2022=="1" then ($ss2022_port|tonumber) else null end),ss2022_password:$ss2022_password,enabled_snell_v6:($enable_snell_v6=="1"),snell_v6_port:(if $enable_snell_v6=="1" then ($snell_v6_port|tonumber) else null end),snell_v6_psk:$snell_v6_psk,snell_v6_mode:$snell_v6_mode,argo_port:(if $enable_ws_argo=="1" then ($argo_port|tonumber) else null end),argo_server:$argo_server,argo_uuid:$argo_uuid,argo_path:$argo_path,argo_host:$argo_host,argo_tunnel_name:$argo_tunnel_name,tls_domain:$tls_domain,ws_host:$ws_host,reality_sni:$reality_sni,enabled_anytls:($enable_anytls=="1"),enabled_ws_tls:($enable_ws_tls=="1"),enabled_vless_reality:($enable_vless_reality=="1"),enabled_naive:($enable_naive=="1"),enabled_anytls_reality:($enable_anytls_reality=="1"),anytls_port:(if $enable_anytls=="1" then ($anytls_port|tonumber) else null end),ws_port:(if $enable_ws_tls=="1" then ($ws_port|tonumber) else null end),reality_port:(if $enable_vless_reality=="1" then ($reality_port|tonumber) else null end),naive_port:(if $enable_naive=="1" then ($naive_port|tonumber) else null end),anyreality_port:(if $enable_anytls_reality=="1" then ($anyreality_port|tonumber) else null end),naive_username:$naive_username,naive_password:$naive_password,anyreality_password:$anyreality_password,anyreality_private:$anyreality_private,anyreality_public:$anyreality_public,anyreality_sid:$anyreality_sid,anytls_password:$anytls_password,ws_uuid:$ws_uuid,reality_uuid:$reality_uuid,reality_private:$reality_private,reality_public:$reality_public,reality_sid:$reality_sid,ws_path:$ws_path,cert_file:$cert_file,key_file:$key_file,cert_mode:$cert_mode,cf_zone_name:$cf_zone_name,node_prefix:$node_prefix,node_ip_mode:$node_ip_mode} | .port_history = ($saved_ports + active_ports)' > "$tmp"; then
         rm -f "$tmp"
         warn '无法生成 manager.json；原有管理状态未更改。'
         return 1
@@ -2004,16 +1986,6 @@ load_state() {
     [ "$ENABLE_WS_TLS" = 1 ] || { WS_SERVER=""; WS_HOST=""; }
     [ "$ENABLE_WS_ARGO" = 0 ] || ARGO_SERVER=${ARGO_SERVER:-$ARGO_HOST}
     [ -s "$ARGO_TOKEN_FILE" ] && ARGO_TOKEN=$(cat "$ARGO_TOKEN_FILE") || ARGO_TOKEN=""
-    WARP_ENABLED=$(jq -r 'if .enabled_warp == true then "1" else "0" end' "$STATE_FILE")
-    WARP_PRIVATE_KEY=$(jq -r '.warp_private_key // ""' "$STATE_FILE")
-    WARP_IPV4=$(jq -r '.warp_ipv4 // ""' "$STATE_FILE")
-    WARP_IPV6=$(jq -r '.warp_ipv6 // ""' "$STATE_FILE")
-    WARP_PEER_PUBLIC_KEY=$(jq -r '.warp_peer_public_key // "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="' "$STATE_FILE")
-    WARP_ENDPOINT=$(jq -r '.warp_endpoint // "162.159.192.1"' "$STATE_FILE")
-    WARP_ENDPOINT_PORT=$(jq -r '.warp_endpoint_port // 2408' "$STATE_FILE")
-    WARP_RESERVED=$(jq -r 'if (.warp_reserved | type) == "array" and (.warp_reserved | length) == 3 then (.warp_reserved | map(tostring) | join(",")) else "0,0,0" end' "$STATE_FILE")
-    WARP_MTU=$(jq -r '.warp_mtu // 1280' "$STATE_FILE")
-    WARP_DOMAINS=$(jq -r 'if (.warp_domains | type) == "array" then (.warp_domains | map(select(type == "string" and length > 0)) | join(",")) else "" end' "$STATE_FILE")
 }
 
 migrate_legacy_argo() {
@@ -2040,24 +2012,6 @@ derive_runtime_needs() {
 }
 
 build_config() {
-    if [ "${WARP_ENABLED:-0}" = 1 ]; then
-        if [ -z "${WARP_PRIVATE_KEY:-}" ] || [ -z "${WARP_PEER_PUBLIC_KEY:-}" ] || [ -z "${WARP_ENDPOINT:-}" ] ||
-           { [ -z "${WARP_IPV4:-}" ] && [ -z "${WARP_IPV6:-}" ]; }; then
-            warn 'WARP 凭据或地址不完整，无法启用 WARP 分流；原配置未更改。'
-            return 1
-        fi
-    fi
-    warp_reserved_json='[0,0,0]'
-    warp_domains_json='[]'
-    if [ "${WARP_ENABLED:-0}" = 1 ]; then
-        warp_reserved_json=$(jq -cn --arg raw "${WARP_RESERVED:-0,0,0}" '
-          ($raw | split(",") | map(gsub("^\\s+|\\s+$";"") | tonumber?)) as $nums |
-          if ($nums | length) == 3 and all($nums[]; . != null and . >= 0 and . <= 255 and floor == .) then $nums else [0,0,0] end
-        ' 2>/dev/null || printf '[0,0,0]')
-        warp_domains_json=$(jq -cn --arg raw "${WARP_DOMAINS:-}" '
-          [$raw | split(",")[] | gsub("^\\s+|\\s+$";"") | select(length > 0)] | unique
-        ' 2>/dev/null || printf '[]')
-    fi
     tmp=$(umask 077; mktemp "$CONFIG_FILE.tmp.XXXXXX") || { warn '无法创建安全的配置临时文件。'; return 1; }
     if ipv6_kernel_enabled; then listen_addr="::"; else listen_addr="0.0.0.0"; fi
 
@@ -2100,16 +2054,6 @@ build_config() {
       --argjson enable_vless_reality "$([ "$ENABLE_VLESS_REALITY" = 1 ] && printf true || printf false)" \
       --argjson enable_naive "$([ "$ENABLE_NAIVE" = 1 ] && printf true || printf false)" \
       --argjson enable_anytls_reality "$([ "$ENABLE_ANYTLS_REALITY" = 1 ] && printf true || printf false)" \
-      --argjson enable_warp "$([ "${WARP_ENABLED:-0}" = 1 ] && printf true || printf false)" \
-      --arg warp_private_key "${WARP_PRIVATE_KEY:-}" \
-      --arg warp_ipv4 "${WARP_IPV4:-}" \
-      --arg warp_ipv6 "${WARP_IPV6:-}" \
-      --arg warp_peer_public_key "${WARP_PEER_PUBLIC_KEY:-}" \
-      --arg warp_endpoint "${WARP_ENDPOINT:-162.159.192.1}" \
-      --arg warp_endpoint_port "${WARP_ENDPOINT_PORT:-2408}" \
-      --argjson warp_reserved "$warp_reserved_json" \
-      --arg warp_mtu "${WARP_MTU:-1280}" \
-      --argjson warp_domains "$warp_domains_json" \
       '{log:{level:"info",timestamp:true},inbounds:[
         (if $enable_anytls then {type:"anytls",tag:"anytls-in",listen:$listen_addr,listen_port:($anytls_port|tonumber),users:[{name:"primary",password:$anytls_password}],tls:{enabled:true,server_name:$tls_domain,certificate_path:$cert_file,key_path:$key_file}} else empty end),
         (if $enable_ws_tls then {type:"vless",tag:"vless-ws-tls-in",listen:$listen_addr,listen_port:($ws_port|tonumber),users:[{uuid:$ws_uuid}],tls:{enabled:true,server_name:$tls_domain,certificate_path:$cert_file,key_path:$key_file},transport:{type:"ws",path:$ws_path}} else empty end),
@@ -2119,11 +2063,28 @@ build_config() {
         (if $enable_vless_reality then {type:"vless",tag:"vless-reality-in",listen:$listen_addr,listen_port:($reality_port|tonumber),users:[{uuid:$reality_uuid,flow:"xtls-rprx-vision"}],tls:{enabled:true,server_name:$reality_sni,reality:{enabled:true,handshake:{server:$reality_sni,server_port:443},private_key:$reality_private,short_id:[$reality_sid]}}} else empty end),
         (if $enable_naive then {type:"naive",tag:"naive-in",network:"tcp",listen:$listen_addr,listen_port:($naive_port|tonumber),users:[{username:$naive_username,password:$naive_password}],tls:{enabled:true,server_name:$tls_domain,alpn:["h2"],certificate_path:$cert_file,key_path:$key_file}} else empty end),
         (if $enable_anytls_reality then {type:"anytls",tag:"anytls-reality-in",listen:$listen_addr,listen_port:($anyreality_port|tonumber),users:[{name:"primary",password:$anyreality_password}],tls:{enabled:true,server_name:$reality_sni,reality:{enabled:true,handshake:{server:$reality_sni,server_port:443},private_key:$anyreality_private,short_id:[$anyreality_sid]}}} else empty end)
-      ],outbounds:[{type:"direct",tag:"direct"}]} + (if $enable_warp then {endpoints:[{type:"wireguard",tag:"warp-out",mtu:($warp_mtu|tonumber),address:([($warp_ipv4|select(length>0)),($warp_ipv6|select(length>0))]),private_key:$warp_private_key,peers:[{address:$warp_endpoint,port:($warp_endpoint_port|tonumber),public_key:$warp_peer_public_key,allowed_ips:["0.0.0.0/0","::/0"],reserved:$warp_reserved}]}],route:{rules:([{action:"sniff"}] + (if ($warp_domains|length) > 0 then [{domain_suffix:$warp_domains,outbound:"warp-out"}] else [] end)),final:"direct"}} else {} end)' > "$tmp" || {
+      ],outbounds:[{type:"direct",tag:"direct"}]}' > "$tmp" || {
         rm -f "$tmp"
         warn '无法生成 sing-box 配置；原配置未更改。'
         return 1
     }
+    # Apply optional Cloudflare WARP SOCKS proxy routing and custom domain suffix rules.
+    if [ -s "$WARP_STATE_FILE" ] && command -v jq >/dev/null 2>&1; then
+        warp_enabled=$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null || printf false)
+        if [ "$warp_enabled" = true ]; then
+            if ! jq --argjson port "$WARP_PROXY_PORT" '
+                .outbounds += [{type:"socks",tag:"warp-proxy",server:"127.0.0.1",server_port:$port}]
+                | .route = (.route // {})
+                | .route.rules = ([.route.rules[]?] + [{domain_suffix:(input.domain_suffixes // []),outbound:"warp-proxy"}] | map(select((.domain_suffix // [])|length>0)))
+            ' "$tmp" "$WARP_STATE_FILE" > "$tmp.warp"; then
+                rm -f "$tmp" "$tmp.warp"
+                warn '无法应用 WARP 域名分流配置；原配置未更改。'
+                return 1
+            fi
+            mv -f "$tmp.warp" "$tmp" || { rm -f "$tmp"; return 1; }
+        fi
+    fi
+
     if ! "$SB_BIN" check -c "$tmp"; then
         rm -f "$tmp"
         warn 'sing-box 配置检查失败，原配置未更改。'
@@ -5029,393 +4990,116 @@ diagnose_naive() {
 }
 
 
-warp_reserved_to_json() {
-    raw_res=$(trim_value "${1:-0,0,0}")
-    [ -n "$raw_res" ] || raw_res="0,0,0"
-    jq -cn --arg raw "$raw_res" '
-      ($raw | split(",") | map(gsub("^\\s+|\\s+$";"") | tonumber?)) as $nums |
-      if ($nums | length) == 3 and all($nums[]; . != null and . >= 0 and . <= 255 and floor == .) then $nums else [0,0,0] end
-    ' 2>/dev/null || printf '[0,0,0]'
-}
-
-normalize_warp_domain_token() {
-    _nwd_tok=$(trim_value "${1:-}")
-    [ -n "$_nwd_tok" ] || return 1
-    _nwd_tok=${_nwd_tok#http://}
-    _nwd_tok=${_nwd_tok#https://}
-    _nwd_tok=${_nwd_tok%%/*}
-    _nwd_tok=${_nwd_tok%%:*}
-    _nwd_tok=${_nwd_tok#.}
-    _nwd_tok=$(printf '%s' "$_nwd_tok" | tr '[:upper:]' '[:lower:]')
-    [ -n "$_nwd_tok" ] || return 1
-    case "$_nwd_tok" in *[!0-9.]*) ;; *) return 1 ;; esac
-    valid_domain "$_nwd_tok" || return 1
-    printf '%s' "$_nwd_tok"
-}
-
-warp_domains_to_json() {
-    _wdj_raw=${1:-}
-    jq -cn --arg raw "$_wdj_raw" '
-      [$raw | split(",")[] | gsub("^\\s+|\\s+$";"") | select(length > 0)] | unique
-    ' 2>/dev/null || printf '[]'
-}
-
-parse_warp_domain_inputs() {
-    _pwdi_parsed=""
-    case $- in *f*) _pwdi_noglob=1 ;; *) _pwdi_noglob=0 ;; esac
-    set -f
-    for _pwdi_arg in "$@"; do
-        _pwdi_spaced=$(printf '%s' "$_pwdi_arg" | tr ',\t\r\n' '    ')
-        for _pwdi_part in $_pwdi_spaced; do
-            _pwdi_part=$(trim_value "$_pwdi_part")
-            [ -n "$_pwdi_part" ] || continue
-            _pwdi_norm=$(normalize_warp_domain_token "$_pwdi_part") || {
-                [ "$_pwdi_noglob" = 1 ] || set +f
-                warn "无效的域名后缀：$_pwdi_part"
-                return 1
-            }
-            case ",$_pwdi_parsed," in
-                *",$_pwdi_norm,"*) ;;
-                *) _pwdi_parsed=${_pwdi_parsed:+$_pwdi_parsed,}$_pwdi_norm ;;
-            esac
-        done
-    done
-    [ "$_pwdi_noglob" = 1 ] || set +f
-    printf '%s' "$_pwdi_parsed"
-}
-
-merge_warp_domains() {
-    _mwd_base=${1:-}
-    shift
-    _mwd_add=$(parse_warp_domain_inputs "$@") || return 1
-    _mwd_merged=$_mwd_base
-    _mwd_ifs=$IFS
-    IFS=','
-    for _mwd_item in $_mwd_add; do
-        IFS=$_mwd_ifs
-        [ -n "$_mwd_item" ] || continue
-        case ",$_mwd_merged," in
-            *",$_mwd_item,"*) ;;
-            *) _mwd_merged=${_mwd_merged:+$_mwd_merged,}$_mwd_item ;;
-        esac
-    done
-    IFS=$_mwd_ifs
-    printf '%s' "$_mwd_merged"
-}
-
-remove_warp_domains() {
-    _rwd_base=${1:-}
-    shift
-    _rwd_rm=$(parse_warp_domain_inputs "$@") || return 1
-    _rwd_kept=""
-    _rwd_ifs=$IFS
-    IFS=','
-    for _rwd_item in $_rwd_base; do
-        IFS=$_rwd_ifs
-        [ -n "$_rwd_item" ] || continue
-        case ",$_rwd_rm," in
-            *",$_rwd_item,"*) ;;
-            *) _rwd_kept=${_rwd_kept:+$_rwd_kept,}$_rwd_item ;;
-        esac
-    done
-    IFS=$_rwd_ifs
-    printf '%s' "$_rwd_kept"
-}
-
-decode_warp_client_id_reserved() {
-    cid=${1:-}
-    [ -n "$cid" ] || { printf '0,0,0'; return 0; }
-    bytes=$(printf '%s' "$cid" | base64 -d 2>/dev/null | od -An -N3 -tu1 2>/dev/null | awk '{if (NF>=3) printf "%d,%d,%d", $1, $2, $3}')
-    if [ -n "$bytes" ]; then
-        printf '%s' "$bytes"
+warp_status() {
+    if command -v warp-cli >/dev/null 2>&1; then
+        warp-cli status 2>&1 || true
+        warp-cli settings 2>&1 || true
     else
-        printf '0,0,0'
+        printf '%s\n' 'Cloudflare WARP 客户端未安装。'
+    fi
+    if [ -s "$WARP_STATE_FILE" ]; then
+        printf '\nWARP 分流状态：'
+        jq -r '"enabled=" + ((.enabled // false)|tostring) + "\n域名后缀=" + ((.domain_suffixes // [])|join(","))' "$WARP_STATE_FILE" 2>/dev/null || cat "$WARP_STATE_FILE"
     fi
 }
 
-default_warp_endpoint() {
-    if [ -n "${ORIGIN_ADDR:-}" ] || ip -4 route get 1.1.1.1 >/dev/null 2>&1; then
-        printf '162.159.192.1'
-    else
-        printf '2606:4700:d0::a29f:c001'
-    fi
-}
-
-register_warp_account() {
-    msg '正在生成 WireGuard 密钥并向 Cloudflare WARP 注册免费账户……'
-    [ -n "${SB_BIN:-}" ] || SB_BIN="$(resolve_sing_box_binary 2>/dev/null || printf /usr/bin/sing-box)"
-    [ -x "$SB_BIN" ] || { warn "找不到可执行的 sing-box 二进制：$SB_BIN"; return 1; }
-    kp=$("$SB_BIN" generate wg-keypair 2>/dev/null) || { warn 'sing-box 生成 WireGuard 密钥对失败。'; return 1; }
-    wg_priv=$(printf '%s
-' "$kp" | sed -n 's/^PrivateKey:[[:space:]]*//p' | head -n 1)
-    wg_pub=$(printf '%s
-' "$kp" | sed -n 's/^PublicKey:[[:space:]]*//p' | head -n 1)
-    [ -n "$wg_priv" ] && [ -n "$wg_pub" ] || { warn '无法解析 WireGuard 密钥对输出。'; return 1; }
-
-    tos_ts=$(date -u +%Y-%m-%dT%H:%M:%S.000Z 2>/dev/null || printf '2026-01-01T00:00:00.000Z')
-    reg_payload=$(jq -cn --arg key "$wg_pub" --arg tos "$tos_ts" '{key:$key,install_id:"",fcm_token:"",tos:$tos,model:"Android",serial_number:"",locale:"en_US"}')
-    reg_resp=$(curl -fsSL --connect-timeout 10 --max-time 25         -H 'User-Agent: okhttp/3.12.1'         -H 'Content-Type: application/json; charset=UTF-8'         -X POST -d "$reg_payload"         'https://api.cloudflareclient.com/v0a2158/reg' 2>/dev/null) || {
-        warn '请求 Cloudflare WARP 注册接口失败，可改用手动填写 WireGuard 参数。'
-        return 1
-    }
-    w_v4=$(printf '%s' "$reg_resp" | jq -r '.config.interface.addresses.v4 // ""' 2>/dev/null)
-    w_v6=$(printf '%s' "$reg_resp" | jq -r '.config.interface.addresses.v6 // ""' 2>/dev/null)
-    w_peer_pub=$(printf '%s' "$reg_resp" | jq -r '.config.peers[0].public_key // "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="' 2>/dev/null)
-    w_cid=$(printf '%s' "$reg_resp" | jq -r '.config.client_id // ""' 2>/dev/null)
-    [ -n "$w_v4" ] || [ -n "$w_v6" ] || { warn 'WARP 注册响应缺少接口地址，可改用手动填写参数。'; return 1; }
-    case "$w_v4" in */*) ;; '') ;; *) w_v4="${w_v4}/32" ;; esac
-    case "$w_v6" in */*) ;; '') ;; *) w_v6="${w_v6}/128" ;; esac
-
-    WARP_PRIVATE_KEY=$wg_priv
-    WARP_IPV4=$w_v4
-    WARP_IPV6=$w_v6
-    WARP_PEER_PUBLIC_KEY=${w_peer_pub:-bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=}
-    WARP_ENDPOINT=$(default_warp_endpoint)
-    WARP_ENDPOINT_PORT=2408
-    WARP_RESERVED=$(decode_warp_client_id_reserved "$w_cid")
-    WARP_MTU=1280
-    msg "WARP 注册成功：Endpoint=$WARP_ENDPOINT:$WARP_ENDPOINT_PORT | IPv4=${WARP_IPV4:-无} | IPv6=${WARP_IPV6:-无}"
-    return 0
-}
-
-configure_warp_manual() {
-    ask_value 'WireGuard PrivateKey' "$WARP_PRIVATE_KEY"
-    WARP_PRIVATE_KEY=$(trim_value "$REPLY")
-    ask_value 'WARP 接口 IPv4（例如 172.16.0.2/32，可留空）' "$WARP_IPV4"
-    WARP_IPV4=$(trim_value "$REPLY")
-    ask_value 'WARP 接口 IPv6（例如 2606:4700:110:...::2/128，可留空）' "$WARP_IPV6"
-    WARP_IPV6=$(trim_value "$REPLY")
-    ask_value 'WARP Peer PublicKey' "${WARP_PEER_PUBLIC_KEY:-bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=}"
-    WARP_PEER_PUBLIC_KEY=$(trim_value "$REPLY")
-    ask_value 'WARP Endpoint 地址' "${WARP_ENDPOINT:-162.159.192.1}"
-    WARP_ENDPOINT=$(trim_value "$REPLY")
-    ask_value 'WARP Endpoint 端口' "${WARP_ENDPOINT_PORT:-2408}"
-    WARP_ENDPOINT_PORT=$(trim_value "$REPLY")
-    ask_value 'WARP Reserved（3 个 0-255 数字，逗号分隔）' "${WARP_RESERVED:-0,0,0}"
-    WARP_RESERVED=$(trim_value "$REPLY")
-    ask_value 'WARP MTU' "${WARP_MTU:-1280}"
-    WARP_MTU=$(trim_value "$REPLY")
-}
-
-apply_warp_config() {
-    if ! build_config; then
+warp_install() {
+    need_root
+    if [ -f /etc/alpine-release ]; then
+        warn '当前 Alpine 不提供本脚本自动安装 Cloudflare WARP 的受支持官方仓库；请使用 Debian/Ubuntu，或自行安装兼容的 warp-cli。'
         return 1
     fi
-    return 0
+    [ -f /etc/debian_version ] || { warn 'WARP 自动安装仅支持 Debian/Ubuntu。'; return 1; }
+    command -v curl >/dev/null 2>&1 || { apt-get update && apt-get install -y curl gpg; }
+    install -d -m 0755 /usr/share/keyrings
+    curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --dearmor --yes -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg || return 1
+    printf '%s\n' "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(. /etc/os-release && printf '%s' "$VERSION_CODENAME") main" > /etc/apt/sources.list.d/cloudflare-client.list
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y cloudflare-warp
+    command -v warp-cli >/dev/null 2>&1 || return 1
+    warp-cli --accept-tos registration new || true
+    warp-cli mode proxy || true
+    warp-cli proxy port "$WARP_PROXY_PORT" || true
+    warp-cli connect
+    msg 'WARP 客户端已安装并尝试连接。请运行 sb-manager warp status 检查连接状态。'
 }
 
-show_warp_status() {
-    printf '
-========== WARP 域名分流状态 ==========
-'
-    printf '状态：%s
-' "$([ "${WARP_ENABLED:-0}" = 1 ] && printf '已启用（用户态 WireGuard，不影响宿主机路由与 SSH）' || printf '未启用')"
-    printf 'Endpoint：%s:%s
-' "${WARP_ENDPOINT:-162.159.192.1}" "${WARP_ENDPOINT_PORT:-2408}"
-    printf '接口地址：IPv4=%s | IPv6=%s | MTU=%s | Reserved=%s
-'         "${WARP_IPV4:-未设置}" "${WARP_IPV6:-未设置}" "${WARP_MTU:-1280}" "${WARP_RESERVED:-0,0,0}"
-    printf '私钥：%s
-' "$([ -n "${WARP_PRIVATE_KEY:-}" ] && printf '已配置' || printf '未配置')"
-    if [ -n "${WARP_DOMAINS:-}" ]; then
-        printf '分流后缀域名（%s）：
-' "$(printf '%s' "$WARP_DOMAINS" | awk -F, '{print NF}')"
-        old_ifs=$IFS
-        IFS=','
-        idx=1
-        for d in $WARP_DOMAINS; do
-            IFS=$old_ifs
-            [ -n "$d" ] || continue
-            printf '  %d. %s
-' "$idx" "$d"
-            idx=$((idx + 1))
-        done
-        IFS=$old_ifs
+warp_enable_routing() {
+    need_root
+    command -v warp-cli >/dev/null 2>&1 || { warn '请先安装 Cloudflare WARP：sb-manager warp install'; return 1; }
+    install -d -m 0700 "$APP_DIR"
+    if [ -s "$WARP_STATE_FILE" ]; then
+        jq '.enabled=true' "$WARP_STATE_FILE" > "$WARP_STATE_FILE.tmp" && mv "$WARP_STATE_FILE.tmp" "$WARP_STATE_FILE"
     else
-        printf '分流后缀域名：无（当前所有流量直连）
-'
+        printf '%s\n' '{"enabled":true,"domain_suffixes":[]}' > "$WARP_STATE_FILE"
+        chmod 0600 "$WARP_STATE_FILE"
     fi
+    warp-cli mode proxy || return 1
+    warp-cli proxy port "$WARP_PROXY_PORT" || return 1
+    warp-cli connect || return 1
+    build_config || { warn 'WARP 分流已保存，但 sing-box 配置未能应用。'; return 1; }
+    service_restart || return 1
+    msg "WARP SOCKS 代理已启用，监听 127.0.0.1:$WARP_PROXY_PORT。"
 }
 
-warp_usage() {
-    cat <<'EOF_WARP_USAGE'
-用法：
-  sb-manager warp status                    查看当前 WARP 分流状态与后缀域名列表
-  sb-manager warp enable|on                 启用 WARP 分流（未配置凭据时自动注册）
-  sb-manager warp disable|off               关闭 WARP 分流（保留凭据与域名列表）
-  sb-manager warp setup|register            自动注册或刷新 WARP WireGuard 凭据
-  sb-manager warp domains <d1> [d2 ...]     替换自定义后缀域名列表（支持空格或逗号分隔）
-  sb-manager warp add <d1> [d2 ...]         追加自定义后缀域名（自动去重并规范化）
-  sb-manager warp remove|del <d1> [d2 ...]  删除指定后缀域名
-  sb-manager warp clear                     清空所有自定义后缀域名
-EOF_WARP_USAGE
-}
-
-warp_cli() {
-    load_state
-    derive_runtime_needs
-    if [ -f /etc/alpine-release ]; then OS_FAMILY=alpine
-    elif [ -f /etc/debian_version ]; then OS_FAMILY=debian
-    else err '仅支持 Debian 和 Alpine Linux。'; fi
-    detect_service_manager || err '未检测到正在运行的 systemd 或可用的 OpenRC 服务管理器。'
-    SB_BIN="$(resolve_sing_box_binary 2>/dev/null || printf /usr/bin/sing-box)"
-
-    sub=${1:-status}
-    [ "$#" -eq 0 ] || shift
-    case "$sub" in
-        status|show)
-            show_warp_status
-            ;;
-        enable|on)
-            if [ -z "${WARP_PRIVATE_KEY:-}" ] || { [ -z "${WARP_IPV4:-}" ] && [ -z "${WARP_IPV6:-}" ]; }; then
-                register_warp_account || err 'WARP 自动注册失败；请检查网络或运行 sb-manager 进入菜单 21 手动填写。'
-            fi
-            WARP_ENABLED=1
-            apply_warp_config || err 'WARP 分流启用失败，已保留原配置。'
-            show_warp_status
-            ;;
-        disable|off)
-            WARP_ENABLED=0
-            apply_warp_config || err 'WARP 分流关闭失败，已保留原配置。'
-            show_warp_status
-            ;;
-        setup|register)
-            register_warp_account || err 'WARP 注册失败，未更改现有配置。'
-            if [ "${WARP_ENABLED:-0}" = 1 ]; then
-                apply_warp_config || err '应用新 WARP 凭据失败。'
-            else
-                save_state || err '保存 WARP 凭据失败。'
-            fi
-            show_warp_status
-            ;;
-        domains|set)
-            [ "$#" -ge 1 ] || err '请至少提供一个后缀域名，例如：sb-manager warp domains openai.com chatgpt.com'
-            new_domains=$(parse_warp_domain_inputs "$@") || exit 1
-            [ -n "$new_domains" ] || err '未解析到有效的后缀域名。'
-            WARP_DOMAINS=$new_domains
-            if [ "${WARP_ENABLED:-0}" = 1 ]; then
-                apply_warp_config || err '应用 WARP 域名分流失败，已保留原配置。'
-            else
-                save_state || err '保存 WARP 后缀域名失败。'
-                msg '已保存后缀域名列表；如需立即生效，请执行：sb-manager warp enable'
-            fi
-            show_warp_status
+domain_suffix_command() {
+    need_root
+    action=${1:-list}
+    suffix=${2:-}
+    install -d -m 0700 "$APP_DIR"
+    [ -s "$WARP_STATE_FILE" ] || printf '%s\n' '{"enabled":false,"domain_suffixes":[]}' > "$WARP_STATE_FILE"
+    chmod 0600 "$WARP_STATE_FILE"
+    case "$action" in
+        list)
+            jq -r '.domain_suffixes[]? // empty' "$WARP_STATE_FILE"
             ;;
         add)
-            [ "$#" -ge 1 ] || err '请至少提供一个要添加的后缀域名，例如：sb-manager warp add openai.com claude.ai'
-            new_domains=$(merge_warp_domains "${WARP_DOMAINS:-}" "$@") || exit 1
-            WARP_DOMAINS=$new_domains
-            if [ "${WARP_ENABLED:-0}" = 1 ]; then
-                apply_warp_config || err '应用 WARP 域名分流失败，已保留原配置。'
-            else
-                save_state || err '保存 WARP 后缀域名失败。'
-                msg '已添加后缀域名；如需立即生效，请执行：sb-manager warp enable'
-            fi
-            show_warp_status
+            [ -n "$suffix" ] || err '用法：sb-manager domain add example.com'
+            suffix=$(printf '%s' "$suffix" | tr '[:upper:]' '[:lower:]')
+            printf '%s\n' "$suffix" | awk -F. 'NF > 0 { for (i=1; i<=NF; i++) if ($i !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/ || length($i)>63) exit 1; if (length($0)>253) exit 1; exit 0 } END { if (NF==0) exit 1 }' || err '域名后缀格式无效；请使用 example.com 这种不带通配符的域名后缀。'
+            jq --arg s "$suffix" '.domain_suffixes=((.domain_suffixes // []) + [$s] | unique)' "$WARP_STATE_FILE" > "$WARP_STATE_FILE.tmp"
+            mv "$WARP_STATE_FILE.tmp" "$WARP_STATE_FILE"
+            msg "已添加域名后缀：$suffix"
             ;;
-        remove|del|rm)
-            [ "$#" -ge 1 ] || err '请至少提供一个要移除的后缀域名。'
-            new_domains=$(remove_warp_domains "${WARP_DOMAINS:-}" "$@") || exit 1
-            WARP_DOMAINS=$new_domains
-            if [ "${WARP_ENABLED:-0}" = 1 ]; then
-                apply_warp_config || err '应用 WARP 域名分流失败，已保留原配置。'
-            else
-                save_state || err '保存 WARP 后缀域名失败。'
-            fi
-            show_warp_status
+        remove|del|delete)
+            [ -n "$suffix" ] || err '用法：sb-manager domain remove example.com'
+            jq --arg s "$suffix" '.domain_suffixes=((.domain_suffixes // []) | map(select(. != $s)))' "$WARP_STATE_FILE" > "$WARP_STATE_FILE.tmp"
+            mv "$WARP_STATE_FILE.tmp" "$WARP_STATE_FILE"
+            msg "已删除域名后缀：$suffix"
             ;;
         clear)
-            WARP_DOMAINS=""
-            if [ "${WARP_ENABLED:-0}" = 1 ]; then
-                apply_warp_config || err '清空 WARP 域名失败，已保留原配置。'
-            else
-                save_state || err '保存 WARP 域名设置失败。'
-            fi
-            show_warp_status
-            ;;
-        -h|--help|help)
-            warp_usage
+            jq '.domain_suffixes=[]' "$WARP_STATE_FILE" > "$WARP_STATE_FILE.tmp"
+            mv "$WARP_STATE_FILE.tmp" "$WARP_STATE_FILE"
+            msg '已清空自定义域名后缀。'
             ;;
         *)
-            warp_usage
-            err "未知的 warp 子命令：$sub"
+            err '用法：sb-manager domain {list|add|remove|clear} [domain-suffix]'
             ;;
     esac
+    if [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE")" = true ]; then
+        build_config && service_restart || warn '规则已保存，但配置重载失败；请检查 sing-box 日志。'
+    fi
 }
 
-manage_warp_menu() {
-    while :; do
-        show_warp_status
-        printf '
-1. 启用 WARP 域名分流（未配置凭据时自动注册）
-'
-        printf '2. 关闭 WARP 域名分流（保留凭据与域名列表）
-'
-        printf '3. 设置 / 替换自定义后缀域名（逗号或空格分隔）
-'
-        printf '4. 追加自定义后缀域名
-'
-        printf '5. 删除指定后缀域名
-'
-        printf '6. 清空后缀域名列表
-'
-        printf '7. 重新自动注册 WARP 凭据
-'
-        printf '8. 手动填写 WireGuard / WARP 参数
-'
-        printf '0. 返回主菜单
-'
-        printf '请选择：'
-        IFS= read -r wchoice || wchoice=0
-        case "$wchoice" in
-            1)
-                if [ -z "${WARP_PRIVATE_KEY:-}" ] || { [ -z "${WARP_IPV4:-}" ] && [ -z "${WARP_IPV6:-}" ]; }; then
-                    register_warp_account || continue
-                fi
-                WARP_ENABLED=1
-                apply_warp_config || true
-                ;;
-            2)
-                WARP_ENABLED=0
-                apply_warp_config || true
-                ;;
-            3)
-                ask_value '输入后缀域名（例如 openai.com,chatgpt.com,netflix.com）' "$WARP_DOMAINS"
-                [ -n "$(trim_value "$REPLY")" ] || { warn '输入为空，未修改。'; continue; }
-                new_domains=$(parse_warp_domain_inputs "$REPLY") || continue
-                WARP_DOMAINS=$new_domains
-                if [ "${WARP_ENABLED:-0}" = 1 ]; then apply_warp_config || true; else save_state || true; fi
-                ;;
-            4)
-                ask_value '输入要追加的后缀域名（逗号分隔）' ''
-                [ -n "$(trim_value "$REPLY")" ] || continue
-                new_domains=$(merge_warp_domains "${WARP_DOMAINS:-}" "$REPLY") || continue
-                WARP_DOMAINS=$new_domains
-                if [ "${WARP_ENABLED:-0}" = 1 ]; then apply_warp_config || true; else save_state || true; fi
-                ;;
-            5)
-                ask_value '输入要删除的后缀域名（逗号分隔）' ''
-                [ -n "$(trim_value "$REPLY")" ] || continue
-                new_domains=$(remove_warp_domains "${WARP_DOMAINS:-}" "$REPLY") || continue
-                WARP_DOMAINS=$new_domains
-                if [ "${WARP_ENABLED:-0}" = 1 ]; then apply_warp_config || true; else save_state || true; fi
-                ;;
-            6)
-                WARP_DOMAINS=""
-                if [ "${WARP_ENABLED:-0}" = 1 ]; then apply_warp_config || true; else save_state || true; fi
-                ;;
-            7)
-                if register_warp_account; then
-                    if [ "${WARP_ENABLED:-0}" = 1 ]; then apply_warp_config || true; else save_state || true; fi
-                fi
-                ;;
-            8)
-                configure_warp_manual
-                if [ "${WARP_ENABLED:-0}" = 1 ]; then apply_warp_config || true; else save_state || true; fi
-                ;;
-            0) return 0 ;;
-            *) warn '无效选项。' ;;
-        esac
-    done
+warp_disable_routing() {
+    need_root
+    [ -s "$WARP_STATE_FILE" ] || return 0
+    jq '.enabled=false' "$WARP_STATE_FILE" > "$WARP_STATE_FILE.tmp" && mv "$WARP_STATE_FILE.tmp" "$WARP_STATE_FILE" || return 1
+    build_config || return 1
+    service_restart || return 1
+    msg '已关闭 sing-box 的 WARP 域名分流；WARP 客户端本身仍保持当前连接状态。'
+}
+
+warp_command() {
+    case "${1:-status}" in
+        install) warp_install ;;
+        enable) warp_enable_routing ;;
+        disable) warp_disable_routing ;;
+        connect) warp-cli connect ;;
+        disconnect) warp-cli disconnect ;;
+        status) warp_status ;;
+        *) err '用法：sb-manager warp {install|enable|disable|connect|disconnect|status}' ;;
+    esac
 }
 
 menu() {
@@ -5458,7 +5142,8 @@ menu() {
         printf '18. 添加尚未部署的协议节点（增量添加，不影响现有节点）\n'
         printf '19. 删除已安装协议（只删除所选协议，不影响其他节点）\n'
         printf '20. 选择协议修改 SNI / WS 优选 IP / Cloudflare 域名 / 端口 / 凭据\n'
-        printf '21. WARP 域名分流设置（开关 / 自定义后缀域名 / 凭据）\n'
+        printf '21. Cloudflare WARP 状态 / 安装 / 启用分流\n'
+        printf '22. 自定义域名后缀分流管理\n'
         printf '0. 退出\n'
         printf '请选择：'
         IFS= read -r choice || choice=0
@@ -5483,7 +5168,8 @@ menu() {
             18) add_missing_protocols ;;
             19) remove_protocol ;;
             20) edit_selected_protocol ;;
-            21) manage_warp_menu ;;
+            21) warp_status; printf 'WARP 操作：1安装 2启用分流 3关闭分流 4连接 5断开 0返回：'; IFS= read -r warp_choice || warp_choice=0; case "$warp_choice" in 1) warp_install;; 2) warp_enable_routing;; 3) warp_disable_routing;; 4) warp-cli connect;; 5) warp-cli disconnect;; esac ;;
+            22) printf '域名规则：1查看 2添加 3删除 4清空 0返回：'; IFS= read -r domain_choice || domain_choice=0; case "$domain_choice" in 1) domain_suffix_command list;; 2) printf '输入域名后缀（如 example.com）：'; IFS= read -r domain_value || domain_value=; domain_suffix_command add "$domain_value";; 3) printf '输入要删除的后缀：'; IFS= read -r domain_value || domain_value=; domain_suffix_command remove "$domain_value";; 4) domain_suffix_command clear;; esac ;;
             0) exit 0 ;;
             *) warn '无效选项。' ;;
         esac
@@ -5538,14 +5224,23 @@ main() {
         show_nodes
         return 0
     fi
-    if [ "${1:-}" = warp ]; then
-        shift
-        warp_cli "$@"
-        return 0
-    fi
-    if [ "${1:-}" = --help ] || [ "${1:-}" = -h ] || [ "${1:-}" = help ]; then
-        printf '%s\n' '用法：sb-manager [install|add|nodes|bbr|bbr-status|warp <子命令>|uninstall]'
-        warp_usage
+    if [ "${1:-}" = warp ] || [ "${1:-}" = domain ]; then
+        [ -s "$STATE_FILE" ] || err '请先完成 sing-box 首次安装，再使用 WARP 或域名分流命令。'
+        manager_state_is_valid || err 'manager.json 格式损坏；为保护现有凭据，已停止操作。'
+        load_state
+        derive_runtime_needs
+        if [ -f /etc/alpine-release ]; then OS_FAMILY=alpine
+        elif [ -f /etc/debian_version ]; then OS_FAMILY=debian
+        else err '仅支持 Debian 和 Alpine Linux。'; fi
+        detect_service_manager || err '未检测到正在运行的 systemd 或可用的 OpenRC 服务管理器。'
+        SB_BIN="$(resolve_sing_box_binary 2>/dev/null || printf /usr/bin/sing-box)"
+        if [ "${1:-}" = warp ]; then
+            shift
+            warp_command "$@"
+        else
+            shift
+            domain_suffix_command "$@"
+        fi
         return 0
     fi
     install_manager_command

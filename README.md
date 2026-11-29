@@ -253,3 +253,39 @@ git push origin main
 选择只影响 `nodes.txt`、Snell v6 / AnyTLS + Reality 客户端 JSON 的服务器地址，不改变服务端监听和网络栈。WS / Argo / Naive 等基于 TLS 域名的节点继续输出域名，因为证书校验与 SNI 依赖域名；客户端会根据自己的 DNS / 网络环境选择 A 或 AAAA。域名并不等同于强制 IPv4 或 IPv6。
 
 若所选模式需要 IPv4 或 IPv6，而 VPS 没有对应可用地址，安装器会提示补充地址或切换模式，不会把 NAT64 出口地址误当作 IPv4 入站地址。节点 IP 类型保存在 manager.json，旧安装默认按双栈显示。
+
+
+## Cloudflare WARP 与自定义域名后缀分流
+
+Debian/Ubuntu 可使用管理器安装 Cloudflare WARP 客户端，并将其运行在本机 SOCKS 代理模式（默认 `127.0.0.1:40000`）。启用后，sing-box 会增加 `warp-proxy` SOCKS 出站，并只将配置的域名后缀路由到该出站；未匹配的流量继续使用原有 `direct` 出站。
+
+```sh
+# 安装 Cloudflare WARP（Debian/Ubuntu）
+sb-manager warp install
+
+# 添加需要走 WARP 的域名后缀（可重复添加）
+sb-manager domain add example.com
+sb-manager domain add google.com
+
+# 查看/删除规则
+sb-manager domain list
+sb-manager domain remove example.com
+
+# 启用 WARP 代理分流、连接 WARP 并重建 sing-box 配置
+sb-manager warp enable
+
+# 查看状态或单独连接/断开 WARP
+sb-manager warp status
+sb-manager warp disable   # 仅关闭 sing-box 的 WARP 分流
+sb-manager warp connect
+sb-manager warp disconnect
+
+# 清空域名后缀规则
+sb-manager domain clear
+```
+
+注意：
+- 自动安装仅覆盖 Debian/Ubuntu；Alpine 需要自行安装 Cloudflare 官方支持的 `warp-cli`，再使用 `sb-manager warp enable`。
+- WARP 必须先完成注册并成功连接；WARP 客户端的 SOCKS 代理端口必须与脚本的 `40000` 一致。
+- 域名后缀规则使用 sing-box `route.rules[].domain_suffix`。它只影响匹配的域名流量，不会把全部 VPS 流量切换到 WARP。
+- SSH 断开时管理器会忽略 `SIGHUP`，已启动的安装/更新步骤可继续执行；如果任务正在等待交互输入，建议先完成输入再断开。可重新 SSH 后查看 `journalctl -u sing-box` 和管理器日志。
