@@ -35,7 +35,10 @@ assert 'EXPECTED_SHA256=\"' in html
 assert 'sh -n \"$SH\"' in html and 'sha256sum \"$SH\"' in html
 assert 'MANAGER_BACKUP=\"$MANAGER_DIR/.sb-manager.backup.$$\"' in html
 assert 'mv -f \"$MANAGER_TMP\" \"$MANAGER_PATH\"' in html
-assert "--connect-timeout 10 --max-time 180 '${RAW_URL}'" in html and 'wget -q -T 180' in html
+assert '--retry 2 --retry-delay 2 --connect-timeout 10 --max-time 180 "$RAW_URL"' in html and 'wget -q -T 180' in html
+assert 'nohup sh "$RUNNER"' in html and "trap '' HUP" in html
+assert "EXPECTED_SHA256='${EXPECTED_SHA256}'" in html
+assert 'STATUS_FILE="$STATUS"' in html
 assert 'cert_mode:certMode' in html and 'const certMode=certNeeded?"http01":"none"' in html
 assert 'id="cfZone"' not in html and 'id="cfToken"' not in html
 assert 'id="nodePrefix"' in html and 'node_prefix:v("nodePrefix")' in html

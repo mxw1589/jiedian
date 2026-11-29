@@ -1,5 +1,5 @@
 "use strict";
-const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.0";
+const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.0-installer-fix-20261129";
 const EXPECTED_VERSION="1.5.0";
 const EXPECTED_SHA256="9fd8e7b165d494c017c5e26f26443e122fa3bce127605a6b0edc75dd0c08729b";
 const UNINSTALL_COMMAND="/usr/local/sbin/sb-manager uninstall";
@@ -112,11 +112,43 @@ function validate(c){
   }
   return c;
 }
-function oneCommandText(c){const encoded=b64(JSON.stringify(c));return `# 本次勾选：${selectedNames(c.protocols)}\n# 旧协议处理：${c.protocol_policy==="preserve"?"保留以前的协议（未勾选旧协议继续保留）":"不保留以前的协议（仅保留本次勾选项）"}
+function oneCommandText(c){
+  const encoded=b64(JSON.stringify(c));
+  return `# 本次勾选：${selectedNames(c.protocols)}
+# 旧协议处理：${c.protocol_policy==="preserve"?"保留以前的协议（未勾选旧协议继续保留）":"不保留以前的协议（仅保留本次勾选项）"}
 # 节点 IP 类型：${c.node_ip_mode==="dual"?"IPv4 + IPv6 双栈":c.node_ip_mode==="ipv4"?"仅 IPv4":"仅 IPv6"}
-if sh -eu <<'SB_INSTALL'
+# 安装会在 VPS 后台运行；SSH 断开不会中止安装。
+if sh -eu <<'SB_LAUNCH'
 [ "$(id -u)" -eq 0 ] || { echo '请以 root 用户执行此安装命令。'; exit 1; }
 umask 077
+command -v nohup >/dev/null 2>&1 || { echo '系统缺少 nohup，无法安全后台运行安装。'; exit 1; }
+RUNNER="$(mktemp)"
+LOG_DIR=/var/log/sb-manager-installer
+install -d -m 0700 "$LOG_DIR"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+LOG="$LOG_DIR/install-$STAMP.log"
+STATUS="$LOG_DIR/install-$STAMP.exit"
+RUNNER_STARTED=0
+printf '%s\n' running > "$STATUS"
+chmod 600 "$STATUS"
+cleanup_launcher() {
+  if [ "$RUNNER_STARTED" -eq 0 ]; then
+    rm -f "$RUNNER"
+    printf '%s\n' launcher-failed > "$STATUS"
+  fi
+}
+trap cleanup_launcher EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+cat > "$RUNNER" <<'SB_INSTALL'
+#!/bin/sh
+set -eu
+umask 077
+EXPECTED_VERSION='${EXPECTED_VERSION}'
+EXPECTED_SHA256='${EXPECTED_SHA256}'
+RAW_URL='${RAW_URL}'
 CFG="$(mktemp)"
 SH="$(mktemp)"
 MANAGER_DIR=/usr/local/sbin
@@ -126,23 +158,42 @@ MANAGER_BACKUP="$MANAGER_DIR/.sb-manager.backup.$$"
 HAD_OLD=0
 NEW_INSTALLED=0
 INSTALL_OK=0
+RUNNER_FILE="$RUNNER_FILE"
+STATUS_FILE="$STATUS_FILE"
 cleanup() {
+  cleanup_rc=$?
   rm -f "$CFG" "$SH" "$MANAGER_TMP"
-  if [ "$NEW_INSTALLED" -eq 1 ] && [ "$INSTALL_OK" -eq 0 ]; then
+  if [ "$INSTALL_OK" -eq 1 ]; then
+    if [ -n "$MANAGER_BACKUP" ]; then rm -f "$MANAGER_BACKUP"; fi
+  elif [ "$NEW_INSTALLED" -eq 1 ]; then
     if [ "$HAD_OLD" -eq 1 ] && [ -f "$MANAGER_BACKUP" ]; then
-      if mv -f "$MANAGER_BACKUP" "$MANAGER_PATH"; then MANAGER_BACKUP=""
-      else echo "警告：旧管理器恢复失败；备份保留在 $MANAGER_BACKUP" >&2; fi
+      if mv -f "$MANAGER_BACKUP" "$MANAGER_PATH"; then
+        MANAGER_BACKUP=""
+        echo '已恢复旧版管理器。' >&2
+      else
+        echo "严重警告：旧管理器恢复失败；备份已保留在 $MANAGER_BACKUP" >&2
+      fi
     else
       rm -f "$MANAGER_PATH"
     fi
+  else
+    # The original manager was never replaced; the backup copy is redundant.
+    if [ -n "$MANAGER_BACKUP" ]; then rm -f "$MANAGER_BACKUP"; fi
   fi
-  [ -z "$MANAGER_BACKUP" ] || rm -f "$MANAGER_BACKUP"
+  if [ -n "$STATUS_FILE" ]; then
+    printf '%s\n' "$cleanup_rc" > "$STATUS_FILE"
+    chmod 600 "$STATUS_FILE"
+  fi
+  if [ -n "$RUNNER_FILE" ]; then rm -f "$RUNNER_FILE"; fi
   return 0
 }
 trap cleanup EXIT
-trap 'exit 129' HUP
+# This process is deliberately detached. Ignore SSH hangup so the install
+# continues if the terminal or network connection closes.
+trap '' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
 printf '%s' '${encoded}' | base64 -d > "$CFG"
 chmod 600 "$CFG"
 if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
@@ -161,20 +212,20 @@ require_marker() {
   fi
 }
 if command -v curl >/dev/null 2>&1; then
-  curl -fsSL --connect-timeout 10 --max-time 180 '${RAW_URL}' -o "$SH" ||
-    fail_preflight "无法从 GitHub raw 下载管理脚本：${RAW_URL}"
+  curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 180 "$RAW_URL" -o "$SH" ||
+    fail_preflight "无法从 GitHub raw 下载管理脚本：$RAW_URL"
 else
-  wget -q -T 180 -O "$SH" '${RAW_URL}' ||
-    fail_preflight "无法从 GitHub raw 下载管理脚本：${RAW_URL}"
+  wget -q -T 180 -O "$SH" "$RAW_URL" ||
+    fail_preflight "无法从 GitHub raw 下载管理脚本：$RAW_URL"
 fi
 [ -s "$SH" ] || fail_preflight '下载的管理脚本为空。请检查 GitHub 文件路径和网络连接。'
 if ! head -n 1 "$SH" | grep -qx '#!/bin/sh'; then
   fail_preflight '下载内容不是 POSIX Shell 脚本；可能拿到了 GitHub 错误页面或 HTML。'
 fi
 ACTUAL_VERSION=$(sed -n 's/^# PROJECT_VERSION=//p' "$SH" | head -n 1)
-if [ "$ACTUAL_VERSION" != '${EXPECTED_VERSION}' ]; then
+if [ "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]; then
   if [ -n "$ACTUAL_VERSION" ]; then ACTUAL_VERSION_DISPLAY=$ACTUAL_VERSION; else ACTUAL_VERSION_DISPLAY=未知版本; fi
-  fail_preflight "版本不匹配：当前网页要求 ${EXPECTED_VERSION}，GitHub 返回 $ACTUAL_VERSION_DISPLAY。请先上传 1.5.0 的 sb-manager-debian-alpine.sh，再刷新网页。"
+  fail_preflight "版本不匹配：当前网页要求 $EXPECTED_VERSION，GitHub 返回 $ACTUAL_VERSION_DISPLAY。请先上传对应版本的 sb-manager-debian-alpine.sh，再刷新网页。"
 fi
 require_marker 'WEB_CONFIG_MODE=1'
 require_marker 'WEB_CONFIG_SCHEMA=11'
@@ -207,17 +258,17 @@ if command -v sha256sum >/dev/null 2>&1; then
 elif command -v busybox >/dev/null 2>&1; then
   ACTUAL_SHA256=$(busybox sha256sum "$SH" 2>/dev/null | awk '{print $1}')
 else
-  echo '系统缺少 SHA-256 校验工具；为避免安装未经校验的脚本，已停止。' >&2
-  exit 1
+  fail_preflight '系统缺少 SHA-256 校验工具；为避免安装未经校验的脚本，已停止。'
 fi
-if [ "$ACTUAL_SHA256" != '${EXPECTED_SHA256}' ]; then
+if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
   echo "[安装预检失败] SHA-256 不匹配。" >&2
   echo "网页期望：$EXPECTED_SHA256" >&2
   echo "实际下载：$ACTUAL_SHA256" >&2
-  echo "请确认 GitHub main 上的 Shell 文件与当前网页来自同一个 1.5.0 ZIP。" >&2
+  echo "请将当前 ZIP 内的 sb-manager-debian-alpine.sh 上传覆盖到 GitHub main，等待同步后刷新网页（Ctrl+F5）。" >&2
+  echo "为保护现有管理器，本次未替换 /usr/local/sbin/sb-manager。" >&2
   exit 1
 fi
-echo "[安装预检通过] 版本 ${EXPECTED_VERSION}、功能标记、Shell 语法及 SHA-256 全部匹配。"
+echo "[安装预检通过] 版本 $EXPECTED_VERSION、功能标记、Shell 语法及 SHA-256 全部匹配。"
 
 install -d -m 0755 "$MANAGER_DIR"
 if [ -f "$MANAGER_PATH" ]; then
@@ -230,17 +281,46 @@ mv -f "$MANAGER_TMP" "$MANAGER_PATH"
 NEW_INSTALLED=1
 if "$MANAGER_PATH" install-web-config "$CFG"; then
   INSTALL_OK=1
+  echo '管理器安装和网页配置应用成功。'
 else
   echo '安装未完成；正在恢复原管理器脚本。' >&2
   exit 1
 fi
 SB_INSTALL
+
+chmod 700 "$RUNNER"
+RUNNER_STARTED=1
+RUNNER_FILE="$RUNNER" STATUS_FILE="$STATUS" nohup sh "$RUNNER" > "$LOG" 2>&1 < /dev/null &
+PID=$!
+sleep 1
+if [ -f "$STATUS" ] && [ "$(cat "$STATUS")" != running ]; then
+  RESULT="$(cat "$STATUS")"
+  if [ "$RESULT" = 0 ]; then
+    echo '安装已快速完成。'
+  else
+    echo "后台安装已结束，退出码：$RESULT"
+    tail -n 30 "$LOG" || true
+  fi
+elif kill -0 "$PID" 2>/dev/null; then
+  echo "后台安装任务已启动，PID=$PID"
+else
+  RUNNER_STARTED=0
+  echo '后台安装进程未能保持运行；请查看日志。' >&2
+  tail -n 30 "$LOG" || true
+  exit 1
+fi
+echo "日志文件：$LOG"
+echo "实时查看：tail -f '$LOG'"
+echo "结果状态：cat '$STATUS'（0 表示成功，非 0 表示失败）"
+trap - EXIT HUP INT TERM
+SB_LAUNCH
 then
   :
 else
-  echo '安装未完成，请查看上方错误后重试。' >&2
+  echo '安装启动器未能启动；请检查 root 权限和 /var/log 写入权限。' >&2
   exit 1
-fi`;}
+fi`;
+}
 function setEnabled(id,on){$(id).disabled=!on;}
 function syncUI(){
   const p=selected(),ws=p.ws_tls,argo=p.ws_argo,cert=needsCert(p),origin=needsOrigin(p),reality=p.vless_reality||p.anytls_reality,any=Object.values(p).some(Boolean);

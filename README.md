@@ -5,6 +5,39 @@
 项目主页：<https://mxw1589.github.io/jiedian/>  
 GitHub：<https://github.com/mxw1589/jiedian/>
 
+## 网页安装器修复（1.5.0 installer hotfix）
+
+本次修复了网页生成命令中的两个问题：
+
+- SHA-256 校验失败时，旧命令在 `set -u` 模式下读取未初始化的 Shell 变量 `EXPECTED_SHA256`，导致真实的“网页期望值 / 实际下载值”没有显示。本版会先将网页固定值写入 Shell 变量，再显示两边的完整哈希；仍然严格校验，不会绕过校验。
+- 安装任务改为 `nohup` 后台运行，日志保存在 `/var/log/sb-manager-installer/`。SSH 窗口关闭或网络短暂中断，不会仅因 SIGHUP 终止安装任务。可通过生成命令输出的日志路径查看进度；状态文件内容 `0` 表示成功，非 `0` 表示失败。
+- 旧管理器只有在新管理器已替换后才会进入回滚流程。若恢复旧管理器失败，会保留备份文件，不再出现“提示备份已保留、随后又删除备份”的问题。
+- GitHub raw 下载地址增加缓存版本标记。发布网页前，必须把本 ZIP 中的 `sb-manager-debian-alpine.sh` 和 `index.html` 一起更新到 GitHub `main`；如果远端 Shell 与网页的固定 SHA-256 不一致，安装器会显示网页期望值和实际下载值，并在替换旧管理器之前安全退出。
+
+### 发布与部署顺序
+
+1. 将本 ZIP 内 `sb-manager-debian-alpine.sh` 和 `index.html` 一起提交到 `mxw1589/jiedian` 的 `main` 分支。
+2. 等 GitHub 同步后，刷新 <https://mxw1589.github.io/jiedian/>（建议 Ctrl+F5）。
+3. 重新生成安装命令并在 VPS 执行。命令会立即返回后台任务 PID、日志路径和状态文件路径；不需要保持 SSH 窗口一直打开。
+4. 查看实时日志：`tail -f /var/log/sb-manager-installer/install-时间戳.log`。安装结束后查看同名 `.exit` 文件，内容 `0` 表示成功。
+
+如果日志再次报告 SHA-256 不匹配，比较输出中的“网页期望”和“实际下载”：两者不同意味着 GitHub `main` 上的 Shell 仍不是此 ZIP 对应文件，或者网页缓存尚未刷新。**不要删除 SHA-256 校验，也不要手动把期望值改成实际值来绕过校验。**
+
+本 ZIP 对应的 Shell 文件 SHA-256：
+
+```text
+9fd8e7b165d494c017c5e26f26443e122fa3bce127605a6b0edc75dd0c08729b
+```
+
+也可以在 VPS 上直接检查 GitHub raw 文件：
+
+```bash
+curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.0-installer-fix-20261129' -o /tmp/sb-manager-debian-alpine.sh
+sha256sum /tmp/sb-manager-debian-alpine.sh
+```
+
+输出应与上面的 SHA-256 完全一致，才能继续安装。
+
 ## 1.5.0 更新内容
 
 ### 节点 IP 类型选择
