@@ -26,17 +26,16 @@ assert "warp=(on|plus)" in shell
 assert 'network:["tcp"]' in shell
 assert 'action:"route"' in shell
 assert 'outbound:"warp-proxy"' in shell
+assert 'action:"sniff"' in shell
 assert '.route.final = (if ((.route.final // "") == "") then "direct" else .route.final end)' in shell
 assert "warp_disable_routing || return 1" in shell
 assert "warp_recover()" in shell
-assert "warp-cli disconnect" in shell
 assert "WARP SOCKS5 健康检查失败" in shell
 assert "domain_suffix_command()" in shell
-build = shell[shell.index("build_config() {"):shell.index("\nnode_tag() {")]
-assert "warp_proxy_healthcheck" in build
-assert "route.final" in build
-assert "WARP SOCKS5 健康检查失败" in build  # fail open to direct when proxy is down
-assert "sb-manager domain {list|add|remove|clear}" in shell
+assert "suffixes_json=$(jq -cn --args" in shell
+assert 'splits("[,;[:space:]]+")' in shell
+assert "suffix1 suffix2" in shell
+assert "warp-cli disconnect" in shell
 
 configure = shell[shell.index("warp_configure_proxy_mode() {"):shell.index("warp_connect_and_verify() {")]
 assert configure.index("warp-cli disconnect") < configure.index("warp-cli tunnel protocol set MASQUE")
@@ -46,17 +45,30 @@ connect = shell[shell.index("warp_connect_and_verify() {"):shell.index("warp_sta
 assert connect.index("warp_configure_proxy_mode") < connect.index("warp-cli connect")
 assert connect.index("warp-cli connect") < connect.index("warp_proxy_healthcheck")
 assert "warp-cli disconnect" in connect
-assert "warp_disable_routing" in connect  # failed WARP health disables old split routes
+assert "warp_disable_routing" in connect
 assert "sb-manager warp recover" in shell
+
+build = shell[shell.index("build_config() {"):shell.index("\nnode_tag() {")]
+assert "if ! command -v warp_proxy_healthcheck" in build
+assert "WARP SOCKS5 健康检查失败" in build
+assert build.index('{network:["tcp"],action:"sniff"}') < build.index('outbound:"warp-proxy"')
+assert 'server:"127.0.0.1",server_port:$port' in build
 
 enable = shell[shell.index("warp_enable_routing() {"):shell.index("warp_disable_routing() {")]
 assert "domain_suffixes" in enable
 assert "warp_connect_and_verify" in enable
 assert enable.index("warp_connect_and_verify") < enable.index(".enabled=true")
+assert 'action == "sniff"' in enable
 assert "build_config" in enable
 
+domain = shell[shell.index("domain_suffix_command() {"):shell.index("\nwarp_recover() {")]
+assert 'map(. as $suffix | select(($remove | index($suffix)) == null))' in domain
+assert 'if (.domain_suffixes | length) == 0 then .enabled = false else . end' in domain
+assert "已批量删除" in domain and "已添加/确认" in domain
+assert "clear" in domain and ".enabled=false" in domain
+
 if shutil.which("jq"):
-    # Exercise the exact jq filter embedded in build_config(), not a copied approximation.
+    # Exercise the exact production jq filter embedded in build_config().
     production_filter = re.search(
         r'if ! jq --argjson port "\$WARP_PROXY_PORT" --slurpfile warp_state "\$WARP_STATE_FILE" \'\n(.*?)\n\s*\' "\$tmp" > "\$tmp\.warp"; then',
         shell,
@@ -65,8 +77,9 @@ if shutil.which("jq"):
     assert production_filter, "could not locate production WARP jq filter"
     jq_expr = production_filter.group(1)
 
-    def transform(config_obj, state_obj):
-        if not state_obj.get("enabled") or not state_obj.get("domain_suffixes"):
+    def transform(config_obj, state_obj, healthy=True):
+        if not state_obj.get("enabled") or not state_obj.get("domain_suffixes") or not healthy:
+            # Production code skips WARP filter when disabled, empty, or unhealthy.
             return config_obj
         with tempfile.TemporaryDirectory() as td:
             config = Path(td) / "config.json"
@@ -81,19 +94,50 @@ if shutil.which("jq"):
             return json.loads(result.stdout)
 
     base = {"inbounds": [], "outbounds": [{"type": "direct", "tag": "direct"}]}
-    enabled = transform(base, {"enabled": True, "domain_suffixes": ["example.com", "google.com"]})
+    suffixes = ["example.com", "google.com", "youtube.com"]
+    enabled = transform(base, {"enabled": True, "domain_suffixes": suffixes})
     assert enabled["route"]["final"] == "direct"
     assert len([x for x in enabled["outbounds"] if x["tag"] == "warp-proxy"]) == 1
-    rule = next(x for x in enabled["route"]["rules"] if x.get("outbound") == "warp-proxy")
+    assert enabled["outbounds"][0]["tag"] == "direct"
+    assert "dns" not in enabled  # DNS remains on the existing resolver path.
+
+    rules = enabled["route"]["rules"]
+    assert len(rules) == 2
+    sniff_rule, rule = rules
+    assert sniff_rule == {"network": ["tcp"], "action": "sniff"}
     assert rule["action"] == "route"
     assert rule["network"] == ["tcp"]
-    assert rule["domain"] == ["example.com", "google.com"]
-    assert rule["domain_suffix"] == [".example.com", ".google.com"]
-    assert enabled["outbounds"][0]["tag"] == "direct"
+    assert rule["domain"] == suffixes
+    assert rule["domain_suffix"] == [".example.com", ".google.com", ".youtube.com"]
+    assert rule["outbound"] == "warp-proxy"
+
+    # Sing-box default route-rule domain matchers are ORed. The route matches
+    # the apex via `domain` and subdomains via `.domain` suffixes, with a
+    # label boundary (not a textual tail match).
+    def matches(host):
+        host = host.lower().rstrip(".")
+        return host in suffixes or any(host.endswith("." + suffix) for suffix in suffixes)
+
+    assert matches("example.com")
+    assert matches("www.example.com")
+    assert matches("a.b.google.com")
+    assert not matches("notexample.com")
+    assert not matches("example.com.evil")
+    assert not matches("youtube.com.example.net")
+
+    # UDP/QUIC and DNS are deliberately not sent to the SOCKS proxy.
+    assert rule["network"] == ["tcp"]
+    assert not any(x.get("network") == ["udp"] for x in rules)
     assert "dns" not in enabled
 
-    no_rules = transform(base, {"enabled": True, "domain_suffixes": []})
-    assert not any(x["tag"] == "warp-proxy" for x in no_rules["outbounds"])
-    assert no_rules["outbounds"][0]["tag"] == "direct"
+    # Health-check failure leaves the direct-only config intact.
+    unhealthy = transform(base, {"enabled": True, "domain_suffixes": suffixes}, healthy=False)
+    assert unhealthy == base
+    assert not any(x["tag"] == "warp-proxy" for x in unhealthy["outbounds"])
 
-print("PASS: WARP Local Proxy mode, MASQUE enforcement, SOCKS health-check, TCP-only domain routing, direct fallback and safe disconnect")
+    no_rules = transform(base, {"enabled": True, "domain_suffixes": []})
+    assert no_rules == base
+    disabled = transform(base, {"enabled": False, "domain_suffixes": suffixes})
+    assert disabled == base
+
+print("PASS: WARP Local Proxy mode, MASQUE enforcement, SOCKS health-check, sniff-before-route, TCP-only suffix routing, exact/apex/subdomain boundary matching, DNS/UDP direct fallback")

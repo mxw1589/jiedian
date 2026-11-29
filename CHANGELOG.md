@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.5.1 — TCP BBR intelligent tuning integration
+- Adapt bandwidth/region-based TCP buffer sizing, RAM/32 per-socket cap, page-size-aware TCP global-memory calculation, and safe `tcp_max_tw_buckets` calculation (ehash-derived or current-value fallback, minimum 5000) from `Eric86777/vps-tcp-tune` v5.4.22 under its MIT license; add a third-party notice.
+- Add `sb-manager tcp-tune status|apply|restore` and menu item 23, with explicit Mbps/region input, per-key kernel support checks, read-back verification, and a first-apply original-value snapshot.
+- Persist settings in an isolated sysctl.d file on Debian/Ubuntu or a managed block in `/etc/sysctl.conf` on Alpine; preserve user-owned content and warn about external overrides without editing them.
+- Keep BBR under the existing Jiedian BBR manager; do not install XanMod or upgrade the kernel, replace active tc qdiscs, add firewall rules, or change Swap/VM/RPS/RFS settings.
+- Restore only TCP Tune-managed sysctls on request and during manager uninstall; retain a timestamped restored snapshot.
+- Add integration tests for bandwidth profiles, memory caps, unsupported parameters, idempotent backups, Debian/Alpine persistence, safe restore, and refusal to overwrite unknown configurations.
+
+
+## 1.5.0 — Domain split routing and batch suffix hotfix
+- Add an explicit TCP `action: sniff` rule before WARP domain routing so TLS SNI / HTTP Host metadata is available when clients connect to a resolved IP address.
+- Keep the WARP route TCP-only with `route.final: direct`; unmatched domains, UDP/QUIC and ordinary DNS traffic retain the direct path.
+- Support batch suffix add/remove via multiple CLI arguments or one delimited argument (spaces, commas, semicolons, tabs, newlines).
+- Normalize suffixes to lowercase, remove optional `*.` / `.` prefixes and trailing dots, deduplicate, validate all labels and reject an invalid batch atomically.
+- Automatically disable split routing when the final suffix is removed or the list is cleared.
+- Verify both sniff and WARP route rules after enabling/applying batch additions; rollback the saved suffix state on failed application.
+- Add regression coverage for exact/apex/subdomain matching, suffix label boundaries, TCP vs UDP/DNS behavior, unhealthy-proxy direct fallback, and batch add/remove/clear.
+- Add an update-only VPS helper that restores direct first, verifies the pinned Shell hash, atomically replaces the manager, and re-enables WARP only if it was enabled before the update.
+
+
 ## 1.5.0 — Web installer SHA-256 / SSH-disconnect hotfix
 - Initialize the expected SHA-256 value inside the generated POSIX shell runner before `set -u` reads it; report both expected and actual digests on mismatch.
 - Keep SHA-256 enforcement strict and explain that the matching shell file must be published to GitHub `main` with the matching page.

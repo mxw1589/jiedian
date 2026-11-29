@@ -1,4 +1,4 @@
-# Jiedian 管理器 1.5.0 — 节点 IPv4 / IPv6 类型选择
+# Jiedian 管理器 1.5.1 — TCP BBR 智能调优
 
 本版本基于 Jiedian Manager 1.4.9 继续开发，保留现有协议、Snell v6、NaiveProxy、Argo Tunnel、证书管理、端口历史、状态备份和安装回滚逻辑，并新增 **节点 IPv4 / IPv6 类型选择**。
 
@@ -26,19 +26,26 @@ GitHub：<https://github.com/mxw1589/jiedian/>
 本 ZIP 对应的 Shell 文件 SHA-256：
 
 ```text
-9fd8e7b165d494c017c5e26f26443e122fa3bce127605a6b0edc75dd0c08729b
+d9b3106b30aa56e6e60bc75d9c6d74673388cbbefadf6a8c0c59addf0d51e96e
 ```
 
 也可以在 VPS 上直接检查 GitHub raw 文件：
 
 ```bash
-curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.0-installer-fix-20261129' -o /tmp/sb-manager-debian-alpine.sh
+curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.1-tcp-tune-20261129' -o /tmp/sb-manager-debian-alpine.sh
 sha256sum /tmp/sb-manager-debian-alpine.sh
 ```
 
 输出应与上面的 SHA-256 完全一致，才能继续安装。
 
-## 1.5.0 更新内容
+## 1.5.1 更新内容
+
+### TCP BBR 智能调优
+
+- 新增菜单 23 和 `sb-manager tcp-tune` 命令，按带宽/地区计算 TCP 缓冲区，并按物理内存封顶；按 ehash/current-value 安全计算 `tcp_max_tw_buckets`。
+- 按系统页大小计算 `tcp_mem`；内核不支持的参数跳过，写入后逐项回读验证。
+- Debian/Ubuntu 与 Alpine 分别使用独立持久化配置；首次应用备份原值，支持恢复。网页顶部显示版本号 v1.5.1。
+- 不自动安装 XanMod、不改现有 CAKE/HTB/网卡 qdisc、不修改用户已有 sysctl 文件。
 
 ### 节点 IP 类型选择
 
@@ -64,8 +71,8 @@ TLS 域名型节点（例如 NaiveProxy，以及 WS / Argo 使用域名连接地
 apt-get update
 apt-get install -y unzip python3 jq
 mkdir -p /opt/jiedian
-unzip -o Jiedian_HTTP01_1.5.0_NodeIPModes.zip -d /opt/jiedian
-cd /opt/jiedian/Jiedian_HTTP01_1.5.0_NodeIPModes
+unzip -o Jiedian_HTTP01_1.5.1_NodeIPModes_TCP_Tune.zip -d /opt/jiedian
+cd /opt/jiedian/Jiedian_HTTP01_1.5.1_NodeIPModes_TCP_Tune
 sha256sum -c SHA256SUMS.txt
 sh tests/run-tests.sh
 ```
@@ -224,8 +231,8 @@ sh tests/run-tests.sh
 apt-get update
 apt-get install -y unzip python3 jq
 mkdir -p /opt/jiedian
-unzip -o Jiedian_HTTP01_1.5.0_NodeIPModes.zip -d /opt/jiedian
-cd /opt/jiedian/Jiedian_HTTP01_1.5.0_NodeIPModes
+unzip -o Jiedian_HTTP01_1.5.1_NodeIPModes_TCP_Tune.zip -d /opt/jiedian
+cd /opt/jiedian/Jiedian_HTTP01_1.5.1_NodeIPModes_TCP_Tune
 sha256sum -c SHA256SUMS.txt
 sh tests/run-tests.sh
 ```
@@ -238,10 +245,10 @@ sh tests/run-tests.sh
 将 ZIP 解压到本地，然后将项目文件同步到仓库 `mxw1589/jiedian` 的 `main` 分支。示例（假设 ZIP 和解压目录位于当前用户目录）：
 
 ```bash
-unzip -o Jiedian_HTTP01_1.5.0_NodeIPModes.zip -d /tmp/jiedian-release
+unzip -o Jiedian_HTTP01_1.5.1_NodeIPModes_TCP_Tune.zip -d /tmp/jiedian-release
 
 git clone https://github.com/mxw1589/jiedian.git /tmp/jiedian-repo
-cp -a /tmp/jiedian-release/Jiedian_HTTP01_1.5.0_NodeIPModes/. /tmp/jiedian-repo/
+cp -a /tmp/jiedian-release/Jiedian_HTTP01_1.5.1_NodeIPModes_TCP_Tune/. /tmp/jiedian-repo/
 cd /tmp/jiedian-repo
 sha256sum -c SHA256SUMS.txt
 
@@ -293,8 +300,10 @@ git push origin main
 Debian/Ubuntu 可使用管理器安装 Cloudflare WARP 客户端，并将其运行在本机 Local Proxy / WarpProxy 模式（默认 `127.0.0.1:40000`）。脚本会先断开旧 WARP 会话，再强制设置 MASQUE、Local Proxy 模式和代理端口，并检查 `warp-cli settings`；只有 SOCKS5 实测访问 Cloudflare trace 返回 `warp=on/plus` 后，才允许启用 sing-box 分流。
 
 分流只匹配 TCP：
-- 输入 `example.com` 会同时匹配精确域名 `example.com` 和子域名 `.example.com`，不会误匹配 `notexample.com`。
-- UDP / QUIC、DNS 查询以及未匹配域名继续走原有 direct 路径。
+- 在 WARP 域名规则前先执行 sing-box `action: sniff`，识别 TLS SNI / HTTP Host；解决客户端先把域名解析为 IP、服务端仅看到 IP 而无法命中后缀规则的问题。
+- 输入 `example.com` 会同时匹配精确域名 `example.com` 和子域名 `.example.com`，并按域名标签边界匹配，不会误匹配 `notexample.com`。
+- 一次可输入多个后缀。支持空格、逗号、分号、制表符或换行分隔；支持 `*.example.com` / `.example.com` 写法并自动规范化为 `example.com`。输入会转小写、去重；批次中只要有一个后缀格式无效，整批都会拒绝，不会部分写入。
+- UDP / QUIC、常规 DNS（53 端口）以及未匹配域名继续走原有 direct 路径。WARP Local Proxy 的 SOCKS5 转发在本项目中只承载 TCP，不会把 UDP 强行塞入不支持的代理链路。
 - sing-box 显式设置 `route.final: direct`，作为未匹配流量的兜底。
 - 重新生成配置时，如果本地 WARP SOCKS5 健康检查失败，会跳过 WARP 出站和路由规则，让所有流量恢复 direct；不会把流量送进失效代理。
 - WARP 模式、MASQUE 或代理端口无法确认时，脚本绝不继续执行 `warp-cli connect`，避免意外启用全局 WARP 隧道并接管 VPS 默认路由。
@@ -303,13 +312,15 @@ Debian/Ubuntu 可使用管理器安装 Cloudflare WARP 客户端，并将其运�
 # 安装 Cloudflare WARP（Debian/Ubuntu）
 sb-manager warp install
 
-# 添加需要走 WARP 的域名后缀（可重复添加）
-sb-manager domain add example.com
-sb-manager domain add google.com
+# 一次添加多个后缀（空格分隔）
+sb-manager domain add example.com google.com youtube.com
 
-# 查看/删除规则
+# 也可以在一个参数中用逗号或分号分隔
+sb-manager domain add "openai.com, github.com; chatgpt.com"
+
+# 查看/批量删除规则
 sb-manager domain list
-sb-manager domain remove example.com
+sb-manager domain remove google.com youtube.com
 
 # 启用 WARP 代理分流、连接 WARP 并重建 sing-box 配置
 sb-manager warp enable
@@ -327,15 +338,78 @@ sb-manager warp recover
 sb-manager domain clear
 ```
 
+### 更新已有 VPS（不重装协议）
+
+先把本 ZIP 中以下三个文件同步到 GitHub `main`：
+
+- `index.html`
+- `sb-manager-debian-alpine.sh`
+- `scripts/update-domain-split-hotfix.sh`
+- `THIRD_PARTY_NOTICES.md`
+
+然后在 VPS root 终端执行：
+
+```sh
+curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/main/scripts/update-domain-split-hotfix.sh' -o /tmp/update-domain-split-hotfix.sh
+sh /tmp/update-domain-split-hotfix.sh
+```
+
+更新脚本会先调用旧管理器恢复 direct，再下载并严格校验新 Shell，备份后原子替换管理器。若更新前 WARP 分流已启用，会用新规则自动重新启用；若 WARP 检查失败，分流保持关闭、VPS 走 direct。它不会重新安装协议，也不会改写现有端口、UUID、密码或证书。旧管理器备份保留在 `/usr/local/sbin/sb-manager.backup.*`。
+
 注意：
 - 自动安装仅覆盖 Debian/Ubuntu；Alpine 需要自行安装 Cloudflare 官方支持的 `warp-cli`，再使用 `sb-manager warp enable`。
 - WARP 必须完成注册，并且 Local Proxy / WarpProxy 与 MASQUE 设置通过检查；WARP 客户端的 SOCKS5 代理端口必须与脚本的 `40000` 一致。
 - 域名规则使用 sing-box `route.rules` 的 `network: [tcp]`、`domain`、`domain_suffix` 和 `action: route`。Local Proxy 不接管 VPS 系统默认路由。
 - `sb-manager warp recover` 是紧急恢复入口：先断开 WARP 客户端，再关闭 sing-box WARP 分流。
+- 如果旧版开启分流后出现无法上网，先执行 `sb-manager warp recover` 恢复直连，再更新管理器；更新后重新添加多个后缀并启用分流。
+- 域名规则通过 TLS SNI / HTTP Host 嗅探；未携带可识别域名信息的裸 IP 连接、ECH 隐藏的内层 SNI 或非 HTTP/TLS TCP 流量不能保证按域名后缀分流，会按 direct 兜底处理。
 - SSH 断开时管理器会忽略 `SIGHUP`，已启动的安装/更新步骤可继续执行；如果任务正在等待交互输入，建议先完成输入再断开。可重新 SSH 后查看 `journalctl -u sing-box` 和管理器日志。
 
 参考文档：
 - Cloudflare WARP modes / Local proxy：<https://developers.cloudflare.com/warp-client/warp-modes/>
 - Cloudflare One Local proxy 的 MASQUE 要求与限制：<https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/configure/modes/>
 - sing-box Route Rule / Rule Action：<https://sing-box.sagernet.org/configuration/route/rule/> 和 <https://sing-box.sagernet.org/configuration/route/rule_action/>
+
+## TCP BBR 智能网络调优（v1.5.1）
+
+本功能参考 `Eric86777/vps-tcp-tune` 的 BBR 直连/落地优化思路，将核心 TCP 缓冲区调优合并进 Jiedian。它复用 Jiedian 已有的 BBR 检测与启用功能，不下载或安装第三方内核。
+
+### 命令
+
+```sh
+# 查看当前 TCP / BBR 参数
+sb-manager tcp-tune status
+
+# 应用 1 Gbps、亚太线路配置
+sb-manager tcp-tune apply 1000 asia
+
+# 应用 500 Mbps、美国/欧洲远距离线路配置
+sb-manager tcp-tune apply 500 overseas
+
+# 交互式应用：输入带宽和地区
+sb-manager tcp-tune apply
+
+# 恢复应用前记录的 TCP 参数
+sb-manager tcp-tune restore
+```
+
+主菜单新增 `23. TCP BBR 智能网络调优`，可交互查看、应用和恢复。
+
+### 带宽档位与内存保护
+
+缓冲区档位参考上游脚本的功能 3。1 Gbps 时，亚太档为 16 MB，美国/欧洲远距离档为 64 MB。实际值还会按物理内存封顶：单连接缓冲区不超过物理内存的 1/32，最低 4 MB。例如 512 MB RAM 的 VPS，即使选 1 Gbps 远距离档，也会封顶为 16 MB。
+
+`net.ipv4.tcp_mem` 根据物理内存和系统实际页大小计算，三个阈值分别按总页数的 1/16、1/8、1/4 计算，并设最低保护值。`tcp_max_tw_buckets` 参考上游规则：优先使用 `tcp_ehash_entries / 2`，旧内核则保留当前值，并确保不低于 5000，避免把较大内存 VPS 的 TIME_WAIT 上限调低。TCP 缓冲区、连接队列、端口范围、Keepalive、UDP 最小缓冲区等参数逐项尝试；内核没有对应 `/proc/sys` 项或拒绝写入时会跳过，并报告跳过数量。
+
+### 安全与兼容边界
+
+- 仅在用户明确执行 `apply` 后修改参数；不会自动运行 Speedtest，也不会猜测带宽。请按 VPS 套餐的实际上行带宽填写 Mbps。
+- 若内核提供 BBR，应用完成后会调用 Jiedian 现有 BBR 启用逻辑；若没有 BBR，则只应用可用的 TCP 参数并保留原拥塞控制算法。
+- 不会自动安装 XanMod 或升级 Linux 内核。BBR v3 是否可用取决于当前 VPS 内核；脚本不会把普通 BBR 冒充成 BBR v3。
+- Debian/Ubuntu 使用独立的 `/etc/sysctl.d/zz-sb-manager-tcp-tune.conf`；Alpine 只在 `/etc/sysctl.conf` 末尾维护 `SB-MANAGER TCP TUNE` 专属区块。不会批量注释或重命名用户现有 sysctl 文件；检测到外部同名参数时只提示，不擅自修改。
+- 使用 Jiedian 专属原值快照 `/etc/sing-box/tcp-tune-previous.conf`。重复应用不会覆盖第一次备份；恢复时只还原本功能管理的参数并移除专属持久化配置，快照会改名保留为 `.restored.*`。
+- `tcp-tune restore` 只恢复 TCP 调优参数，不会关闭单独管理的 BBR。卸载 Jiedian 时会先尝试恢复 TCP 调优，再恢复 BBR。
+- 不会替换网卡当前的 `tc` qdisc，不会添加 iptables MSS 规则，也不会修改 Swap、VM、文件描述符或 RPS/RFS。已有 CAKE、HTB、端口限速及其他队列配置因此不会被本功能覆盖。
+
+上游功能 3 还包含内核安装、Swap、VM、RPS/RFS、MSS clamp、网卡 qdisc 和其他系统工具；这些并非纯 TCP sysctl 调优，未直接搬入 Jiedian，以免影响现有 VPS 网络和其他服务。上游 MIT 许可与适配范围见 `THIRD_PARTY_NOTICES.md`。
 

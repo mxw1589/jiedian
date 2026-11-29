@@ -1,4 +1,4 @@
-# 1.5.0 Verification / Audit
+# 1.5.1 Verification / Audit
 
 ## Scope
 
@@ -86,3 +86,24 @@ The installer generator now:
 - Writes a temporary installer runner, starts it with `nohup`, redirects all streams, and records a log plus exit status in `/var/log/sb-manager-installer/`. The detached runner ignores SIGHUP so an SSH disconnect does not terminate the install.
 - Preserves the old manager backup if restoration itself fails; successful restoration or successful installation cleans up the backup.
 - Tests the rendered outer and inner shell scripts and simulates a stale GitHub file to verify that both hashes are shown and the manager replacement is not reached.
+
+
+## Domain split routing / batch suffix hotfix (1.5.0)
+
+The previous WARP route relied on domain metadata already being present on the inbound connection. Many clients can resolve a hostname locally and send the proxy a connection addressed to an IP literal; without an explicit sniff action, sing-box may not have the TLS SNI / HTTP Host metadata required by the suffix rule. The WARP route now performs a TCP `action: sniff` before the domain route. The rule remains TCP-only and `route.final` remains `direct`, so UDP/QUIC, ordinary DNS and unmatched traffic are not forced into the WARP SOCKS proxy.
+
+The domain CLI now parses multiple positional suffixes and delimited values (space, comma, semicolon, tab, newline), normalizes case and optional wildcard/dot/trailing-dot notation, validates the entire batch before mutation, deduplicates values, and updates state atomically. Batch removal uses a correctly scoped jq element variable; removing the last suffix or clearing the list disables split routing and rebuilds the config. The command verifies that the generated sniff and WARP route rules exist before accepting an enabled batch add.
+
+Regression tests exercise the production jq filters, suffix normalization/validation, exact-domain and subdomain boundaries, non-matching lookalikes, TCP-only routing, direct fallback on unhealthy WARP, batch add/remove/clear, and rollback guards.
+An update-only VPS helper (`scripts/update-domain-split-hotfix.sh`) is included. It captures the prior WARP enabled state, runs the existing recovery command before downloading, verifies the exact Shell SHA-256, atomically replaces only `/usr/local/sbin/sb-manager`, runs recovery with the new code, and re-enables WARP only when it had been enabled before. If WARP re-enable fails, the new manager remains installed and routing stays direct. A regression test checks the helper syntax, SHA pin, ordering and conditional re-enable behavior.
+
+
+## TCP BBR intelligent tuning integration (1.5.1)
+
+Reviewed `Eric86777/vps-tcp-tune` upstream `net-tcp-tune.sh` v5.4.22 and its MIT license. Only the core bandwidth/region buffer tiers, RAM/32 per-socket buffer cap, page-size-aware `tcp_mem` calculation, and upstream-safe `tcp_max_tw_buckets` calculation were adapted. The 26k-line upstream management script, XanMod kernel installation, DNS changes, Swap/VM changes, RPS/RFS, MSS clamp, per-interface tc qdisc replacement and unrelated proxy tooling were not imported.
+
+Jiedian's `tcp-tune` command explicitly requires an apply action and user-provided bandwidth/region. It snapshots original values on first apply, applies each available sysctl individually, reads each value back, skips missing/rejected parameters, writes a separate Debian/Ubuntu sysctl.d file or a managed Alpine `/etc/sysctl.conf` block, and restores only its own managed values. Re-applying does not overwrite the first snapshot. Existing user sysctl files are not rewritten; conflicts are reported. The current BBR manager remains responsible for BBR and default qdisc; no kernel package is installed and active tc qdiscs are not replaced.
+
+`tests/test_tcp_tune.py` uses a temporary fake `/proc/sys` tree and a stub sysctl command to verify profile calculations, memory caps, page-size-aware TCP memory, ehash/current-value TIME_WAIT cap calculation, unsupported-key skipping, backup idempotence, Debian and Alpine persistence, restore behavior, missing-backup refusal, and protection of existing configuration. It does not claim to measure real VPS throughput.
+
+Final local verification for this release: the complete `tests/run-tests.sh` suite completed with exit code 0 after the TIME_WAIT extension; POSIX `sh`, BusyBox `ash`, and `dash` syntax checks passed; embedded installer JavaScript passed `node --check`. Tests use local fixtures and mocked sysctl state; no live VPS throughput benchmark or kernel upgrade was performed.

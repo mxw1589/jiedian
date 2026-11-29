@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.0
+# PROJECT_VERSION=1.5.1
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -85,6 +85,8 @@ NEED_ORIGIN=1
 BBR_SYSCTL_FILE=/etc/sysctl.d/99-sb-manager-bbr.conf
 BBR_MODULES_FILE=/etc/modules-load.d/sb-manager-bbr.conf
 BBR_BACKUP_FILE="$APP_DIR/bbr-previous.conf"
+TCP_TUNE_CONF=/etc/sysctl.d/zz-sb-manager-tcp-tune.conf
+TCP_TUNE_BACKUP_FILE="$APP_DIR/tcp-tune-previous.conf"
 RELOAD_HOOK=/usr/local/sbin/sing-box-cert-reload
 SB_BIN="$(command -v sing-box 2>/dev/null || printf /usr/bin/sing-box)"
 OS_FAMILY=""
@@ -405,6 +407,488 @@ restore_bbr() {
     fi
     msg 'BBR 持久化配置已移除；已尝试恢复原有运行时参数。'
 }
+
+
+# BEGIN SB-MANAGER TCP TUNE
+tcp_tune_proc_path() {
+    printf '%s/%s\n' "${TCP_TUNE_PROC_ROOT:-/proc/sys}" "$(printf '%s' "$1" | tr '.' '/')"
+}
+
+tcp_tune_read_value() {
+    tune_key=$1
+    if command -v sysctl >/dev/null 2>&1; then
+        sysctl -n "$tune_key" 2>/dev/null && return 0
+    fi
+    tune_proc=$(tcp_tune_proc_path "$tune_key")
+    [ -r "$tune_proc" ] && cat "$tune_proc" 2>/dev/null
+}
+
+tcp_tune_write_value() {
+    tune_key=$1
+    tune_value=$2
+    if command -v sysctl >/dev/null 2>&1; then
+        sysctl -w "$tune_key=$tune_value" >/dev/null 2>&1
+        return $?
+    fi
+    tune_proc=$(tcp_tune_proc_path "$tune_key")
+    [ -w "$tune_proc" ] || return 1
+    printf '%s\n' "$tune_value" > "$tune_proc"
+}
+
+tcp_tune_normalize_value() {
+    printf '%s' "$1" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'
+}
+
+tcp_tune_buffer_for_bandwidth() {
+    tune_bw=$1
+    tune_region=$2
+    case "$tune_region" in asia|overseas) ;; *) return 1 ;; esac
+    case "$tune_bw" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$tune_bw" -ge 1 ] 2>/dev/null && [ "$tune_bw" -le 100000 ] 2>/dev/null || return 1
+
+    if [ "$tune_region" = overseas ]; then
+        case "$tune_bw" in
+            100) tune_buffer=8 ;;
+            200) tune_buffer=16 ;;
+            300) tune_buffer=20 ;;
+            500) tune_buffer=32 ;;
+            700) tune_buffer=48 ;;
+            *) 
+                if [ "$tune_bw" -lt 270 ]; then tune_buffer=16
+                elif [ "$tune_bw" -lt 450 ]; then tune_buffer=20
+                elif [ "$tune_bw" -lt 500 ]; then tune_buffer=32
+                elif [ "$tune_bw" -lt 900 ]; then tune_buffer=48
+                else tune_buffer=64
+                fi
+                ;;
+        esac
+    else
+        case "$tune_bw" in
+            100) tune_buffer=6 ;;
+            200) tune_buffer=8 ;;
+            300) tune_buffer=10 ;;
+            500) tune_buffer=12 ;;
+            700) tune_buffer=14 ;;
+            1000) tune_buffer=16 ;;
+            1500) tune_buffer=20 ;;
+            2000) tune_buffer=24 ;;
+            2500) tune_buffer=28 ;;
+            *)
+                if [ "$tune_bw" -lt 270 ]; then tune_buffer=8
+                elif [ "$tune_bw" -lt 450 ]; then tune_buffer=10
+                elif [ "$tune_bw" -lt 630 ]; then tune_buffer=12
+                elif [ "$tune_bw" -lt 900 ]; then tune_buffer=14
+                elif [ "$tune_bw" -lt 1350 ]; then tune_buffer=16
+                elif [ "$tune_bw" -lt 1800 ]; then tune_buffer=20
+                elif [ "$tune_bw" -lt 2250 ]; then tune_buffer=24
+                elif [ "$tune_bw" -lt 10000 ]; then tune_buffer=28
+                else tune_buffer=32
+                fi
+                ;;
+        esac
+    fi
+    printf '%s\n' "$tune_buffer"
+}
+
+tcp_tune_calculate_tw_buckets() {
+    tune_floor=5000
+    tune_candidate=0
+    tune_ehash=$(tcp_tune_read_value net.ipv4.tcp_ehash_entries 2>/dev/null || true)
+    case "$tune_ehash" in ''|*[!0-9]*) tune_ehash= ;; esac
+    if [ -n "$tune_ehash" ] && [ "$tune_ehash" -gt 0 ]; then
+        tune_candidate=$((tune_ehash / 2))
+    else
+        tune_current=$(tcp_tune_read_value net.ipv4.tcp_max_tw_buckets 2>/dev/null || true)
+        case "$tune_current" in ''|*[!0-9]*) tune_current= ;; esac
+        [ -n "$tune_current" ] && tune_candidate=$tune_current
+    fi
+    if [ "$tune_candidate" -gt "$tune_floor" ]; then
+        printf '%s\n' "$tune_candidate"
+    else
+        printf '%s\n' "$tune_floor"
+    fi
+}
+
+tcp_tune_calculate_memory() {
+    tune_mem_mb=$1
+    tune_page_size=${TCP_TUNE_PAGE_SIZE:-}
+    case "$tune_page_size" in ''|*[!0-9]*) tune_page_size=$(getconf PAGESIZE 2>/dev/null || printf 4096) ;; esac
+    case "$tune_page_size" in ''|*[!0-9]*) tune_page_size=4096 ;; esac
+    [ "$tune_page_size" -gt 0 ] || tune_page_size=4096
+    tune_pages=$((tune_mem_mb * 1048576 / tune_page_size))
+    tune_low=$((tune_pages / 16))
+    tune_pressure=$((tune_pages / 8))
+    tune_max=$((tune_pages / 4))
+    [ "$tune_low" -lt 4096 ] && tune_low=4096
+    [ "$tune_pressure" -lt 8192 ] && tune_pressure=8192
+    [ "$tune_max" -lt 16384 ] && tune_max=16384
+    printf '%s %s %s\n' "$tune_low" "$tune_pressure" "$tune_max"
+}
+
+tcp_tune_build_desired() {
+    tune_output=$1
+    tune_bandwidth=$2
+    tune_region=${3:-asia}
+    tune_buffer_mb=$(tcp_tune_buffer_for_bandwidth "$tune_bandwidth" "$tune_region") ||
+        err '带宽或地区参数无效。用法：sb-manager tcp-tune apply <Mbps> <asia|overseas>'
+    tune_meminfo=${TCP_TUNE_MEMINFO_FILE:-/proc/meminfo}
+    tune_mem_kb=$(awk '/^MemTotal:/ {print $2; exit}' "$tune_meminfo" 2>/dev/null || true)
+    case "$tune_mem_kb" in ''|*[!0-9]*) err '无法读取物理内存；未修改任何 TCP 参数。' ;; esac
+    tune_mem_mb=$((tune_mem_kb / 1024))
+    [ "$tune_mem_mb" -gt 0 ] || err '检测到的物理内存为 0；未修改任何 TCP 参数。'
+    tune_cap_mb=$((tune_mem_mb / 32))
+    [ "$tune_cap_mb" -lt 4 ] && tune_cap_mb=4
+    if [ "$tune_buffer_mb" -gt "$tune_cap_mb" ]; then
+        warn "物理内存 ${tune_mem_mb}MB，单连接缓冲区按内存 1/32 封顶：${tune_buffer_mb}MB → ${tune_cap_mb}MB。"
+        tune_buffer_mb=$tune_cap_mb
+    fi
+    tune_buffer_bytes=$((tune_buffer_mb * 1048576))
+    tune_tcp_mem=$(tcp_tune_calculate_memory "$tune_mem_mb")
+    tune_tw_buckets=$(tcp_tune_calculate_tw_buckets)
+
+    cat > "$tune_output" <<EOF
+# Managed by sb-manager TCP Tune; do not edit this block manually.
+# Bandwidth: ${tune_bandwidth} Mbps | Region: ${tune_region} | RAM: ${tune_mem_mb} MB
+# Buffer cap: ${tune_buffer_mb} MB (RAM / 32, minimum 4 MB)
+net.core.rmem_max=${tune_buffer_bytes}
+net.core.wmem_max=${tune_buffer_bytes}
+net.ipv4.tcp_rmem=4096 131072 ${tune_buffer_bytes}
+net.ipv4.tcp_wmem=4096 65536 ${tune_buffer_bytes}
+net.ipv4.tcp_mem=${tune_tcp_mem}
+net.ipv4.tcp_tw_reuse=1
+net.ipv4.ip_local_port_range=1024 65535
+net.core.somaxconn=4096
+net.ipv4.tcp_max_syn_backlog=8192
+net.core.netdev_max_backlog=5000
+net.ipv4.tcp_slow_start_after_idle=0
+net.ipv4.tcp_mtu_probing=1
+net.ipv4.tcp_notsent_lowat=4294967295
+net.ipv4.tcp_fin_timeout=15
+net.ipv4.tcp_max_tw_buckets=${tune_tw_buckets}
+net.ipv4.tcp_fastopen=3
+net.ipv4.tcp_keepalive_time=300
+net.ipv4.tcp_keepalive_intvl=30
+net.ipv4.tcp_keepalive_probes=5
+net.ipv4.udp_rmem_min=8192
+net.ipv4.udp_wmem_min=8192
+net.ipv4.tcp_syncookies=1
+EOF
+    msg "带宽档位：${tune_bandwidth} Mbps；线路：${tune_region}；RAM：${tune_mem_mb} MB；TCP 缓冲区：${tune_buffer_mb} MB。"
+}
+
+tcp_tune_restore_one_from_backup() {
+    tune_restore_key=$1
+    tune_restore_backup=$2
+    tune_restore_value=$(awk -F'|' -v key="$tune_restore_key" '$1 == key { print substr($0, index($0, "|") + 1); exit }' "$tune_restore_backup" 2>/dev/null || true)
+    [ -n "$tune_restore_value" ] || return 0
+    tcp_tune_write_value "$tune_restore_key" "$tune_restore_value" || warn "无法恢复跳过参数的原值：$tune_restore_key"
+    return 0
+}
+
+tcp_tune_restore_runtime() {
+    tune_backup=$1
+    [ -s "$tune_backup" ] || return 0
+    while IFS='|' read -r tune_key tune_value; do
+        case "$tune_key" in ''|'#'*) continue ;; esac
+        if ! tcp_tune_write_value "$tune_key" "$tune_value"; then
+            warn "无法恢复原参数：$tune_key=$tune_value"
+        fi
+    done < "$tune_backup"
+}
+
+tcp_tune_write_alpine_block() {
+    tune_values_file=$1
+    tune_target=${TCP_TUNE_ALPINE_SYSCTL_CONF:-/etc/sysctl.conf}
+    tune_tmp="${tune_target}.sb-manager-tcp-tune.$$"
+    tune_new="${tune_tmp}.new"
+    install -d -m 0755 "${tune_target%/*}" || return 1
+    [ -f "$tune_target" ] || : > "$tune_target"
+    awk '
+        $0 == "# BEGIN SB-MANAGER TCP TUNE" { skip=1; next }
+        $0 == "# END SB-MANAGER TCP TUNE" { skip=0; next }
+        !skip { print }
+    ' "$tune_target" > "$tune_tmp" || { rm -f "$tune_tmp"; return 1; }
+    {
+        cat "$tune_tmp"
+        printf '\n%s\n' '# BEGIN SB-MANAGER TCP TUNE'
+        cat "$tune_values_file"
+        printf '%s\n' '# END SB-MANAGER TCP TUNE'
+    } > "$tune_new" || { rm -f "$tune_tmp" "$tune_new"; return 1; }
+    chmod --reference="$tune_target" "$tune_new" 2>/dev/null || chmod 0644 "$tune_new"
+    mv -f "$tune_new" "$tune_target" || { rm -f "$tune_tmp" "$tune_new"; return 1; }
+    rm -f "$tune_tmp"
+}
+
+tcp_tune_remove_alpine_block() {
+    tune_target=${TCP_TUNE_ALPINE_SYSCTL_CONF:-/etc/sysctl.conf}
+    [ -f "$tune_target" ] || return 0
+    tune_tmp="${tune_target}.sb-manager-restore.$$"
+    awk '
+        $0 == "# BEGIN SB-MANAGER TCP TUNE" { skip=1; next }
+        $0 == "# END SB-MANAGER TCP TUNE" { skip=0; next }
+        !skip { print }
+    ' "$tune_target" > "$tune_tmp" || { rm -f "$tune_tmp"; return 1; }
+    chmod --reference="$tune_target" "$tune_tmp" 2>/dev/null || chmod 0644 "$tune_tmp"
+    mv -f "$tune_tmp" "$tune_target"
+}
+
+tcp_tune_apply() {
+    need_root
+    tune_bandwidth=$1
+    tune_region=${2:-asia}
+    command -v sysctl >/dev/null 2>&1 || {
+        warn '没有检测到 sysctl 命令；请先安装 procps（Debian/Ubuntu）或 busybox-sysctl（Alpine）。'
+        return 1
+    }
+    install -d -m 0750 "$APP_DIR" || return 1
+    TCP_TUNE_CONF=${TCP_TUNE_CONF:-${TCP_TUNE_SYSCTL_DIR:-/etc/sysctl.d}/zz-sb-manager-tcp-tune.conf}
+    TCP_TUNE_BACKUP_FILE=${TCP_TUNE_BACKUP_FILE:-$APP_DIR/tcp-tune-previous.conf}
+    tune_desired="${APP_DIR}/tcp-tune-desired.$$"
+    tune_backup_tmp="${TCP_TUNE_BACKUP_FILE}.tmp.$$"
+    tune_config_tmp="${APP_DIR}/tcp-tune-config.$$"
+    tcp_tune_build_desired "$tune_desired" "$tune_bandwidth" "$tune_region"
+
+    if [ ! -s "$TCP_TUNE_BACKUP_FILE" ]; then
+        if { [ "$OS_FAMILY" = alpine ] || [ -f /etc/alpine-release ]; } &&
+           grep -q '^# BEGIN SB-MANAGER TCP TUNE$' "${TCP_TUNE_ALPINE_SYSCTL_CONF:-/etc/sysctl.conf}" 2>/dev/null; then
+            rm -f "$tune_desired"
+            warn '发现 Alpine TCP Tune 配置块，但原值备份缺失；为避免覆盖未知原值，已停止。'
+            return 1
+        elif [ -e "$TCP_TUNE_CONF" ]; then
+            rm -f "$tune_desired"
+            warn "发现已有 TCP 调优配置 $TCP_TUNE_CONF，但缺少原值备份；为避免覆盖未知设置，已停止。"
+            return 1
+        fi
+    fi
+
+    if [ ! -s "$TCP_TUNE_BACKUP_FILE" ]; then
+        tune_alpine_created=0
+        if [ "$OS_FAMILY" = alpine ] && [ ! -e "${TCP_TUNE_ALPINE_SYSCTL_CONF:-/etc/sysctl.conf}" ]; then
+            tune_alpine_created=1
+        fi
+        printf '# alpine_sysctl_created=%s\n' "$tune_alpine_created" > "$tune_backup_tmp"
+        while IFS='=' read -r tune_key tune_value; do
+            case "$tune_key" in ''|'#'*) continue ;; esac
+            tune_proc=$(tcp_tune_proc_path "$tune_key")
+            [ -e "$tune_proc" ] || continue
+            tune_old=$(tcp_tune_read_value "$tune_key" 2>/dev/null || true)
+            [ -n "$tune_old" ] || continue
+            printf '%s|%s\n' "$tune_key" "$tune_old" >> "$tune_backup_tmp"
+        done < "$tune_desired"
+        if ! grep -q '|' "$tune_backup_tmp"; then
+            rm -f "$tune_desired" "$tune_backup_tmp"
+            warn '当前内核没有可读取的 TCP 调优参数；没有修改系统。'
+            return 1
+        fi
+        chmod 0600 "$tune_backup_tmp" || { rm -f "$tune_desired" "$tune_backup_tmp"; return 1; }
+        mv -f "$tune_backup_tmp" "$TCP_TUNE_BACKUP_FILE" || { rm -f "$tune_desired" "$tune_backup_tmp"; return 1; }
+    fi
+
+    printf '%s\n' '# Managed by sb-manager TCP Tune.' > "$tune_config_tmp"
+    tune_applied=0
+    tune_skipped=0
+    while IFS='=' read -r tune_key tune_value; do
+        case "$tune_key" in ''|'#'*) continue ;; esac
+        tune_proc=$(tcp_tune_proc_path "$tune_key")
+        if [ ! -e "$tune_proc" ]; then
+            warn "当前内核不支持 $tune_key，已跳过。"
+            tune_skipped=$((tune_skipped + 1))
+            continue
+        fi
+        if tcp_tune_write_value "$tune_key" "$tune_value"; then
+            tune_actual=$(tcp_tune_read_value "$tune_key" 2>/dev/null || true)
+            if [ "$(tcp_tune_normalize_value "$tune_actual")" = "$(tcp_tune_normalize_value "$tune_value")" ]; then
+                printf '%s=%s\n' "$tune_key" "$tune_value" >> "$tune_config_tmp"
+                tune_applied=$((tune_applied + 1))
+            else
+                tcp_tune_restore_one_from_backup "$tune_key" "$TCP_TUNE_BACKUP_FILE" || true
+                warn "$tune_key 写入后校验不一致，已恢复该项原值并跳过。"
+                tune_skipped=$((tune_skipped + 1))
+            fi
+        else
+            tcp_tune_restore_one_from_backup "$tune_key" "$TCP_TUNE_BACKUP_FILE" || true
+            warn "内核拒绝 $tune_key=$tune_value，已恢复该项原值并跳过。"
+            tune_skipped=$((tune_skipped + 1))
+        fi
+    done < "$tune_desired"
+
+    if [ "$tune_applied" -eq 0 ]; then
+        tcp_tune_restore_runtime "$TCP_TUNE_BACKUP_FILE"
+        rm -f "$tune_desired" "$tune_config_tmp" "$TCP_TUNE_BACKUP_FILE"
+        warn '没有任何 TCP 参数成功应用；已恢复原值。'
+        return 1
+    fi
+
+    if [ "$OS_FAMILY" = alpine ] || [ -f /etc/alpine-release ]; then
+        if ! tcp_tune_write_alpine_block "$tune_config_tmp"; then
+            tcp_tune_restore_runtime "$TCP_TUNE_BACKUP_FILE"
+            rm -f "$tune_desired" "$tune_config_tmp" "$TCP_TUNE_BACKUP_FILE"
+            warn 'Alpine 持久化配置写入失败，已恢复运行时原值。'
+            return 1
+        fi
+    else
+        install -d -m 0755 "${TCP_TUNE_SYSCTL_DIR:-/etc/sysctl.d}" || {
+            tcp_tune_restore_runtime "$TCP_TUNE_BACKUP_FILE"
+            rm -f "$tune_desired" "$tune_config_tmp" "$TCP_TUNE_BACKUP_FILE"
+            return 1
+        }
+        chmod 0644 "$tune_config_tmp" || {
+            tcp_tune_restore_runtime "$TCP_TUNE_BACKUP_FILE"
+            rm -f "$tune_desired" "$tune_config_tmp" "$TCP_TUNE_BACKUP_FILE"
+            return 1
+        }
+        mv -f "$tune_config_tmp" "$TCP_TUNE_CONF" || {
+            tcp_tune_restore_runtime "$TCP_TUNE_BACKUP_FILE"
+            rm -f "$tune_desired" "$tune_config_tmp" "$TCP_TUNE_BACKUP_FILE"
+            return 1
+        }
+    fi
+    rm -f "$tune_desired" "$tune_config_tmp"
+
+    if bbr_available; then
+        enable_bbr
+    else
+        warn '当前内核没有 BBR；TCP 缓冲区及队列参数已应用，但拥塞控制算法保持原样。'
+    fi
+    msg "TCP 调优完成：成功应用 ${tune_applied} 项，跳过 ${tune_skipped} 项。未修改现有 /etc/sysctl.conf（Debian/Ubuntu）及其他 sysctl 文件。"
+    tcp_tune_warn_conflicts
+}
+
+tcp_tune_warn_conflicts() {
+    [ "$OS_FAMILY" = alpine ] && return 0
+    tune_own=${TCP_TUNE_CONF:-/etc/sysctl.d/zz-sb-manager-tcp-tune.conf}
+    [ -f "$tune_own" ] || return 0
+    tune_found=0
+    for tune_file in /etc/sysctl.conf /etc/sysctl.d/*.conf /run/sysctl.d/*.conf /usr/lib/sysctl.d/*.conf; do
+        [ -f "$tune_file" ] || continue
+        [ "$tune_file" = "$tune_own" ] && continue
+        if grep -Eq '^[[:space:]]*net\.(core\.(rmem_max|wmem_max|somaxconn|netdev_max_backlog)|ipv4\.(tcp_(rmem|wmem|mem|tw_reuse|max_syn_backlog|slow_start_after_idle|mtu_probing|notsent_lowat|fin_timeout|max_tw_buckets|fastopen|keepalive_time|keepalive_intvl|keepalive_probes|syncookies)|ip_local_port_range|udp_(rmem_min|wmem_min)))[[:space:]]*=' "$tune_file" 2>/dev/null; then
+            warn "发现可能覆盖 TCP 调优参数的外部配置：$tune_file（未自动修改该文件）。"
+            tune_found=1
+        fi
+    done
+    [ "$tune_found" -eq 0 ] || warn '如重启后参数与当前值不同，请检查上面列出的外部 sysctl 配置优先级。'
+    return 0
+}
+
+tcp_tune_restore() {
+    need_root
+    TCP_TUNE_CONF=${TCP_TUNE_CONF:-/etc/sysctl.d/zz-sb-manager-tcp-tune.conf}
+    TCP_TUNE_BACKUP_FILE=${TCP_TUNE_BACKUP_FILE:-$APP_DIR/tcp-tune-previous.conf}
+    if [ ! -s "$TCP_TUNE_BACKUP_FILE" ]; then
+        if { [ "$OS_FAMILY" = alpine ] || [ -f /etc/alpine-release ]; } &&
+           grep -q '^# BEGIN SB-MANAGER TCP TUNE$' "${TCP_TUNE_ALPINE_SYSCTL_CONF:-/etc/sysctl.conf}" 2>/dev/null; then
+            warn '发现 Alpine TCP Tune 配置块，但原值备份缺失；为避免猜测用户原配置，不会删除或覆盖。'
+            return 1
+        elif [ -e "$TCP_TUNE_CONF" ]; then
+            warn "存在 $TCP_TUNE_CONF，但没有原值备份；为避免猜测用户原配置，不会删除或覆盖。"
+            return 1
+        fi
+        msg '没有发现由 Jiedian TCP Tune 创建的配置。'
+        return 0
+    fi
+    tcp_tune_restore_runtime "$TCP_TUNE_BACKUP_FILE"
+    if [ "$OS_FAMILY" = alpine ] || [ -f /etc/alpine-release ]; then
+        tune_created=$(sed -n 's/^# alpine_sysctl_created=//p' "$TCP_TUNE_BACKUP_FILE" | tail -n 1)
+        tcp_tune_remove_alpine_block || { warn '无法移除 Alpine TCP Tune 配置块。'; return 1; }
+        tune_target=${TCP_TUNE_ALPINE_SYSCTL_CONF:-/etc/sysctl.conf}
+        if [ "$tune_created" = 1 ] && [ -f "$tune_target" ] &&
+           ! grep -q '[^[:space:]]' "$tune_target"; then
+            rm -f "$tune_target"
+        fi
+    else
+        rm -f "$TCP_TUNE_CONF"
+    fi
+    tune_restored="${TCP_TUNE_BACKUP_FILE}.restored.$(date -u +%Y%m%dT%H%M%SZ)"
+    mv -f "$TCP_TUNE_BACKUP_FILE" "$tune_restored" || warn "无法移动备份文件；仍保留在 $TCP_TUNE_BACKUP_FILE"
+    msg "TCP 调优已恢复原始运行时参数，并移除 Jiedian 持久化配置。原值快照保留：$tune_restored"
+    msg '注意：现有 BBR 启用状态由独立的 sb-manager BBR 功能管理，本命令不会卸载内核或关闭 BBR。'
+}
+
+tcp_tune_status() {
+    TCP_TUNE_CONF=${TCP_TUNE_CONF:-/etc/sysctl.d/zz-sb-manager-tcp-tune.conf}
+    TCP_TUNE_BACKUP_FILE=${TCP_TUNE_BACKUP_FILE:-$APP_DIR/tcp-tune-previous.conf}
+    printf '\n========== TCP 网络调优状态 ==========\n'
+    printf '内核：%s\n' "$(uname -r 2>/dev/null || printf unknown)"
+    printf '拥塞控制：%s\n' "$(tcp_tune_read_value net.ipv4.tcp_congestion_control 2>/dev/null || printf unknown)"
+    printf '默认 qdisc：%s\n' "$(tcp_tune_read_value net.core.default_qdisc 2>/dev/null || printf unknown)"
+    for tune_key in net.core.rmem_max net.core.wmem_max net.ipv4.tcp_rmem net.ipv4.tcp_wmem net.ipv4.tcp_mem net.core.somaxconn net.ipv4.tcp_max_syn_backlog net.core.netdev_max_backlog net.ipv4.tcp_mtu_probing net.ipv4.tcp_max_tw_buckets net.ipv4.tcp_fastopen; do
+        printf '%-38s %s\n' "$tune_key" "$(tcp_tune_read_value "$tune_key" 2>/dev/null || printf unsupported)"
+    done
+    if [ "$OS_FAMILY" = alpine ] || [ -f /etc/alpine-release ]; then
+        if grep -q '^# BEGIN SB-MANAGER TCP TUNE$' "${TCP_TUNE_ALPINE_SYSCTL_CONF:-/etc/sysctl.conf}" 2>/dev/null; then
+            printf '持久化配置：Alpine /etc/sysctl.conf managed block\n'
+        else
+            printf '持久化配置：未启用\n'
+        fi
+    elif [ -f "$TCP_TUNE_CONF" ]; then
+        printf '持久化配置：%s\n' "$TCP_TUNE_CONF"
+    else
+        printf '持久化配置：未启用\n'
+    fi
+    [ -s "$TCP_TUNE_BACKUP_FILE" ] && printf '原值备份：%s\n' "$TCP_TUNE_BACKUP_FILE" || printf '原值备份：无\n'
+}
+
+tcp_tune_command() {
+    tune_action=${1:-status}
+    [ "$#" -gt 0 ] && shift || true
+    case "$tune_action" in
+        status)
+            tcp_tune_status
+            ;;
+        apply)
+            tune_bandwidth=${1:-}
+            tune_region=${2:-}
+            if [ -z "$tune_bandwidth" ]; then
+                printf '输入 VPS 带宽（Mbps，例如 500、1000、2000）：'
+                IFS= read -r tune_bandwidth || tune_bandwidth=
+            fi
+            if [ -z "$tune_region" ]; then
+                printf '线路地区：1 亚太（默认）  2 美国/欧洲：'
+                IFS= read -r tune_region_choice || tune_region_choice=1
+                case "$tune_region_choice" in 2) tune_region=overseas ;; *) tune_region=asia ;; esac
+            fi
+            tcp_tune_apply "$tune_bandwidth" "$tune_region"
+            ;;
+        restore)
+            printf '确认恢复 TCP 调优前的原始参数？(y/N)：'
+            IFS= read -r tune_confirm || tune_confirm=n
+            case "$tune_confirm" in
+                y|Y|yes|YES) tcp_tune_restore ;;
+                *) msg '已取消恢复。' ;;
+            esac
+            ;;
+        help|-h|--help)
+            cat <<'EOF'
+用法：
+  sb-manager tcp-tune status
+  sb-manager tcp-tune apply <带宽Mbps> [asia|overseas]
+  sb-manager tcp-tune restore
+
+示例：
+  sb-manager tcp-tune apply 1000 asia
+  sb-manager tcp-tune apply 500 overseas
+EOF
+            ;;
+        *)
+            err '未知 TCP 调优命令。执行 sb-manager tcp-tune help 查看用法。'
+            ;;
+    esac
+}
+
+tcp_tune_menu() {
+    tcp_tune_status
+    printf '\nTCP 调优：1应用/更新 2查看状态 3恢复原参数 0返回：'
+    IFS= read -r tune_choice || tune_choice=0
+    case "$tune_choice" in
+        1) tcp_tune_command apply ;;
+        2) tcp_tune_status ;;
+        3) tcp_tune_command restore ;;
+        0) return 0 ;;
+        *) warn '无效选项。' ;;
+    esac
+}
+# END SB-MANAGER TCP TUNE
 
 
 valid_argo_token() {
@@ -2085,7 +2569,11 @@ build_config() {
                       ])
                     | .route = (.route // {})
                     | .route.final = (if ((.route.final // "") == "") then "direct" else .route.final end)
-                    | .route.rules = ((.route.rules // []) | map(select(.outbound != "warp-proxy")) + [
+                    | .route.rules = ((.route.rules // []) | map(select(.outbound != "warp-proxy" and .action != "sniff")) + [
+                        # Domain metadata must be populated before suffix routing.
+                        # Without sniff, clients that connect to a resolved IP can
+                        # bypass the configured domain rules.
+                        {network:["tcp"],action:"sniff"},
                         {
                           network:["tcp"],
                           domain:$suffixes,
@@ -4870,6 +5358,7 @@ uninstall_manager() {
     fi
 
     remove_acme_cron_entry
+    tcp_tune_restore || warn 'TCP 调优参数未能完全恢复；请检查 /etc/sing-box/tcp-tune-previous.conf.restored.* 及 sysctl 配置。'
     restore_bbr
 
     msg '正在删除 sing-box 配置、证书副本和管理脚本……'
@@ -5139,9 +5628,9 @@ warp_install() {
 warp_enable_routing() {
     need_root
     command -v warp-cli >/dev/null 2>&1 || { warn '请先安装 Cloudflare WARP：sb-manager warp install'; return 1; }
-    [ -s "$WARP_STATE_FILE" ] || { warn '请先添加域名后缀，例如：sb-manager domain add example.com'; return 1; }
-    jq -e '(.domain_suffixes // []) | type == "array" and length > 0' "$WARP_STATE_FILE" >/dev/null 2>&1 ||
-        { warn '没有可用的域名后缀规则。请先执行 sb-manager domain add example.com。'; return 1; }
+    [ -s "$WARP_STATE_FILE" ] || { warn '请先添加一个或多个域名后缀，例如：sb-manager domain add example.com google.com'; return 1; }
+    jq -e '(.domain_suffixes // []) | type == "array" and length > 0 and all(.[]; type == "string")' "$WARP_STATE_FILE" >/dev/null 2>&1 ||
+        { warn '没有可用的域名后缀规则。请先执行 sb-manager domain add example.com google.com。'; return 1; }
 
     # Verify the actual SOCKS5 proxy before writing an enabled route.
     warp_connect_and_verify || { warn 'WARP 代理不可用，未启用域名分流；原 sing-box 配置保持不变。'; return 1; }
@@ -5159,7 +5648,10 @@ warp_enable_routing() {
         return 1
     fi
 
-    if ! build_config || ! jq -e '.route.rules[]? | select(.outbound == "warp-proxy" and .action == "route" and .network == ["tcp"])' "$CONFIG_FILE" >/dev/null 2>&1; then
+    if ! build_config || ! jq -e '
+        ([.route.rules[]? | select(.action == "sniff" and .network == ["tcp"])] | length == 1) and
+        ([.route.rules[]? | select(.outbound == "warp-proxy" and .action == "route" and .network == ["tcp"])] | length == 1)
+    ' "$CONFIG_FILE" >/dev/null 2>&1; then
         cp -p "$warp_state_backup" "$WARP_STATE_FILE"
         rm -f "$warp_state_backup"
         build_config >/dev/null 2>&1 || true
@@ -5198,7 +5690,7 @@ warp_disable_routing() {
 domain_suffix_command() {
     need_root
     action=${1:-list}
-    suffix=${2:-}
+    if [ "$#" -gt 0 ]; then shift; fi
     install -d -m 0700 "$APP_DIR"
 
     if [ "$action" = list ]; then
@@ -5206,51 +5698,89 @@ domain_suffix_command() {
         return 0
     fi
 
-    [ -s "$WARP_STATE_FILE" ] || printf '%s\n' '{"enabled":false,"domain_suffixes":[]}' > "$WARP_STATE_FILE"
-    jq -e 'type == "object" and ((.domain_suffixes // []) | type == "array")' "$WARP_STATE_FILE" >/dev/null 2>&1 ||
-        { warn 'WARP 分流状态文件格式无效；为保护现有配置，停止修改。'; return 1; }
-
     case "$action" in
-        add)
-            [ -n "$suffix" ] || err '用法：sb-manager domain add example.com'
-            suffix=$(printf '%s' "$suffix" | tr '[:upper:]' '[:lower:]')
-            printf '%s\n' "$suffix" | awk -F. 'NF > 0 { for (i=1; i<=NF; i++) if ($i !~ /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/ || length($i)>63) exit 1; if (length($0)>253) exit 1; exit 0 } END { if (NF==0) exit 1 }' ||
-                err '域名后缀格式无效；请使用 example.com 这种不带通配符的域名后缀。'
-            if [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE")" = true ] && ! warp_proxy_healthcheck; then
-                warn 'WARP 代理当前不可用；未添加规则，避免新域名被路由到失效代理。'
-                return 1
-            fi
-            ;;
-        remove|del|delete)
-            [ -n "$suffix" ] || err '用法：sb-manager domain remove example.com'
+        add|remove|del|delete)
+            [ "$#" -gt 0 ] || err "用法：sb-manager domain $action example.com another.example"
+            # Accept multiple argv values, or one value containing commas,
+            # semicolons, spaces, tabs, or newlines. Also accept *.example.com
+            # and .example.com as user-friendly suffix notation.
+            suffixes_json=$(jq -cn --args '
+                def valid_suffix:
+                    length > 0 and length <= 253 and
+                    (split(".") as $labels
+                     | all($labels[]; length > 0 and length <= 63 and
+                         test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")));
+                [$ARGS.positional[]
+                 | splits("[,;[:space:]]+")
+                 | ascii_downcase
+                 | sub("^\\*\\."; "")
+                 | sub("^\\."; "")
+                 | sub("\\.$"; "")]
+                | map(select(length > 0))
+                | unique
+                | if length == 0 then error("no domain suffixes")
+                  elif any(.[]; valid_suffix | not) then error("invalid domain suffix")
+                  else .
+                  end
+            ' -- "$@") || err '域名后缀格式无效。请使用 example.com；多个后缀可用空格、逗号、分号或换行分隔。不要输入 URL、路径或端口。'
+            suffix_count=$(printf '%s' "$suffixes_json" | jq 'length')
+            [ "$suffix_count" -gt 0 ] || err '没有识别到有效的域名后缀。'
             ;;
         clear)
             ;;
         *)
-            err '用法：sb-manager domain {list|add|remove|clear} [domain-suffix]'
+            err '用法：sb-manager domain {list|add|remove|clear} [suffix1 suffix2 ...]'
             ;;
     esac
+
+    [ -s "$WARP_STATE_FILE" ] || printf '%s\n' '{"enabled":false,"domain_suffixes":[]}' > "$WARP_STATE_FILE"
+    jq -e 'type == "object" and ((.domain_suffixes // []) | type == "array" and all(.[]; type == "string"))' "$WARP_STATE_FILE" >/dev/null 2>&1 ||
+        { warn 'WARP 分流状态文件格式无效；为保护现有配置，停止修改。'; return 1; }
+
+    warp_was_enabled=$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null || printf false)
+    if [ "$action" = add ] && [ "$warp_was_enabled" = true ] && ! warp_proxy_healthcheck; then
+        warn 'WARP 代理当前不可用；未添加规则，避免新域名被路由到失效代理。'
+        return 1
+    fi
 
     warp_state_backup="$WARP_STATE_FILE.rollback.$$"
     cp -p "$WARP_STATE_FILE" "$warp_state_backup" || { warn '无法备份 WARP 分流状态。'; return 1; }
     warp_state_tmp="$WARP_STATE_FILE.tmp.$$"
     case "$action" in
         add)
-            jq --arg s "$suffix" '.domain_suffixes=((.domain_suffixes // []) + [$s] | unique)' "$WARP_STATE_FILE" > "$warp_state_tmp" || {
-                rm -f "$warp_state_tmp" "$warp_state_backup"; return 1;
-            }
+            if ! jq --argjson add "$suffixes_json" '
+                .domain_suffixes =
+                  (((.domain_suffixes // [])
+                    | map(ascii_downcase | sub("^\\*\\."; "") | sub("^\\."; "") | sub("\\.$"; "")))
+                   + $add | unique)
+            ' "$WARP_STATE_FILE" > "$warp_state_tmp"; then
+                rm -f "$warp_state_tmp" "$warp_state_backup"
+                warn '无法生成批量添加后的域名规则。'
+                return 1
+            fi
             ;;
         remove|del|delete)
-            jq --arg s "$suffix" '.domain_suffixes=((.domain_suffixes // []) | map(select(. != $s)))' "$WARP_STATE_FILE" > "$warp_state_tmp" || {
-                rm -f "$warp_state_tmp" "$warp_state_backup"; return 1;
-            }
+            if ! jq --argjson remove "$suffixes_json" '
+                .domain_suffixes =
+                  ((.domain_suffixes // [])
+                   | map(ascii_downcase | sub("^\\*\\."; "") | sub("^\\."; "") | sub("\\.$"; ""))
+                   | map(. as $suffix | select(($remove | index($suffix)) == null))
+                   | unique)
+                | if (.domain_suffixes | length) == 0 then .enabled = false else . end
+            ' "$WARP_STATE_FILE" > "$warp_state_tmp"; then
+                rm -f "$warp_state_tmp" "$warp_state_backup"
+                warn '无法生成批量删除后的域名规则。'
+                return 1
+            fi
             ;;
         clear)
-            jq '.domain_suffixes=[]' "$WARP_STATE_FILE" > "$warp_state_tmp" || {
-                rm -f "$warp_state_tmp" "$warp_state_backup"; return 1;
-            }
+            if ! jq '.domain_suffixes=[] | .enabled=false' "$WARP_STATE_FILE" > "$warp_state_tmp"; then
+                rm -f "$warp_state_tmp" "$warp_state_backup"
+                return 1
+            fi
             ;;
     esac
+
     if ! chmod 0600 "$warp_state_tmp" || ! mv -f "$warp_state_tmp" "$WARP_STATE_FILE"; then
         rm -f "$warp_state_tmp"
         cp -p "$warp_state_backup" "$WARP_STATE_FILE"
@@ -5259,30 +5789,34 @@ domain_suffix_command() {
         return 1
     fi
 
-    if [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE")" = true ]; then
+    warp_now_enabled=$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null || printf false)
+    if [ "$warp_was_enabled" = true ] || [ "$warp_now_enabled" = true ]; then
         if ! build_config; then
             cp -p "$warp_state_backup" "$WARP_STATE_FILE"
             rm -f "$warp_state_backup"
             warn '域名规则应用失败，已恢复原规则和 sing-box 配置。'
             return 1
         fi
-        if [ "$action" = add ] && ! jq -e '.route.rules[]? | select(.outbound == "warp-proxy" and .action == "route" and .network == ["tcp"])' "$CONFIG_FILE" >/dev/null 2>&1; then
+        if [ "$action" = add ] && [ "$warp_now_enabled" = true ] &&
+            ! jq -e '
+                ([.route.rules[]? | select(.action == "sniff" and .network == ["tcp"])] | length == 1) and
+                ([.route.rules[]? | select(.outbound == "warp-proxy" and .action == "route" and .network == ["tcp"])] | length == 1)
+            ' "$CONFIG_FILE" >/dev/null 2>&1; then
             cp -p "$warp_state_backup" "$WARP_STATE_FILE"
             rm -f "$warp_state_backup"
             build_config >/dev/null 2>&1 || true
-            warn 'WARP 路由未能通过健康检查，已撤销本次域名规则修改。'
+            warn 'WARP 域名嗅探/路由规则未能应用，已撤销本次批量添加。'
             return 1
         fi
     fi
     rm -f "$warp_state_backup"
 
     case "$action" in
-        add) msg "已添加域名后缀：$suffix" ;;
-        remove|del|delete) msg "已删除域名后缀：$suffix" ;;
-        clear) msg '已清空自定义域名后缀。' ;;
+        add) msg "已添加/确认 $suffix_count 个域名后缀：$(printf '%s' "$suffixes_json" | jq -r 'join(", ")')" ;;
+        remove|del|delete) msg "已批量删除 $suffix_count 个域名后缀：$(printf '%s' "$suffixes_json" | jq -r 'join(", ")')" ;;
+        clear) msg '已清空域名后缀并关闭域名分流。' ;;
     esac
 }
-
 warp_recover() {
     need_root
     # Disconnect first: if an older/failed setup left WARP in full-tunnel mode,
@@ -5361,6 +5895,7 @@ menu() {
         printf '20. 选择协议修改 SNI / WS 优选 IP / Cloudflare 域名 / 端口 / 凭据\n'
         printf '21. Cloudflare WARP 状态 / 安装 / 启用分流\n'
         printf '22. 自定义域名后缀分流管理\n'
+        printf '23. TCP BBR 智能网络调优\n'
         printf '0. 退出\n'
         printf '请选择：'
         IFS= read -r choice || choice=0
@@ -5386,7 +5921,8 @@ menu() {
             19) remove_protocol ;;
             20) edit_selected_protocol ;;
             21) warp_status; printf 'WARP 操作：1安装 2启用分流 3关闭分流 4连接 5断开 6网络恢复 0返回：'; IFS= read -r warp_choice || warp_choice=0; case "$warp_choice" in 1) warp_install;; 2) warp_enable_routing;; 3) warp_disable_routing;; 4) warp_command connect;; 5) warp_command disconnect;; 6) warp_recover;; esac ;;
-            22) printf '域名规则：1查看 2添加 3删除 4清空 0返回：'; IFS= read -r domain_choice || domain_choice=0; case "$domain_choice" in 1) domain_suffix_command list;; 2) printf '输入域名后缀（如 example.com）：'; IFS= read -r domain_value || domain_value=; domain_suffix_command add "$domain_value";; 3) printf '输入要删除的后缀：'; IFS= read -r domain_value || domain_value=; domain_suffix_command remove "$domain_value";; 4) domain_suffix_command clear;; esac ;;
+            22) printf '域名规则：1查看 2批量添加 3批量删除 4清空 0返回：'; IFS= read -r domain_choice || domain_choice=0; case "$domain_choice" in 1) domain_suffix_command list;; 2) printf '输入一个或多个域名后缀（空格/逗号/分号分隔）：'; IFS= read -r domain_value || domain_value=; domain_suffix_command add "$domain_value";; 3) printf '输入要删除的一个或多个后缀（空格/逗号/分号分隔）：'; IFS= read -r domain_value || domain_value=; domain_suffix_command remove "$domain_value";; 4) domain_suffix_command clear;; esac ;;
+            23) tcp_tune_menu ;;
             0) exit 0 ;;
             *) warn '无效选项。' ;;
         esac
@@ -5425,6 +5961,14 @@ main() {
             enable_bbr
         fi
         show_bbr_status
+        return 0
+    fi
+    if [ "${1:-}" = tcp-tune ]; then
+        if [ -f /etc/alpine-release ]; then OS_FAMILY=alpine
+        elif [ -f /etc/debian_version ]; then OS_FAMILY=debian
+        else err 'TCP 调优仅支持 Debian/Ubuntu 和 Alpine Linux。'; fi
+        shift
+        tcp_tune_command "$@"
         return 0
     fi
     if [ "${1:-}" = uninstall ] || [ "${1:-}" = remove ]; then
