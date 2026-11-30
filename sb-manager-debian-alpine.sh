@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.4
+# PROJECT_VERSION=1.5.5
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -13,6 +13,7 @@
 # WEB_WS_PREFERENCES=1
 # CF_DIAGNOSTICS=1; direct IPv4/IPv6, Cloudflare challenge and WARP comparison
 # WARP_BACKEND_SELECTION=1; prefer healthy active backend and avoid SOCKS port conflicts
+# NAIVE_CLIENT_IP_TARGET=1; Naive sing-box client JSON connects to numeric IP and retains TLS SNI
 # WEB_PORT_REUSE=1
 # WEB_CERT_ROLLBACK=1; WEB_SERVICE_MANAGER_DETECT=1; WEB_SECURE_TMPFILES=1
 # WEB_INSTALL_INTEGRITY=1; WEB_CRON_OWNERSHIP=1; WEB_ACME_CREDENTIAL_ROLLBACK=1; WEB_MANAGER_LOCK=1; WEB_OPENRC_RUNTIME_CHECK=1; WEB_ACME_BOOTSTRAP_FALLBACK=1; WEB_INSTALL_DIAGNOSTICS=1; WEB_NAT64_DIAGNOSTICS=1; WEB_HTTP01_521_DIAGNOSTICS=1
@@ -2922,13 +2923,83 @@ write_anyreality_client_json() {
 # Build NaiveProxy client profiles against the certificate domain, not an IP literal.
 # The domain is both the dial target and TLS SNI, so standard naive+https URI
 # importers can validate the certificate without a non-standard "sni" query.
+# Resolve a numeric connection address for sing-box Naive client profiles.
+# Keep TLS_DOMAIN separate: it remains the certificate/SNI identity.
+naive_resolve_host_ip() {
+    naive_family=$1
+    naive_host=$2
+    [ -n "$naive_host" ] || return 1
+    command -v getent >/dev/null 2>&1 || return 1
+    case "$naive_family" in
+        4)
+            getent ahostsv4 "$naive_host" 2>/dev/null |
+                awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print $1; exit}'
+            ;;
+        6)
+            getent ahostsv6 "$naive_host" 2>/dev/null |
+                awk '$1 ~ /:/ && $1 !~ /%/ {print $1; exit}'
+            ;;
+        *) return 1 ;;
+    esac
+}
+
+naive_client_server_address() {
+    [ -n "$TLS_DOMAIN" ] || return 1
+
+    # Prefer the explicitly configured numeric IPv4 endpoint.
+    if valid_ipv4_address "${ORIGIN_ADDR:-}"; then
+        printf '%s\n' "$ORIGIN_ADDR"
+        return 0
+    fi
+
+    # If the configured origin is a hostname, resolve it once while creating
+    # the client profile so the client does not depend on that DNS lookup.
+    if [ -n "${ORIGIN_ADDR:-}" ]; then
+        naive_ip=$(naive_resolve_host_ip 4 "$ORIGIN_ADDR" 2>/dev/null || true)
+        if valid_ipv4_address "$naive_ip"; then
+            printf '%s\n' "$naive_ip"
+            return 0
+        fi
+    fi
+
+    # IPv6-only VPS fallback: use its explicitly configured public IPv6.
+    if valid_ipv6_address "${ORIGIN_IPV6:-}"; then
+        printf '%s\n' "$ORIGIN_IPV6"
+        return 0
+    fi
+
+    # Last resort: resolve the TLS hostname to a numeric address. Prefer A,
+    # then AAAA, while retaining TLS_DOMAIN as the TLS server_name.
+    naive_ip=$(naive_resolve_host_ip 4 "$TLS_DOMAIN" 2>/dev/null || true)
+    if valid_ipv4_address "$naive_ip"; then
+        printf '%s\n' "$naive_ip"
+        return 0
+    fi
+    naive_ip=$(naive_resolve_host_ip 6 "$ORIGIN_ADDR" 2>/dev/null || true)
+    if valid_ipv6_address "$naive_ip"; then
+        printf '%s\n' "$naive_ip"
+        return 0
+    fi
+    naive_ip=$(naive_resolve_host_ip 6 "$TLS_DOMAIN" 2>/dev/null || true)
+    if valid_ipv6_address "$naive_ip"; then
+        printf '%s\n' "$naive_ip"
+        return 0
+    fi
+    return 1
+}
+
 write_naive_client_profile() {
     profile_path=$1
     enable_uot=$2
-    [ -n "$TLS_DOMAIN" ] || return 1
+    profile_server=$3
+    [ -n "$TLS_DOMAIN" ] && [ -n "$profile_server" ] || return 1
+    if ! valid_ipv4_address "$profile_server" && ! valid_ipv6_address "$profile_server"; then
+        warn 'NaiveProxy 客户端连接地址不是有效 IP；拒绝生成空地址或域名地址配置。'
+        return 1
+    fi
     client_json_tmp=$(umask 077; mktemp "${profile_path}.tmp.XXXXXX") || return 1
     if ! jq -n \
-      --arg server "$TLS_DOMAIN" \
+      --arg server "$profile_server" \
       --arg server_port "$NAIVE_PORT" \
       --arg username "$NAIVE_USERNAME" \
       --arg password "$NAIVE_PASSWORD" \
@@ -2949,8 +3020,13 @@ write_naive_client_json() {
         return 0
     fi
     [ -n "$TLS_DOMAIN" ] || return 1
-    write_naive_client_profile "$APP_DIR/naive-client.json" false || return 1
-    write_naive_client_profile "$APP_DIR/naive-client-uot.json" true || return 1
+    NAIVE_CLIENT_SERVER=$(naive_client_server_address) || {
+        warn '无法确定 NaiveProxy 客户端连接 IP。请在管理器中设置正确的源站 IPv4 / IPv6，或确保 TLS 域名可解析到 VPS。'
+        return 1
+    }
+    msg "NaiveProxy 客户端连接地址使用 IP：$NAIVE_CLIENT_SERVER；TLS SNI / 证书域名仍使用：$TLS_DOMAIN"
+    write_naive_client_profile "$APP_DIR/naive-client.json" false "$NAIVE_CLIENT_SERVER" || return 1
+    write_naive_client_profile "$APP_DIR/naive-client-uot.json" true "$NAIVE_CLIENT_SERVER" || return 1
 }
 
 # Generate sing-box Snell v6 client profiles. These files contain the PSK and

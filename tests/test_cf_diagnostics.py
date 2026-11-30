@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 shell = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
 html = (ROOT / "index.html").read_text(encoding="utf-8")
 
-assert "# PROJECT_VERSION=1.5.4" in shell
+assert "# PROJECT_VERSION=1.5.5" in shell
 assert "# CF_DIAGNOSTICS=1" in shell
 assert "# WARP_BACKEND_SELECTION=1" in shell
 
@@ -24,6 +24,9 @@ for marker in [
     "cf_command()",
 ]:
     assert marker in shell, marker
+
+assert "wireproxy_official_settings=$(warp-cli settings" in shell
+assert "shared port owner is ambiguous" in shell
 
 connect = shell[shell.index("warp_connect_and_verify() {"):shell.index("\nwarp_status() {")]
 assert connect.index("warp_active_backend") < connect.index("warp_configure_proxy_mode")
@@ -53,7 +56,7 @@ assert "cf) shift; cf_command \"$@\" ;;" in shell
 assert "24. Cloudflare IP / Turnstile / WARP 验证诊断" in shell
 assert "24)" in shell
 
-assert 'const EXPECTED_VERSION="1.5.4";' in html
+assert 'const EXPECTED_VERSION="1.5.5";' in html
 assert "Cloudflare IP / Turnstile / WARP 验证诊断（v1.5.4）" in html
 assert "sb-manager cf diagnose example.com" in html
 assert "require_marker 'CF_DIAGNOSTICS=1'" in html

@@ -1,6 +1,14 @@
-# Jiedian 管理器 1.5.4 — Cloudflare 诊断与 WARP 后端冲突修复
+# Jiedian 管理器 1.5.5 — NaiveProxy 客户端 IP 连接修复
 
 本版本基于 1.5.3，保留原有协议、网页安装器、WARP 域名分流、WireProxy、TCP BBR 调优和命令行更新功能。
+
+## 1.5.5 更新内容
+
+### NaiveProxy 客户端连接地址修复
+- sing-box Naive TCP / UoT 客户端 JSON 的 `outbounds[].server` 改为数值型连接 IP：优先使用配置的源站 IPv4；无可用 IPv4 时使用有效源站 IPv6；必要时在生成配置时解析源站地址 / TLS 域名。
+- `tls.server_name` 继续使用证书域名，TLS 验证保持开启，不生成 `tls.insecure`。
+- 若无法确定有效 IP，停止生成 Naive 客户端 JSON 并给出明确提示，不再写入空格或空地址。
+- 标准 `naive+https://` 分享 URI 继续使用证书域名；该 URI 没有通用的独立连接 IP / SNI 字段。需要 IP 连接时导入生成的 sing-box JSON。
 
 ## 1.5.4 更新内容
 
@@ -18,9 +26,9 @@
 - 不杀死未知进程；端口被未知进程占用时停止自动切换并提示诊断命令。
 
 ### 网页同步修复
-- 网页顶部版本号升级为 v1.5.4。
+- 网页顶部版本号升级为 v1.5.4（当前 v1.5.5 继续保留该功能）。
 - 新增 Cloudflare IP / Turnstile / WARP 诊断说明与命令。
-- 网页预检要求远端 Shell 同时包含 `CF_DIAGNOSTICS=1` 和 `WARP_BACKEND_SELECTION=1`，并继续校验版本、Shell 语法和 SHA-256。
+- 网页预检要求远端 Shell 同时包含 `CF_DIAGNOSTICS=1`、`WARP_BACKEND_SELECTION=1` 和 `NAIVE_CLIENT_IP_TARGET=1`，并继续校验版本、Shell 语法和 SHA-256。
 - 更新网页缓存版本、Shell SHA-256 固定值和 GitHub release manifest。
 
 ### 命令行
@@ -58,13 +66,13 @@ GitHub：<https://github.com/mxw1589/jiedian/>
 本 ZIP 对应的 Shell 文件 SHA-256：
 
 ```text
-db9055fe4ec236f448097edfe20610d434727e233960fc2d763c1c52adf3ec75
+340d9e35d65f09ef91254414a50445e44680caead9aa0bc81d690dfe37d15a80
 ```
 
 也可以在 VPS 上直接检查 GitHub raw 文件：
 
 ```bash
-curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.4-cf-diagnose-warp-backend-20261130' -o /tmp/sb-manager-debian-alpine.sh
+curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.5-naive-client-ip-server-20261130' -o /tmp/sb-manager-debian-alpine.sh
 sha256sum /tmp/sb-manager-debian-alpine.sh
 ```
 
@@ -89,7 +97,7 @@ sha256sum /tmp/sb-manager-debian-alpine.sh
 
 该选项只影响节点链接和客户端配置文件中的连接地址，不修改 sing-box 服务端监听地址、协议入站、端口或防火墙。选择的地址族缺少对应源站地址时，安装器会停止并给出提示，不会生成一个不可连接的假节点。
 
-TLS 域名型节点（例如 NaiveProxy，以及 WS / Argo 使用域名连接地址时）仍以域名输出，因为 TLS 证书和 SNI 需要域名；域名的 A / AAAA 解析由客户端 DNS 和网络环境决定，不能仅凭 URI 强制所有客户端只用某个地址族。若 WS / Argo 手动填写 IP 字面量，网页会检查它是否与所选地址族匹配。
+标准 Naive `naive+https://` 分享 URI、WS / Argo 域名节点仍以域名输出；Naive sing-box JSON 从 v1.5.5 起改用数值型连接 IP，并将证书域名单独保留在 `tls.server_name`。若 WS / Argo 手动填写 IP 字面量，网页会检查它是否与所选地址族匹配。
 
 节点 IP 类型会写入 `/etc/sing-box/manager.json`，后续管理器重新生成节点信息时继续沿用。旧版 manager.json 未记录该字段时默认双栈。
 
@@ -103,8 +111,8 @@ TLS 域名型节点（例如 NaiveProxy，以及 WS / Argo 使用域名连接地
 apt-get update
 apt-get install -y unzip python3 jq
 mkdir -p /opt/jiedian
-unzip -o Jiedian_HTTP01_1.5.4_Cloudflare_Diagnostic_WARP_Backend_Fix.zip -d /opt/jiedian
-cd /opt/jiedian/Jiedian_HTTP01_1.5.4_NodeIPModes_TCP_Tune
+unzip -o Jiedian_HTTP01_1.5.5_NaiveProxy_Client_IP_Fix.zip -d /opt/jiedian
+cd /opt/jiedian/Jiedian_HTTP01_1.5.5_NaiveProxy_Client_IP_Fix
 sha256sum -c SHA256SUMS.txt
 sh tests/run-tests.sh
 ```
@@ -271,24 +279,24 @@ sh tests/run-tests.sh
 apt-get update
 apt-get install -y unzip python3 jq
 mkdir -p /opt/jiedian
-unzip -o Jiedian_HTTP01_1.5.4_Cloudflare_Diagnostic_WARP_Backend_Fix.zip -d /opt/jiedian
-cd /opt/jiedian/Jiedian_HTTP01_1.5.4_Cloudflare_Diagnostic_WARP_Backend_Fix
+unzip -o Jiedian_HTTP01_1.5.5_NaiveProxy_Client_IP_Fix.zip -d /opt/jiedian
+cd /opt/jiedian/Jiedian_HTTP01_1.5.5_NaiveProxy_Client_IP_Fix
 sha256sum -c SHA256SUMS.txt
 sh tests/run-tests.sh
 ```
 
 这一步是解压项目源码并运行测试，不会自动覆盖 VPS 正在运行的 `/usr/local/sbin/sb-manager`。实际安装 / 更新仍应通过网页生成的、带版本和 SHA-256 校验的命令执行。
-当前网页固定校验的管理脚本 SHA-256：`76522df20f1ca3e3565ddd787255a97cb1fe9766a1069ec0e155e72a7b0b6283`。若修改 `sb-manager-debian-alpine.sh`，必须同步更新 `index.html` 中的 `EXPECTED_SHA256`，否则网页会安全拒绝安装。
+当前网页固定校验的管理脚本 SHA-256 以本版本 `index.html`、`release.json` 和 `scripts/update-domain-split-hotfix.sh` 中同步的值为准。若修改 `sb-manager-debian-alpine.sh`，必须同步更新这三个位置，否则网页会安全拒绝安装。
 
 ## 发布到 GitHub Pages
 
 将 ZIP 解压到本地，然后将项目文件同步到仓库 `mxw1589/jiedian` 的 `main` 分支。示例（假设 ZIP 和解压目录位于当前用户目录）：
 
 ```bash
-unzip -o Jiedian_HTTP01_1.5.4_Cloudflare_Diagnostic_WARP_Backend_Fix.zip -d /tmp/jiedian-release
+unzip -o Jiedian_HTTP01_1.5.5_NaiveProxy_Client_IP_Fix.zip -d /tmp/jiedian-release
 
 git clone https://github.com/mxw1589/jiedian.git /tmp/jiedian-repo
-cp -a /tmp/jiedian-release/Jiedian_HTTP01_1.5.4_Cloudflare_Diagnostic_WARP_Backend_Fix/. /tmp/jiedian-repo/
+cp -a /tmp/jiedian-release/Jiedian_HTTP01_1.5.5_NaiveProxy_Client_IP_Fix/. /tmp/jiedian-repo/
 cd /tmp/jiedian-repo
 sha256sum -c SHA256SUMS.txt
 
@@ -330,7 +338,7 @@ git push origin main
 - **仅 IPv4**：只输出 IPv4 IP 字面量节点。
 - **仅 IPv6**：只输出 IPv6 IP 字面量节点。
 
-选择只影响 `nodes.txt`、Snell v6 / AnyTLS + Reality 客户端 JSON 的服务器地址，不改变服务端监听和网络栈。WS / Argo / Naive 等基于 TLS 域名的节点继续输出域名，因为证书校验与 SNI 依赖域名；客户端会根据自己的 DNS / 网络环境选择 A 或 AAAA。域名并不等同于强制 IPv4 或 IPv6。
+选择只影响 `nodes.txt` 和相应客户端配置的连接地址，不改变服务端监听和网络栈。标准 Naive `naive+https://` URI 仍使用域名（URI 主机同时承担 TLS SNI）；从 v1.5.5 起，Naive sing-box JSON 的 `server` 改用数值型源站 IP，而 `tls.server_name` 保留证书域名。WS / Argo 等其他 TLS 域名节点继续由客户端 DNS 解析 A / AAAA。
 
 若所选模式需要 IPv4 或 IPv6，而 VPS 没有对应可用地址，安装器会提示补充地址或切换模式，不会把 NAT64 出口地址误当作 IPv4 入站地址。节点 IP 类型保存在 manager.json，旧安装默认按双栈显示。
 

@@ -1,4 +1,4 @@
-# NaiveProxy 配置与排障指南（Jiedian Manager 1.5.0）
+# NaiveProxy 配置与排障指南（Jiedian Manager 1.5.5）
 
 ## 1. 服务端条件
 
@@ -26,7 +26,9 @@ naive+https://USERNAME:PASSWORD@proxy.example.com:PORT/#NODE_NAME
 - `/etc/sing-box/naive-client.json`：TCP / HTTP/2。
 - `/etc/sing-box/naive-client-uot.json`：TCP / HTTP/2 + UDP-over-TCP v2。
 
-两份文件均包含认证凭据，权限设为 `0600`。只通过安全方式传输，不要放入公开仓库或公开订阅。
+从 1.5.5 起，两份 sing-box JSON 的 `outbounds[].server` 使用数值型连接 IP：优先使用配置的源站 IPv4；没有可用 IPv4 时使用已验证的源站 IPv6；必要时在生成时解析源站域名或 TLS 域名。`tls.server_name` 仍然使用证书域名，TLS 验证保持开启，不添加 `insecure`。若无法获得有效 IP，管理器会停止生成配置并提示修正源站地址，不会输出空格形式的 `server`。
+
+两份文件均包含认证凭据，权限设为 `0600`。只通过安全方式传输，不要放入公开仓库或公开订阅。标准 `naive+https://` 分享 URI 仍使用证书域名作为 URI 主机，因为标准 URI 没有通用的独立连接 IP / SNI 字段；需要 IP 连接时应导入上述 sing-box JSON。
 
 导入后，客户端本地提供 `127.0.0.1:2080` mixed 入站（HTTP + SOCKS）。如客户端本机端口冲突，先修改 JSON 中的 `listen_port`。
 
