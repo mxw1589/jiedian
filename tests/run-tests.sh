@@ -69,3 +69,5 @@ python3 "$ROOT/tests/test_tcp_tune.py"
 python3 "$ROOT/tests/test_manager_update.py"
 
 python3 "$ROOT/tests/test_wireproxy_backend.py"
+
+python3 "$ROOT/tests/test_cf_diagnostics.py"

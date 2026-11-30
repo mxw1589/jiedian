@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.3
+# PROJECT_VERSION=1.5.4
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -11,6 +11,8 @@
 # WEB_NODE_IP_MODE=1; generate dual-stack, IPv4-only, or IPv6-only node endpoints
 # WEB_SNELL_V6=1; requires sing-box >= 1.14.0; emits protected sing-box client JSON
 # WEB_WS_PREFERENCES=1
+# CF_DIAGNOSTICS=1; direct IPv4/IPv6, Cloudflare challenge and WARP comparison
+# WARP_BACKEND_SELECTION=1; prefer healthy active backend and avoid SOCKS port conflicts
 # WEB_PORT_REUSE=1
 # WEB_CERT_ROLLBACK=1; WEB_SERVICE_MANAGER_DETECT=1; WEB_SECURE_TMPFILES=1
 # WEB_INSTALL_INTEGRITY=1; WEB_CRON_OWNERSHIP=1; WEB_ACME_CREDENTIAL_ROLLBACK=1; WEB_MANAGER_LOCK=1; WEB_OPENRC_RUNTIME_CHECK=1; WEB_ACME_BOOTSTRAP_FALLBACK=1; WEB_INSTALL_DIAGNOSTICS=1; WEB_NAT64_DIAGNOSTICS=1; WEB_HTTP01_521_DIAGNOSTICS=1
@@ -5728,25 +5730,55 @@ warp_configure_proxy_mode() {
 }
 
 warp_connect_and_verify() {
-    if warp_wireproxy_configured; then
-        warp_wireproxy_start_and_verify || { warn 'Linux WireProxy 后端不可用；没有启用 sing-box WARP 分流。'; return 1; }
-        return 0
-    fi
-    warp_configure_proxy_mode || return 1
-    warp-cli connect || { warn 'WARP connect 命令失败。'; return 1; }
-
-    warp_attempt=0
-    while [ "$warp_attempt" -lt 15 ]; do
-        if warp_proxy_healthcheck; then
-            msg "WARP Local Proxy 检查通过：127.0.0.1:$WARP_PROXY_PORT，Cloudflare trace 返回 warp=on/plus。"
+    selected_backend=$(warp_active_backend 2>/dev/null || true)
+    case "$selected_backend" in
+        official)
+            msg "检测到已运行且健康的 Cloudflare 官方 WARP Local Proxy；继续使用 127.0.0.1:$WARP_PROXY_PORT，不启动 WireProxy。"
             return 0
-        fi
-        sleep 2
-        warp_attempt=$((warp_attempt + 1))
-    done
+            ;;
+        wireproxy)
+            msg "检测到已运行且健康的 WireProxy/WARP SOCKS5；继续使用 127.0.0.1:$WARP_PROXY_PORT。"
+            return 0
+            ;;
+    esac
 
-    warn 'WARP 已执行 connect，但 SOCKS5 连通性检查失败。不会启用 sing-box 分流；正在断开 WARP 以避免误用全局隧道。'
-    warp-cli disconnect >/dev/null 2>&1 || true
+    # Stop only this manager-owned service if it is active but unhealthy.
+    if warp_wireproxy_configured && warp_wireproxy_service_active; then
+        warn 'WireProxy 服务处于 active，但 SOCKS5 健康检查未通过；先停止该管理器自有服务以释放端口。'
+        systemctl stop "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || {
+            warn '无法停止异常 WireProxy 服务；为避免抢占 40000 端口，停止连接流程。'
+            return 1
+        }
+    fi
+
+    if command -v warp-cli >/dev/null 2>&1; then
+        if warp_configure_proxy_mode && warp-cli connect; then
+            warp_attempt=0
+            while [ "$warp_attempt" -lt 15 ]; do
+                if warp_official_proxy_ready; then
+                    msg "WARP Local Proxy 检查通过：127.0.0.1:$WARP_PROXY_PORT，Cloudflare trace 返回 warp=on/plus。"
+                    return 0
+                fi
+                sleep 2
+                warp_attempt=$((warp_attempt + 1))
+            done
+        else
+            warn '官方 WARP Local Proxy 未能启动；不会让它接管 VPS 默认路由。'
+        fi
+        warp-cli disconnect >/dev/null 2>&1 || true
+    fi
+
+    # Fallback to WireProxy only if the shared SOCKS port is not occupied by
+    # an unknown listener. Never kill an unrelated process to free this port.
+    if warp_wireproxy_configured; then
+        if warp_proxy_port_listening; then
+            warn "127.0.0.1:$WARP_PROXY_PORT 已被未知进程占用；拒绝启动 WireProxy。请运行：sb-manager cf diagnose"
+            return 1
+        fi
+        warp_wireproxy_start_and_verify && return 0
+    fi
+
+    warn '没有可用且健康的 WARP SOCKS5 后端。不会启用 sing-box WARP 分流。'
     if [ -s "$WARP_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null)" = true ]; then
         warn '检测到已有 WARP 分流处于启用状态；正在关闭分流并恢复 direct 出站。'
         warp_disable_routing || warn '自动关闭分流失败，请执行：sb-manager warp recover'
@@ -5755,36 +5787,36 @@ warp_connect_and_verify() {
 }
 
 warp_status() {
+    printf '%s\\n' '========== WARP 后端状态 =========='
     if warp_wireproxy_configured; then
-        printf '%s\n' 'Linux WireProxy 后端：已配置'
-        systemctl status "$WARP_WIREPROXY_SERVICE" --no-pager 2>&1 | tail -n 12 || true
-        if warp_proxy_healthcheck; then
-            msg "WireProxy SOCKS5 可用：127.0.0.1:$WARP_PROXY_PORT。"
+        printf '%s\\n' 'Linux WireProxy：已安装 / 已配置'
+        if warp_wireproxy_service_active; then
+            printf '%s\\n' 'WireProxy 服务：active'
         else
-            warn 'WireProxy SOCKS5 健康检查失败。'
+            printf '%s\\n' 'WireProxy 服务：inactive（仅安装不代表正在使用）'
         fi
     else
-        printf '%s\n' 'Linux WireProxy 后端：未配置'
+        printf '%s\\n' 'Linux WireProxy：未配置'
     fi
-    if ! warp_wireproxy_configured && command -v warp-cli >/dev/null 2>&1; then
+
+    if command -v warp-cli >/dev/null 2>&1; then
+        printf '\\n--- Cloudflare 官方 WARP 客户端 ---\\n'
         warp-cli status 2>&1 || true
-        warp_settings=$(warp-cli settings 2>&1 || true)
-        printf '%s\n' "$warp_settings"
-        if warp_settings_is_proxy "$warp_settings"; then
-            if warp_proxy_healthcheck; then
-                msg "WARP SOCKS5 代理可用：127.0.0.1:$WARP_PROXY_PORT。"
-            else
-                warn "WARP 显示代理模式，但 127.0.0.1:$WARP_PROXY_PORT 健康检查失败。"
-            fi
-        else
-            warn '当前不是已确认的 WARP Local Proxy 模式；不要直接执行 warp-cli connect，否则可能切换为全局隧道。'
-        fi
+        warp-cli settings 2>&1 || true
     else
-        printf '%s\n' 'Cloudflare WARP 客户端未安装。'
+        printf '%s\\n' 'Cloudflare 官方 WARP 客户端：未安装'
     fi
+
+    selected_backend=$(warp_active_backend 2>/dev/null || true)
+    case "$selected_backend" in
+        official) msg "当前实际可用后端：Cloudflare 官方 WARP Local Proxy（127.0.0.1:$WARP_PROXY_PORT）。WireProxy 不会被启动。" ;;
+        wireproxy) msg "当前实际可用后端：Linux WireProxy/WARP（127.0.0.1:$WARP_PROXY_PORT）。" ;;
+        *) warn "没有检测到健康的 WARP SOCKS5 后端（端口 $WARP_PROXY_PORT）。请执行：sb-manager cf diagnose" ;;
+    esac
+
     if [ -s "$WARP_STATE_FILE" ]; then
-        printf '\nWARP 分流状态：'
-        jq -r '"enabled=" + ((.enabled // false)|tostring) + "\n域名后缀=" + ((.domain_suffixes // [])|join(","))' "$WARP_STATE_FILE" 2>/dev/null || cat "$WARP_STATE_FILE"
+        printf '\\nWARP 分流状态：'
+        jq -r '"enabled=" + ((.enabled // false)|tostring) + "\\n域名后缀=" + ((.domain_suffixes // [])|join(","))' "$WARP_STATE_FILE" 2>/dev/null || cat "$WARP_STATE_FILE"
     fi
 }
 
@@ -5796,6 +5828,63 @@ warp_wireproxy_configured() {
 
 warp_wireproxy_service_active() {
     command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet "$WARP_WIREPROXY_SERVICE"
+}
+
+# Return the process name currently listening on the shared local SOCKS port,
+# when ss exposes process metadata. Empty output means owner is unknown.
+warp_proxy_listener_owner() {
+    command -v ss >/dev/null 2>&1 || return 1
+    ss -lntp 2>/dev/null |
+        grep -E "127\\.0\\.0\\.1:${WARP_PROXY_PORT}([[:space:]]|$)|\\[::1\\]:${WARP_PROXY_PORT}([[:space:]]|$)" |
+        sed -n 's/.*users:(("\\([^"]*\\)".*/\\1/p' |
+        head -n 1
+}
+
+warp_proxy_port_listening() {
+    command -v ss >/dev/null 2>&1 || return 1
+    ss -lnt 2>/dev/null |
+        grep -Eq "127\\.0\\.0\\.1:${WARP_PROXY_PORT}([[:space:]]|$)|\\[::1\\]:${WARP_PROXY_PORT}([[:space:]]|$)"
+}
+
+warp_official_proxy_ready() {
+    command -v warp-cli >/dev/null 2>&1 || return 1
+    official_settings=$(warp-cli settings 2>&1 || true)
+    warp_settings_is_proxy "$official_settings" || return 1
+    official_owner=$(warp_proxy_listener_owner 2>/dev/null || true)
+    [ "$official_owner" != wireproxy ] || return 1
+    if [ -z "$official_owner" ] && warp_wireproxy_service_active; then
+        return 1
+    fi
+    warp_proxy_healthcheck
+}
+
+warp_wireproxy_ready() {
+    warp_wireproxy_configured || return 1
+    warp_wireproxy_service_active || return 1
+    wireproxy_owner=$(warp_proxy_listener_owner 2>/dev/null || true)
+    [ "$wireproxy_owner" != warp-svc ] || return 1
+    # If process metadata is unavailable and the official client is also
+    # configured for Local Proxy, the shared port owner is ambiguous. Fail
+    # closed instead of attributing the other backend's response to WireProxy.
+    if [ -z "$wireproxy_owner" ] && command -v warp-cli >/dev/null 2>&1; then
+        wireproxy_official_settings=$(warp-cli settings 2>&1 || true)
+        warp_settings_is_proxy "$wireproxy_official_settings" && return 1
+    fi
+    warp_proxy_healthcheck
+}
+
+# Print exactly one selected healthy backend. An already healthy official
+# WARP proxy takes precedence over an installed but inactive WireProxy unit.
+warp_active_backend() {
+    if warp_official_proxy_ready; then
+        printf '%s\\n' official
+        return 0
+    fi
+    if warp_wireproxy_ready; then
+        printf '%s\\n' wireproxy
+        return 0
+    fi
+    return 1
 }
 
 warp_wireproxy_start_and_verify() {
@@ -5925,6 +6014,13 @@ EOF
     chmod 0644 "$service_tmp"
     mv -f "$service_tmp" "/etc/systemd/system/$WARP_WIREPROXY_SERVICE"
     systemctl daemon-reload || { warn 'systemd daemon-reload 失败。'; return 1; }
+
+    if warp_official_proxy_ready; then
+        systemctl disable --now "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || true
+        msg "检测到官方 WARP Local Proxy 已健康运行；WireProxy 已安装但保持 disabled，避免争抢 127.0.0.1:$WARP_PROXY_PORT。当前继续使用官方 WARP。"
+        return 0
+    fi
+
     systemctl enable "$WARP_WIREPROXY_SERVICE" || { warn 'WireProxy systemd 服务启用失败。'; return 1; }
     systemctl restart "$WARP_WIREPROXY_SERVICE" || { warn 'WireProxy systemd 服务启动失败。'; return 1; }
 
@@ -6192,45 +6288,36 @@ warp_diagnose() {
         diagnose_failed=1
     fi
 
-    if warp_wireproxy_configured; then
-        printf '\n--- Linux WireProxy / WGCF 后端 ---\n'
-        "$WARP_WIREPROXY_BIN" --version 2>&1 || true
-        systemctl is-active --quiet "$WARP_WIREPROXY_SERVICE" && msg 'WireProxy systemd 服务：active' || { warn 'WireProxy systemd 服务未运行。'; diagnose_failed=1; }
-        if warp_proxy_healthcheck; then
-            msg 'WireProxy SOCKS5 实际出站测试：通过（Cloudflare trace warp=on/plus）。'
-        else
-            warn 'WireProxy SOCKS5 实际出站测试失败。'
-            diagnose_failed=1
-        fi
-    elif command -v warp-cli >/dev/null 2>&1; then
-        printf '\n--- Cloudflare WARP 客户端 ---\n'
-        warp-cli --version 2>&1 || true
-        warp-cli status 2>&1 || true
-        diagnose_settings=$(warp-cli settings 2>&1 || true)
-        printf '%s\n' "$diagnose_settings"
-        if warp_settings_is_proxy "$diagnose_settings"; then
-            msg "WARP Local Proxy 模式与端口 $WARP_PROXY_PORT 已从 settings 确认。"
-        else
-            warn 'warp-cli settings 未确认 Local Proxy / WarpProxy 模式及指定端口。部分 Linux/headless 客户端不提供 Local Proxy；此时当前方案无法建立 SOCKS5 分流。'
-            diagnose_failed=1
-        fi
-        if command -v ss >/dev/null 2>&1 && ss -lnt 2>/dev/null | grep -Eq "127\.0\.0\.1:${WARP_PROXY_PORT}([[:space:]]|$)|\[::1\]:${WARP_PROXY_PORT}([[:space:]]|$)"; then
-            msg "SOCKS5 监听端口：127.0.0.1:$WARP_PROXY_PORT 正在监听。"
-        else
-            warn "未检测到 127.0.0.1:$WARP_PROXY_PORT TCP 监听。"
-            diagnose_failed=1
-        fi
-        if warp_proxy_healthcheck; then
+    selected_backend=$(warp_active_backend 2>/dev/null || true)
+    case "$selected_backend" in
+        official)
+            printf '\\n--- 当前活动后端：Cloudflare 官方 WARP ---\\n'
+            warp-cli --version 2>&1 || true
+            warp-cli status 2>&1 || true
+            warp-cli settings 2>&1 || true
+            msg "官方 WARP Local Proxy 正在提供 SOCKS5：127.0.0.1:$WARP_PROXY_PORT。"
             msg 'SOCKS5 实际出站测试：通过（Cloudflare trace warp=on/plus）。'
-        else
-            warn 'SOCKS5 实际出站测试失败。此时不应启用 sing-box WARP 路由。'
+            ;;
+        wireproxy)
+            printf '\\n--- 当前活动后端：Linux WireProxy / WGCF ---\\n'
+            "$WARP_WIREPROXY_BIN" --version 2>&1 || true
+            systemctl status "$WARP_WIREPROXY_SERVICE" --no-pager 2>&1 | tail -n 12 || true
+            msg "WireProxy systemd 服务 active；SOCKS5 实际出站测试通过：127.0.0.1:$WARP_PROXY_PORT。"
+            ;;
+        *)
+            warn '没有检测到健康的活动 WARP 后端。'
             diagnose_failed=1
-        fi
-    else
-        warn '未安装 warp-cli。'
-        diagnose_failed=1
-    fi
-
+            if warp_wireproxy_configured; then
+                printf 'WireProxy 服务状态：'
+                systemctl is-active "$WARP_WIREPROXY_SERVICE" 2>&1 || true
+            fi
+            if command -v warp-cli >/dev/null 2>&1; then
+                printf '\\n官方 WARP 状态：\\n'
+                warp-cli status 2>&1 || true
+                warp-cli settings 2>&1 || true
+            fi
+            ;;
+    esac
     printf '\n--- sing-box 实际配置 ---\n'
     if [ -s "$CONFIG_FILE" ] && jq empty "$CONFIG_FILE" >/dev/null 2>&1; then
         if jq -e '
@@ -6282,6 +6369,150 @@ warp_diagnose() {
 
     [ "$diagnose_failed" -eq 0 ] || return 1
     msg '诊断通过：本机 WARP SOCKS5 与 sing-box WARP 路由配置均已就绪。'
+}
+
+cf_http_probe() {
+    cf_label=$1
+    cf_url=$2
+    shift 2
+    cf_headers="$CF_DIAG_TMP/headers-$$"
+    CF_HTTP_CODE=$(curl -sS -L --max-redirs 5 --connect-timeout 7 --max-time 25 "$@" \
+        -D "$cf_headers" -o /dev/null -w '%{http_code}' "$cf_url" 2>/dev/null) || CF_HTTP_CODE=000
+    [ -n "$CF_HTTP_CODE" ] || CF_HTTP_CODE=000
+    CF_HTTP_CHALLENGE=$(awk 'tolower($1) == "cf-mitigated:" {gsub("\\r",""); value=$2} END {print value}' "$cf_headers" 2>/dev/null || true)
+    CF_HTTP_RAY=$(awk 'tolower($1) == "cf-ray:" {$1=""; sub(/^[ \t]+/,""); gsub("\\r",""); value=$0} END {print value}' "$cf_headers" 2>/dev/null || true)
+    printf '%s：HTTP %s' "$cf_label" "$CF_HTTP_CODE"
+    [ -z "$CF_HTTP_CHALLENGE" ] || printf ' | cf-mitigated=%s' "$CF_HTTP_CHALLENGE"
+    [ -z "$CF_HTTP_RAY" ] || printf ' | cf-ray=%s' "$CF_HTTP_RAY"
+    printf '\n'
+}
+
+cf_trace_family() {
+    cf_family=$1
+    cf_trace=$(curl "-$cf_family" -fsS --connect-timeout 7 --max-time 15 \
+        'https://www.cloudflare.com/cdn-cgi/trace' 2>/dev/null) || cf_trace=
+    if [ -n "$cf_trace" ]; then
+        cf_ip=$(printf '%s\n' "$cf_trace" | sed -n 's/^ip=//p' | head -n 1)
+        cf_warp=$(printf '%s\n' "$cf_trace" | sed -n 's/^warp=//p' | head -n 1)
+        cf_colo=$(printf '%s\n' "$cf_trace" | sed -n 's/^colo=//p' | head -n 1)
+        printf 'IPv%s 直连：可访问 | IP=%s | warp=%s | colo=%s\n' "$cf_family" "${cf_ip:-未知}" "${cf_warp:-未知}" "${cf_colo:-未知}"
+        return 0
+    fi
+    printf 'IPv%s 直连：失败或该地址族不可用。\n' "$cf_family"
+    return 1
+}
+
+cf_warp_trace() {
+    cf_trace=$(curl -fsS --connect-timeout 7 --max-time 15 \
+        --socks5-hostname "127.0.0.1:${WARP_PROXY_PORT}" \
+        'https://www.cloudflare.com/cdn-cgi/trace' 2>/dev/null) || cf_trace=
+    if [ -n "$cf_trace" ]; then
+        cf_ip=$(printf '%s\n' "$cf_trace" | sed -n 's/^ip=//p' | head -n 1)
+        cf_warp=$(printf '%s\n' "$cf_trace" | sed -n 's/^warp=//p' | head -n 1)
+        cf_colo=$(printf '%s\n' "$cf_trace" | sed -n 's/^colo=//p' | head -n 1)
+        printf 'WARP SOCKS5：可访问 | IP=%s | warp=%s | colo=%s\n' "${cf_ip:-未知}" "${cf_warp:-未知}" "${cf_colo:-未知}"
+        printf '%s\n' "$cf_warp" | grep -Eq '^(on|plus)$'
+        return $?
+    fi
+    printf '%s\n' 'WARP SOCKS5：无法访问 Cloudflare trace。'
+    return 1
+}
+
+cf_diagnose() {
+    need_root
+    command -v curl >/dev/null 2>&1 || { warn '缺少 curl；请先安装 curl。'; return 1; }
+    cf_domain=${1:-}
+    if [ -n "$cf_domain" ]; then
+        valid_domain "$cf_domain" || { warn '域名格式无效。用法：sb-manager cf diagnose example.com'; return 1; }
+        cf_domain=$(printf '%s' "$cf_domain" | tr '[:upper:]' '[:lower:]')
+    fi
+
+    CF_DIAG_TMP=$(mktemp -d "${TMPDIR:-/tmp}/sb-cf-diagnose.XXXXXX") || return 1
+
+    msg '========== Cloudflare IP / Turnstile / WARP 诊断 =========='
+    printf '时间：%s UTC\n' "$(date -u '+%Y-%m-%d %H:%M:%S')"
+    printf '系统：'
+    if [ -r /etc/os-release ]; then . /etc/os-release; printf '%s %s\n' "${PRETTY_NAME:-${ID:-Linux}}" "${VERSION_ID:-}"; else printf '未知\n'; fi
+
+    printf '\n--- VPS 直连出口 ---\n'
+    cf_trace_family 4 || true
+    cf_trace_family 6 || true
+
+    printf '\n--- Cloudflare Turnstile 静态资源连通性 ---\n'
+    cf_http_probe 'Turnstile JS 直连' 'https://challenges.cloudflare.com/turnstile/v0/api.js'
+
+    cf_backend=$(warp_active_backend 2>/dev/null || true)
+    cf_warp_healthy=0
+    printf '\n--- WARP 出口 ---\n'
+    if [ -n "$cf_backend" ]; then
+        printf '活动后端：%s\n' "$cf_backend"
+        cf_warp_trace && cf_warp_healthy=1 || warn 'WARP trace 未返回 warp=on/plus。'
+    else
+        printf '%s\n' '当前没有健康的 WARP SOCKS5 后端；仅执行直连检测。'
+    fi
+
+    if [ -n "$cf_domain" ]; then
+        printf '\n--- 目标域名解析 ---\n'
+        if command -v getent >/dev/null 2>&1; then
+            getent ahosts "$cf_domain" 2>/dev/null | awk '!seen[$1]++ {print $1}' | head -n 8 || true
+        else
+            warn '未安装 getent，跳过 DNS 地址显示。'
+        fi
+
+        printf '\n--- 目标站 Cloudflare 响应 ---\n'
+        cf_http_probe 'VPS 原始出口' "https://$cf_domain/"
+        cf_direct_code=$CF_HTTP_CODE
+        cf_direct_challenge=$CF_HTTP_CHALLENGE
+
+        if [ "$cf_warp_healthy" -eq 1 ]; then
+            cf_http_probe 'WARP SOCKS5 出口' "https://$cf_domain/" --socks5-hostname "127.0.0.1:${WARP_PROXY_PORT}"
+            cf_warp_code=$CF_HTTP_CODE
+            cf_warp_challenge=$CF_HTTP_CHALLENGE
+        else
+            cf_warp_code=000
+            cf_warp_challenge=
+            printf '%s\n' 'WARP 目标站测试：跳过（后端未通过健康检查）。'
+        fi
+
+        printf '\n--- 域名分流规则 ---\n'
+        if [ -s "$WARP_STATE_FILE" ] && jq -e --arg host "$cf_domain" '
+          (.enabled == true) and
+          any((.domain_suffixes // [])[]; . as $suffix | $host == $suffix or ($host | endswith("." + $suffix)))
+        ' "$WARP_STATE_FILE" >/dev/null 2>&1; then
+            msg '目标域名命中已启用的 WARP 后缀规则。'
+        elif [ -s "$WARP_STATE_FILE" ] && jq -e --arg host "$cf_domain" '
+          any((.domain_suffixes // [])[]; . as $suffix | $host == $suffix or ($host | endswith("." + $suffix)))
+        ' "$WARP_STATE_FILE" >/dev/null 2>&1; then
+            warn '目标域名在列表中，但 WARP 分流开关未启用。'
+        else
+            warn '目标域名没有命中当前 WARP 域名后缀列表。'
+        fi
+
+        printf '\n--- 结果判读 ---\n'
+        if [ "$cf_direct_challenge" = challenge ] && [ "$cf_warp_code" != 000 ] && [ "$cf_warp_challenge" != challenge ]; then
+            warn '原始出口遭遇 Cloudflare challenge，而 WARP 出口未遭遇同类 challenge。源站规则、IP 信誉或请求特征可能对原始出口更严格；这不代表 VPS IP 永久失效。'
+        elif [ "$cf_direct_challenge" = challenge ] && [ "$cf_warp_challenge" = challenge ]; then
+            warn '原始出口和 WARP 出口都遭遇 challenge；不能单凭此结果归因于 VPS IP，需进一步检查站点安全规则、浏览器指纹、Cookie 和访问行为。'
+        elif [ "$cf_direct_code" = 000 ]; then
+            warn 'VPS 原始出口无法完成目标站 HTTPS 请求；先检查 DNS、路由、TLS 和目标站可用性。'
+        else
+            msg '原始出口没有检测到明确的 cf-mitigated: challenge 响应；这不等于所有 Cloudflare 站点都不会拦截该 IP。'
+        fi
+    else
+        printf '\n未提供目标域名；如需比较具体网站，请运行：sb-manager cf diagnose example.com\n'
+    fi
+
+    printf '\n诊断说明：Cloudflare challenge / 403 不是“IP 永久废弃”的充分证据；不同站点、路径、浏览器和访问频率可能得到不同结果。\n'
+    rm -rf "$CF_DIAG_TMP"
+    CF_DIAG_TMP=
+    return 0
+}
+
+cf_command() {
+    case "${1:-diagnose}" in
+        diagnose|diag) shift || true; cf_diagnose "$@" ;;
+        *) err '用法：sb-manager cf diagnose [domain]' ;;
+    esac
 }
 
 warp_recover() {
@@ -6375,8 +6606,9 @@ menu() {
         printf '20. 选择协议修改 SNI / WS 优选 IP / Cloudflare 域名 / 端口 / 凭据\n'
         printf '21. Cloudflare WARP 状态 / 安装 / 启用分流\n'
         printf '22. 自定义域名后缀分流管理\n'
-        printf '23. TCP BBR 智能网络调优\n'
-        printf '0. 退出\n'
+        printf '23. TCP BBR 智能网络调优\\n'
+        printf '24. Cloudflare IP / Turnstile / WARP 验证诊断\\n'
+        printf '0. 退出\\n'
         printf '请选择：'
         IFS= read -r choice || choice=0
         case "$choice" in
@@ -6403,6 +6635,11 @@ menu() {
             21) warp_status; printf 'WARP 操作：1安装 2启用分流 3关闭分流 4连接 5断开 6网络恢复 7诊断 8安装Linux WireProxy后端 0返回：'; IFS= read -r warp_choice || warp_choice=0; case "$warp_choice" in 1) warp_install;; 2) warp_enable_routing;; 3) warp_disable_routing;; 4) warp_command connect;; 5) warp_command disconnect;; 6) warp_recover;; 7) warp_diagnose;; 8) warp_wireproxy_install;; esac ;;
             22) printf '域名规则：1查看 2批量添加 3批量删除 4清空 0返回：'; IFS= read -r domain_choice || domain_choice=0; case "$domain_choice" in 1) domain_suffix_command list;; 2) printf '输入一个或多个域名后缀（空格/逗号/分号分隔）：'; IFS= read -r domain_value || domain_value=; domain_suffix_command add "$domain_value";; 3) printf '输入要删除的一个或多个后缀（空格/逗号/分号分隔）：'; IFS= read -r domain_value || domain_value=; domain_suffix_command remove "$domain_value";; 4) domain_suffix_command clear;; esac ;;
             23) tcp_tune_menu ;;
+            24)
+                printf '输入需要检测的域名（留空仅检测出口与 Turnstile）：'
+                IFS= read -r cf_domain || cf_domain=
+                cf_diagnose "$cf_domain"
+                ;;
             0) exit 0 ;;
             *) warn '无效选项。' ;;
         esac
@@ -6478,7 +6715,7 @@ main() {
         show_nodes
         return 0
     fi
-    if [ "${1:-}" = warp ] || [ "${1:-}" = domain ]; then
+    if [ "${1:-}" = warp ] || [ "${1:-}" = domain ] || [ "${1:-}" = cf ]; then
         [ -s "$STATE_FILE" ] || err '请先完成 sing-box 首次安装，再使用 WARP 或域名分流命令。'
         manager_state_is_valid || err 'manager.json 格式损坏；为保护现有凭据，已停止操作。'
         load_state
@@ -6488,13 +6725,11 @@ main() {
         else err '仅支持 Debian 和 Alpine Linux。'; fi
         detect_service_manager || err '未检测到正在运行的 systemd 或可用的 OpenRC 服务管理器。'
         SB_BIN="$(resolve_sing_box_binary 2>/dev/null || printf /usr/bin/sing-box)"
-        if [ "${1:-}" = warp ]; then
-            shift
-            warp_command "$@"
-        else
-            shift
-            domain_suffix_command "$@"
-        fi
+        case "${1:-}" in
+            warp) shift; warp_command "$@" ;;
+            domain) shift; domain_suffix_command "$@" ;;
+            cf) shift; cf_command "$@" ;;
+        esac
         return 0
     fi
     install_manager_command

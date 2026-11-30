@@ -1,4 +1,36 @@
-# Jiedian 管理器 1.5.3 — WARP 域名分流与命令行更新
+# Jiedian 管理器 1.5.4 — Cloudflare 诊断与 WARP 后端冲突修复
+
+本版本基于 1.5.3，保留原有协议、网页安装器、WARP 域名分流、WireProxy、TCP BBR 调优和命令行更新功能。
+
+## 1.5.4 更新内容
+
+### Cloudflare IP / Turnstile / WARP 诊断
+- 新增 `sb-manager cf diagnose [domain]` 和主菜单 24。
+- 对比 VPS 原始 IPv4 / IPv6 出口、Cloudflare trace、Turnstile JS 静态资源和目标站 HTTPS 响应。
+- 若 WARP SOCKS5 后端健康，同时测试目标站的 WARP 出口响应。
+- 读取 `cf-mitigated: challenge` 与 `cf-ray` 响应头，并检查目标域名是否命中已启用的 WARP 后缀规则。
+- 输出结果只作为诊断线索，不把单个 403 / challenge 直接判定为 VPS IP 永久失效。
+
+### WARP 后端冲突修复
+- 同时安装 Cloudflare 官方 `warp-cli` 与 WireProxy 时，按 SOCKS5 监听进程、服务状态和 Cloudflare trace 识别真正活动的后端。
+- 优先复用健康的官方 WARP Local Proxy；WireProxy 已安装但 inactive 时，不再误报为活动后端或强制启动。
+- WireProxy 安装时若官方 WARP 已健康工作，则保持 WireProxy disabled，避免争抢 `127.0.0.1:40000`。
+- 不杀死未知进程；端口被未知进程占用时停止自动切换并提示诊断命令。
+
+### 网页同步修复
+- 网页顶部版本号升级为 v1.5.4。
+- 新增 Cloudflare IP / Turnstile / WARP 诊断说明与命令。
+- 网页预检要求远端 Shell 同时包含 `CF_DIAGNOSTICS=1` 和 `WARP_BACKEND_SELECTION=1`，并继续校验版本、Shell 语法和 SHA-256。
+- 更新网页缓存版本、Shell SHA-256 固定值和 GitHub release manifest。
+
+### 命令行
+- `sb-manager cf diagnose example.com`
+- `sb-manager warp status`
+- `sb-manager warp diagnose example.com`
+- `sb-manager version`
+- `sb-manager update --check`
+- `sb-manager update`
+
 
 本版本基于 Jiedian Manager 1.4.9 继续开发，保留现有协议、Snell v6、NaiveProxy、Argo Tunnel、证书管理、端口历史、状态备份和安装回滚逻辑，并新增 **节点 IPv4 / IPv6 类型选择**。
 
@@ -26,13 +58,13 @@ GitHub：<https://github.com/mxw1589/jiedian/>
 本 ZIP 对应的 Shell 文件 SHA-256：
 
 ```text
-1a2b22b19c6ab230023b324b8938bb4189da0ed974db1ec29ca18c096b6e7695
+db9055fe4ec236f448097edfe20610d434727e233960fc2d763c1c52adf3ec75
 ```
 
 也可以在 VPS 上直接检查 GitHub raw 文件：
 
 ```bash
-curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.3-wireproxy-warp-cli-update-20261130' -o /tmp/sb-manager-debian-alpine.sh
+curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.4-cf-diagnose-warp-backend-20261130' -o /tmp/sb-manager-debian-alpine.sh
 sha256sum /tmp/sb-manager-debian-alpine.sh
 ```
 
@@ -71,8 +103,8 @@ TLS 域名型节点（例如 NaiveProxy，以及 WS / Argo 使用域名连接地
 apt-get update
 apt-get install -y unzip python3 jq
 mkdir -p /opt/jiedian
-unzip -o Jiedian_HTTP01_1.5.3_WARP_WireProxy_CLI_Update.zip -d /opt/jiedian
-cd /opt/jiedian/Jiedian_HTTP01_1.5.3_NodeIPModes_TCP_Tune
+unzip -o Jiedian_HTTP01_1.5.4_Cloudflare_Diagnostic_WARP_Backend_Fix.zip -d /opt/jiedian
+cd /opt/jiedian/Jiedian_HTTP01_1.5.4_NodeIPModes_TCP_Tune
 sha256sum -c SHA256SUMS.txt
 sh tests/run-tests.sh
 ```
@@ -239,29 +271,29 @@ sh tests/run-tests.sh
 apt-get update
 apt-get install -y unzip python3 jq
 mkdir -p /opt/jiedian
-unzip -o Jiedian_HTTP01_1.5.3_WARP_WireProxy_CLI_Update.zip -d /opt/jiedian
-cd /opt/jiedian/Jiedian_HTTP01_1.5.3_NodeIPModes_TCP_Tune
+unzip -o Jiedian_HTTP01_1.5.4_Cloudflare_Diagnostic_WARP_Backend_Fix.zip -d /opt/jiedian
+cd /opt/jiedian/Jiedian_HTTP01_1.5.4_Cloudflare_Diagnostic_WARP_Backend_Fix
 sha256sum -c SHA256SUMS.txt
 sh tests/run-tests.sh
 ```
 
 这一步是解压项目源码并运行测试，不会自动覆盖 VPS 正在运行的 `/usr/local/sbin/sb-manager`。实际安装 / 更新仍应通过网页生成的、带版本和 SHA-256 校验的命令执行。
-当前网页固定校验的管理脚本 SHA-256：`89ced94889fc21b64c78918102dffcb95630dabc17e66d951af4afd71d0be243`。若修改 `sb-manager-debian-alpine.sh`，必须同步更新 `index.html` 中的 `EXPECTED_SHA256`，否则网页会安全拒绝安装。
+当前网页固定校验的管理脚本 SHA-256：`76522df20f1ca3e3565ddd787255a97cb1fe9766a1069ec0e155e72a7b0b6283`。若修改 `sb-manager-debian-alpine.sh`，必须同步更新 `index.html` 中的 `EXPECTED_SHA256`，否则网页会安全拒绝安装。
 
 ## 发布到 GitHub Pages
 
 将 ZIP 解压到本地，然后将项目文件同步到仓库 `mxw1589/jiedian` 的 `main` 分支。示例（假设 ZIP 和解压目录位于当前用户目录）：
 
 ```bash
-unzip -o Jiedian_HTTP01_1.5.3_WARP_WireProxy_CLI_Update.zip -d /tmp/jiedian-release
+unzip -o Jiedian_HTTP01_1.5.4_Cloudflare_Diagnostic_WARP_Backend_Fix.zip -d /tmp/jiedian-release
 
 git clone https://github.com/mxw1589/jiedian.git /tmp/jiedian-repo
-cp -a /tmp/jiedian-release/Jiedian_HTTP01_1.5.3_NodeIPModes_TCP_Tune/. /tmp/jiedian-repo/
+cp -a /tmp/jiedian-release/Jiedian_HTTP01_1.5.4_Cloudflare_Diagnostic_WARP_Backend_Fix/. /tmp/jiedian-repo/
 cd /tmp/jiedian-repo
 sha256sum -c SHA256SUMS.txt
 
 git add index.html sb-manager-debian-alpine.sh README.md CHANGELOG.md AUDIT.md docs tests SHA256SUMS.txt VERSION
-git commit -m "Release Jiedian Manager v1.5.0 with node IP family selection"
+git commit -m "Release Jiedian Manager v1.5.4 Cloudflare diagnostics and WARP backend fix"
 git push origin main
 ```
 
