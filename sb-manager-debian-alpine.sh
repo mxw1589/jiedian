@@ -1,11 +1,11 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.5
+# PROJECT_VERSION=1.5.6
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
 # WEB_CONFIG_MODE=1; web single-server configuration; overlay install preserves existing settings
-# WEB_NAIVE_DOMAIN_URI=1; WEB_NAIVE_H2_ALPN=1; WEB_NAIVE_UOT_CLIENT=1; WEB_NAIVE_DIAGNOSTICS=1
+# WEB_NAIVE_IP_SNI_PROFILE=1; WEB_NAIVE_H2_ALPN=1; WEB_NAIVE_UOT_CLIENT=1; WEB_NAIVE_DIAGNOSTICS=1
 # WEB_CONFIG_SCHEMA=11; WEB_CONFIG_SCHEMA=10; WEB_CONFIG_SCHEMA=9; WEB_CONFIG_SCHEMA=8; WEB_CONFIG_SCHEMA=7; WEB_CONFIG_SCHEMA=6; WEB_CONFIG_SCHEMA=5
 # WEB_PROTOCOL_POLICY=1; preserve unselected existing protocols or replace with selected set
 # WEB_NODE_IP_MODE=1; generate dual-stack, IPv4-only, or IPv6-only node endpoints
@@ -14,6 +14,7 @@
 # CF_DIAGNOSTICS=1; direct IPv4/IPv6, Cloudflare challenge and WARP comparison
 # WARP_BACKEND_SELECTION=1; prefer healthy active backend and avoid SOCKS port conflicts
 # NAIVE_CLIENT_IP_TARGET=1; Naive sing-box client JSON connects to numeric IP and retains TLS SNI
+# NAIVE_ORIGIN_IP_ONLY=1; never resolve TLS / CDN domains as Naive server endpoints
 # WEB_PORT_REUSE=1
 # WEB_CERT_ROLLBACK=1; WEB_SERVICE_MANAGER_DETECT=1; WEB_SECURE_TMPFILES=1
 # WEB_INSTALL_INTEGRITY=1; WEB_CRON_OWNERSHIP=1; WEB_ACME_CREDENTIAL_ROLLBACK=1; WEB_MANAGER_LOCK=1; WEB_OPENRC_RUNTIME_CHECK=1; WEB_ACME_BOOTSTRAP_FALLBACK=1; WEB_INSTALL_DIAGNOSTICS=1; WEB_NAT64_DIAGNOSTICS=1; WEB_HTTP01_521_DIAGNOSTICS=1
@@ -2918,74 +2919,35 @@ write_anyreality_client_json() {
 }
 
 # Build a standalone sing-box client configuration for NaiveProxy.
-# This is deliberately separate from the server config.json and contains
-# credentials, so it is written with owner-only permissions.
-# Build NaiveProxy client profiles against the certificate domain, not an IP literal.
-# The domain is both the dial target and TLS SNI, so standard naive+https URI
-# importers can validate the certificate without a non-standard "sni" query.
-# Resolve a numeric connection address for sing-box Naive client profiles.
-# Keep TLS_DOMAIN separate: it remains the certificate/SNI identity.
-naive_resolve_host_ip() {
-    naive_family=$1
-    naive_host=$2
-    [ -n "$naive_host" ] || return 1
-    command -v getent >/dev/null 2>&1 || return 1
-    case "$naive_family" in
-        4)
-            getent ahostsv4 "$naive_host" 2>/dev/null |
-                awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print $1; exit}'
-            ;;
-        6)
-            getent ahostsv6 "$naive_host" 2>/dev/null |
-                awk '$1 ~ /:/ && $1 !~ /%/ {print $1; exit}'
-            ;;
-        *) return 1 ;;
-    esac
-}
-
+# The connection target must be an explicitly configured numeric VPS origin IP.
+# Never resolve TLS_DOMAIN here: when Cloudflare proxying is enabled, that DNS
+# answer is a Cloudflare edge address, not the VPS origin. Keep TLS_DOMAIN only
+# as the certificate identity / TLS SNI in the client profile.
 naive_client_server_address() {
     [ -n "$TLS_DOMAIN" ] || return 1
 
-    # Prefer the explicitly configured numeric IPv4 endpoint.
-    if valid_ipv4_address "${ORIGIN_ADDR:-}"; then
-        printf '%s\n' "$ORIGIN_ADDR"
-        return 0
-    fi
-
-    # If the configured origin is a hostname, resolve it once while creating
-    # the client profile so the client does not depend on that DNS lookup.
-    if [ -n "${ORIGIN_ADDR:-}" ]; then
-        naive_ip=$(naive_resolve_host_ip 4 "$ORIGIN_ADDR" 2>/dev/null || true)
-        if valid_ipv4_address "$naive_ip"; then
-            printf '%s\n' "$naive_ip"
-            return 0
-        fi
-    fi
-
-    # IPv6-only VPS fallback: use its explicitly configured public IPv6.
-    if valid_ipv6_address "${ORIGIN_IPV6:-}"; then
-        printf '%s\n' "$ORIGIN_IPV6"
-        return 0
-    fi
-
-    # Last resort: resolve the TLS hostname to a numeric address. Prefer A,
-    # then AAAA, while retaining TLS_DOMAIN as the TLS server_name.
-    naive_ip=$(naive_resolve_host_ip 4 "$TLS_DOMAIN" 2>/dev/null || true)
-    if valid_ipv4_address "$naive_ip"; then
-        printf '%s\n' "$naive_ip"
-        return 0
-    fi
-    naive_ip=$(naive_resolve_host_ip 6 "$ORIGIN_ADDR" 2>/dev/null || true)
-    if valid_ipv6_address "$naive_ip"; then
-        printf '%s\n' "$naive_ip"
-        return 0
-    fi
-    naive_ip=$(naive_resolve_host_ip 6 "$TLS_DOMAIN" 2>/dev/null || true)
-    if valid_ipv6_address "$naive_ip"; then
-        printf '%s\n' "$naive_ip"
-        return 0
-    fi
-    return 1
+    case "${NODE_IP_MODE:-dual}" in
+        ipv4)
+            valid_ipv4_address "${ORIGIN_ADDR:-}" || return 1
+            printf '%s\n' "$ORIGIN_ADDR"
+            ;;
+        ipv6)
+            valid_ipv6_address "${ORIGIN_IPV6:-}" || return 1
+            printf '%s\n' "$ORIGIN_IPV6"
+            ;;
+        dual|"")
+            if valid_ipv4_address "${ORIGIN_ADDR:-}"; then
+                printf '%s\n' "$ORIGIN_ADDR"
+                return 0
+            fi
+            if valid_ipv6_address "${ORIGIN_IPV6:-}"; then
+                printf '%s\n' "$ORIGIN_IPV6"
+                return 0
+            fi
+            return 1
+            ;;
+        *) return 1 ;;
+    esac
 }
 
 write_naive_client_profile() {
@@ -3021,12 +2983,16 @@ write_naive_client_json() {
     fi
     [ -n "$TLS_DOMAIN" ] || return 1
     NAIVE_CLIENT_SERVER=$(naive_client_server_address) || {
-        warn '无法确定 NaiveProxy 客户端连接 IP。请在管理器中设置正确的源站 IPv4 / IPv6，或确保 TLS 域名可解析到 VPS。'
+        rm -f "$APP_DIR/naive-client.json" "$APP_DIR/naive-client-uot.json"
+        warn '无法确定 NaiveProxy 源站连接 IP。请填写 VPS 实际公网 IPv4 / IPv6；NAT VPS 请填写服务商提供的公网映射 IP。不会解析 TLS 域名，以免把 Cloudflare 边缘 IP 当作源站。'
         return 1
     }
-    msg "NaiveProxy 客户端连接地址使用 IP：$NAIVE_CLIENT_SERVER；TLS SNI / 证书域名仍使用：$TLS_DOMAIN"
-    write_naive_client_profile "$APP_DIR/naive-client.json" false "$NAIVE_CLIENT_SERVER" || return 1
-    write_naive_client_profile "$APP_DIR/naive-client-uot.json" true "$NAIVE_CLIENT_SERVER" || return 1
+    msg "NaiveProxy 客户端 server 使用源站 IP：$NAIVE_CLIENT_SERVER；TLS SNI / 证书域名保留：$TLS_DOMAIN"
+    if ! write_naive_client_profile "$APP_DIR/naive-client.json" false "$NAIVE_CLIENT_SERVER" ||
+       ! write_naive_client_profile "$APP_DIR/naive-client-uot.json" true "$NAIVE_CLIENT_SERVER"; then
+        rm -f "$APP_DIR/naive-client.json" "$APP_DIR/naive-client-uot.json"
+        return 1
+    fi
 }
 
 # Generate sing-box Snell v6 client profiles. These files contain the PSK and
@@ -3121,11 +3087,20 @@ node_address_allowed() {
 }
 
 show_nodes() {
+    NAIVE_CLIENT_READY=0
+    NAIVE_CLIENT_SERVER=""
+    if [ "$ENABLE_NAIVE" = 1 ]; then
+        if write_naive_client_json; then
+            NAIVE_CLIENT_READY=1
+        fi
+    else
+        write_naive_client_json || true
+    fi
     WS_PATH_ENC=$(printf '%s' "$WS_PATH" | sed 's#/#%2F#g')
     nodes_tmp=$(umask 077; mktemp "$APP_DIR/nodes.txt.tmp.XXXXXX") || { warn '无法创建安全的节点信息临时文件。'; return 1; }
     {
         printf 'sing-box 节点信息（仅显示已安装协议）\n节点前缀：%s\n节点 IP 类型：%s\n' "${NODE_PREFIX:-未设置}" "$(node_ip_mode_label)"
-        printf '说明：IP 类型仅筛选明确的 IPv4 / IPv6 地址；WS、Argo、Naive 等域名节点仍按域名输出，由客户端 DNS 解析 A / AAAA。\n\n'
+        printf '说明：IP 类型仅筛选明确的 IPv4 / IPv6 地址；WS / Argo 域名节点仍由客户端 DNS 解析，Naive 客户端 JSON 使用明确配置的源站 IP 并保留 TLS SNI。\n\n'
 
         if [ -n "$ORIGIN_ADDR" ] && node_address_allowed "$ORIGIN_ADDR"; then
             origin_uri=$(uri_host "$ORIGIN_ADDR")
@@ -3208,12 +3183,16 @@ show_nodes() {
         fi
 
         if [ "$ENABLE_NAIVE" = 1 ]; then
-            tag=$(node_tag domain "$TLS_DOMAIN" naiveproxy)
-            tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
-            naive_user_uri=$(jq -nr --arg value "$NAIVE_USERNAME" '$value | @uri')
-            naive_password_uri=$(jq -nr --arg value "$NAIVE_PASSWORD" '$value | @uri')
-            NAIVE_LINK="naive+https://${naive_user_uri}:${naive_password_uri}@${TLS_DOMAIN}:${NAIVE_PORT}/#${tag_uri}"
-            printf '[%s] NaiveProxy | 域名 / TLS SNI：%s | TCP：%s（DNS 必须直达源站）\n%s\n\n' "$tag" "$TLS_DOMAIN" "$NAIVE_PORT" "$NAIVE_LINK"
+            if [ "$NAIVE_CLIENT_READY" = 1 ]; then
+                tag=$(node_tag_single naiveproxy "$NAIVE_CLIENT_SERVER")
+                printf '[%s] NaiveProxy | server：%s | server_port：%s | tls.server_name：%s\n' \
+                    "$tag" "$NAIVE_CLIENT_SERVER" "$NAIVE_PORT" "$TLS_DOMAIN"
+                printf 'sing-box 客户端 JSON：%s/naive-client.json（TCP）\n' "$APP_DIR"
+                printf 'sing-box 客户端 JSON：%s/naive-client-uot.json（TCP + UDP-over-TCP v2）\n' "$APP_DIR"
+                printf '说明：连接使用源站 IP，TLS SNI / 证书验证使用域名；请导入 JSON，不要使用域名 naive+https 分享链接。\n\n'
+            else
+                printf '[NaiveProxy] 未生成客户端配置：请设置实际源站 IPv4 / IPv6；不会回退到 TLS 域名或 Cloudflare 边缘 IP。\n\n'
+            fi
         fi
 
         if [ "$ENABLE_WS_TLS" = 0 ] && [ "$ENABLE_WS_ARGO" = 0 ] && [ "$ENABLE_SS2022" = 0 ] && [ "$ENABLE_ANYTLS" = 0 ] && [ "$ENABLE_VLESS_REALITY" = 0 ] && [ "$ENABLE_NAIVE" = 0 ] && [ "$ENABLE_ANYTLS_REALITY" = 0 ] && [ "$ENABLE_SNELL_V6" = 0 ]; then
@@ -3228,16 +3207,12 @@ show_nodes() {
             [ -f "$APP_DIR/anytls-reality-client-ipv6.json" ] && printf 'AnyTLS + Reality IPv6 客户端配置片段：%s/anytls-reality-client-ipv6.json\n' "$APP_DIR"
         else warn 'AnyTLS + Reality 客户端 JSON 片段生成失败。'; fi
     else rm -f "$APP_DIR/anytls-reality-client.json" "$APP_DIR/anytls-reality-client-ipv6.json"; fi
-    if [ "$ENABLE_NAIVE" = 1 ]; then
-        if write_naive_client_json; then
-            printf 'NaiveProxy sing-box TCP 客户端配置：%s/naive-client.json\n' "$APP_DIR"
-            printf 'NaiveProxy sing-box TCP + UDP-over-TCP 客户端配置：%s/naive-client-uot.json\n' "$APP_DIR"
-            printf '注意：这两个 JSON 都含 Naive 用户名和密码，请仅通过安全方式传到自己的客户端。\n'
-        else
-            warn 'NaiveProxy 客户端 JSON 生成失败；节点链接仍可用，请检查地址和凭据。'
-        fi
-    else
-        rm -f "$APP_DIR/naive-client.json" "$APP_DIR/naive-client-uot.json"
+    if [ "$ENABLE_NAIVE" = 1 ] && [ "$NAIVE_CLIENT_READY" = 1 ]; then
+        printf 'NaiveProxy sing-box TCP 客户端配置：%s/naive-client.json\n' "$APP_DIR"
+        printf 'NaiveProxy sing-box TCP + UDP-over-TCP 客户端配置：%s/naive-client-uot.json\n' "$APP_DIR"
+        printf '注意：这两个 JSON 都含 Naive 用户名和密码，请仅通过安全方式传到自己的客户端。\n'
+    elif [ "$ENABLE_NAIVE" = 1 ]; then
+        warn 'NaiveProxy 客户端 JSON 未生成；请设置真实源站 IP 后重新生成节点信息。'
     fi
     if [ "$ENABLE_SNELL_V6" = 1 ]; then
         if write_snell_v6_client_json; then
@@ -3613,6 +3588,7 @@ add_missing_protocols() {
 
     if [ "$NEED_ORIGIN" = 1 ] && [ "$add_old_need_origin" -eq 0 ]; then
         msg '新节点需要源站公网地址。留空时脚本会尝试通过 IPv4 / IPv6 外部检测服务自动识别。'
+        [ "$ENABLE_NAIVE" != 1 ] || msg 'NaiveProxy 客户端配置要求数值型源站 IP；若自动检测不到，请填写 VPS 实际公网 IPv4 / IPv6。'
         ask_value '源站 IPv4 / 域名（留空自动检测）' "$ORIGIN_ADDR"
         ORIGIN_ADDR=$(trim_value "$REPLY")
         ask_value '源站 IPv6（留空自动检测）' "$ORIGIN_IPV6"
@@ -5179,6 +5155,7 @@ change_ports() {
 change_origin_addresses() {
     [ "$NEED_ORIGIN" = 1 ] || { warn '当前已安装协议不需要源站地址。'; return 0; }
     msg '源站 IPv4 / IPv6 是直连协议共用的连接地址；修改后会影响 AnyTLS、NaiveProxy、Reality 等使用源站地址的节点。'
+    [ "$ENABLE_NAIVE" != 1 ] || msg '注意：NaiveProxy 客户端 server 必须使用 VPS 实际公网数值 IP；不要填写 Cloudflare 橙云域名，管理器不会把 TLS 域名解析成连接 IP。'
     msg '留空保持当前值；输入 - 清除此地址；输入 auto 重新自动检测该地址。'
     old_ipv4=$ORIGIN_ADDR
     old_ipv6=$ORIGIN_IPV6
@@ -5757,7 +5734,7 @@ diagnose_naive() {
     rm -f "$probe_log"
     msg 'NaiveProxy 本机检查通过：TLS 证书验证成功，ALPN 协商为 HTTP/2（h2）。'
     msg '外网还需确认：DNS A/AAAA 直达源站、TCP 端口放行，并从另一条网络实际连接测试。'
-    msg '标准 naive+https 分享链接使用 TLS 域名作为连接主机；不要把 IP 与非标准 sni 查询参数组合使用。'
+    msg '当前版本不生成 naive+https 域名分享链接；请导入 IP 连接版 naive-client.json，server 使用源站 IP，tls.server_name 保留证书域名。'
 }
 
 

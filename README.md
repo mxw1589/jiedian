@@ -1,14 +1,15 @@
-# Jiedian 管理器 1.5.5 — NaiveProxy 客户端 IP 连接修复
+# Jiedian 管理器 1.5.6 — NaiveProxy 源站 IP 直连修复
 
-本版本基于 1.5.3，保留原有协议、网页安装器、WARP 域名分流、WireProxy、TCP BBR 调优和命令行更新功能。
+本版本基于已上传的 1.5.5 项目包，保留原有协议、网页安装器、WARP 域名分流、WireProxy、TCP BBR 调优和命令行更新功能。
 
-## 1.5.5 更新内容
+## 1.5.6 更新内容
 
-### NaiveProxy 客户端连接地址修复
-- sing-box Naive TCP / UoT 客户端 JSON 的 `outbounds[].server` 改为数值型连接 IP：优先使用配置的源站 IPv4；无可用 IPv4 时使用有效源站 IPv6；必要时在生成配置时解析源站地址 / TLS 域名。
+### NaiveProxy 源站 IP 直连修复
+- sing-box Naive TCP / UoT 客户端 JSON 的 `outbounds[].server` 只使用明确配置的 VPS 源站 IPv4 / IPv6，并遵守 IPv4 / IPv6 节点模式。
+- 禁止解析 TLS 域名或主机名回退来填充 `server`，避免把 Cloudflare 的 `104.21.x.x`、`172.67.x.x`、`2606:4700:...` 边缘 IP 当作 VPS 源站。
 - `tls.server_name` 继续使用证书域名，TLS 验证保持开启，不生成 `tls.insecure`。
-- 若无法确定有效 IP，停止生成 Naive 客户端 JSON 并给出明确提示，不再写入空格或空地址。
-- 标准 `naive+https://` 分享 URI 继续使用证书域名；该 URI 没有通用的独立连接 IP / SNI 字段。需要 IP 连接时导入生成的 sing-box JSON。
+- `nodes.txt` 不再生成可能通过 Cloudflare DNS 连接的域名 `naive+https://` 分享链接，而是显示源站 IP、端口、TLS SNI 和 sing-box JSON 路径。请导入 `naive-client.json`；需要 UDP-over-TCP 时导入 `naive-client-uot.json`。
+- 如果没有明确配置的数值型源站 IP，管理器停止生成并清理旧 Naive 客户端 JSON，提示填写 VPS 实际公网地址；NAT VPS 应填写服务商提供的公网映射 IP。
 
 ## 1.5.4 更新内容
 
@@ -26,9 +27,9 @@
 - 不杀死未知进程；端口被未知进程占用时停止自动切换并提示诊断命令。
 
 ### 网页同步修复
-- 网页顶部版本号升级为 v1.5.4（当前 v1.5.5 继续保留该功能）。
+- 网页顶部版本号升级为 v1.5.4（当前 v1.5.6 继续保留该功能）。
 - 新增 Cloudflare IP / Turnstile / WARP 诊断说明与命令。
-- 网页预检要求远端 Shell 同时包含 `CF_DIAGNOSTICS=1`、`WARP_BACKEND_SELECTION=1` 和 `NAIVE_CLIENT_IP_TARGET=1`，并继续校验版本、Shell 语法和 SHA-256。
+- 网页预检要求远端 Shell 同时包含 `CF_DIAGNOSTICS=1`、`WARP_BACKEND_SELECTION=1`、`NAIVE_CLIENT_IP_TARGET=1` 和 `NAIVE_ORIGIN_IP_ONLY=1`，并继续校验版本、Shell 语法和 SHA-256。
 - 更新网页缓存版本、Shell SHA-256 固定值和 GitHub release manifest。
 
 ### 命令行
@@ -66,13 +67,13 @@ GitHub：<https://github.com/mxw1589/jiedian/>
 本 ZIP 对应的 Shell 文件 SHA-256：
 
 ```text
-340d9e35d65f09ef91254414a50445e44680caead9aa0bc81d690dfe37d15a80
+62d8f341aa7061f68cf1a4985553a7e761c6b973133e89fd462452e8337b0fb5
 ```
 
 也可以在 VPS 上直接检查 GitHub raw 文件：
 
 ```bash
-curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.5-naive-client-ip-server-20261130' -o /tmp/sb-manager-debian-alpine.sh
+curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.6-naive-origin-ip-only-20261130' -o /tmp/sb-manager-debian-alpine.sh
 sha256sum /tmp/sb-manager-debian-alpine.sh
 ```
 
@@ -97,7 +98,7 @@ sha256sum /tmp/sb-manager-debian-alpine.sh
 
 该选项只影响节点链接和客户端配置文件中的连接地址，不修改 sing-box 服务端监听地址、协议入站、端口或防火墙。选择的地址族缺少对应源站地址时，安装器会停止并给出提示，不会生成一个不可连接的假节点。
 
-标准 Naive `naive+https://` 分享 URI、WS / Argo 域名节点仍以域名输出；Naive sing-box JSON 从 v1.5.5 起改用数值型连接 IP，并将证书域名单独保留在 `tls.server_name`。若 WS / Argo 手动填写 IP 字面量，网页会检查它是否与所选地址族匹配。
+NaiveProxy 使用源站数值型 IP 作为 `server`，并将证书域名保留在 `tls.server_name`；节点列表提供 sing-box JSON 配置路径，不再生成域名 URI。WS / Argo 域名节点仍以域名输出。若 WS / Argo 手动填写 IP 字面量，网页会检查它是否与所选地址族匹配。
 
 节点 IP 类型会写入 `/etc/sing-box/manager.json`，后续管理器重新生成节点信息时继续沿用。旧版 manager.json 未记录该字段时默认双栈。
 
@@ -111,8 +112,8 @@ sha256sum /tmp/sb-manager-debian-alpine.sh
 apt-get update
 apt-get install -y unzip python3 jq
 mkdir -p /opt/jiedian
-unzip -o Jiedian_HTTP01_1.5.5_NaiveProxy_Client_IP_Fix.zip -d /opt/jiedian
-cd /opt/jiedian/Jiedian_HTTP01_1.5.5_NaiveProxy_Client_IP_Fix
+unzip -o Jiedian_HTTP01_1.5.6_NaiveProxy_Origin_IP_Fix.zip -d /opt/jiedian
+cd /opt/jiedian/Jiedian_HTTP01_1.5.6_NaiveProxy_Origin_IP_Fix
 sha256sum -c SHA256SUMS.txt
 sh tests/run-tests.sh
 ```
@@ -279,8 +280,8 @@ sh tests/run-tests.sh
 apt-get update
 apt-get install -y unzip python3 jq
 mkdir -p /opt/jiedian
-unzip -o Jiedian_HTTP01_1.5.5_NaiveProxy_Client_IP_Fix.zip -d /opt/jiedian
-cd /opt/jiedian/Jiedian_HTTP01_1.5.5_NaiveProxy_Client_IP_Fix
+unzip -o Jiedian_HTTP01_1.5.6_NaiveProxy_Origin_IP_Fix.zip -d /opt/jiedian
+cd /opt/jiedian/Jiedian_HTTP01_1.5.6_NaiveProxy_Origin_IP_Fix
 sha256sum -c SHA256SUMS.txt
 sh tests/run-tests.sh
 ```
@@ -293,10 +294,10 @@ sh tests/run-tests.sh
 将 ZIP 解压到本地，然后将项目文件同步到仓库 `mxw1589/jiedian` 的 `main` 分支。示例（假设 ZIP 和解压目录位于当前用户目录）：
 
 ```bash
-unzip -o Jiedian_HTTP01_1.5.5_NaiveProxy_Client_IP_Fix.zip -d /tmp/jiedian-release
+unzip -o Jiedian_HTTP01_1.5.6_NaiveProxy_Origin_IP_Fix.zip -d /tmp/jiedian-release
 
 git clone https://github.com/mxw1589/jiedian.git /tmp/jiedian-repo
-cp -a /tmp/jiedian-release/Jiedian_HTTP01_1.5.5_NaiveProxy_Client_IP_Fix/. /tmp/jiedian-repo/
+cp -a /tmp/jiedian-release/Jiedian_HTTP01_1.5.6_NaiveProxy_Origin_IP_Fix/. /tmp/jiedian-repo/
 cd /tmp/jiedian-repo
 sha256sum -c SHA256SUMS.txt
 
@@ -338,7 +339,7 @@ git push origin main
 - **仅 IPv4**：只输出 IPv4 IP 字面量节点。
 - **仅 IPv6**：只输出 IPv6 IP 字面量节点。
 
-选择只影响 `nodes.txt` 和相应客户端配置的连接地址，不改变服务端监听和网络栈。标准 Naive `naive+https://` URI 仍使用域名（URI 主机同时承担 TLS SNI）；从 v1.5.5 起，Naive sing-box JSON 的 `server` 改用数值型源站 IP，而 `tls.server_name` 保留证书域名。WS / Argo 等其他 TLS 域名节点继续由客户端 DNS 解析 A / AAAA。
+选择只影响 `nodes.txt` 和相应客户端配置的连接地址，不改变服务端监听和网络栈。Naive sing-box JSON 的 `server` 使用明确配置的数值型源站 IP，而 `tls.server_name` 保留证书域名；节点列表不再输出无法分离 IP / SNI 的标准域名 URI。WS / Argo 等其他 TLS 域名节点继续由客户端 DNS 解析 A / AAAA。
 
 若所选模式需要 IPv4 或 IPv6，而 VPS 没有对应可用地址，安装器会提示补充地址或切换模式，不会把 NAT64 出口地址误当作 IPv4 入站地址。节点 IP 类型保存在 manager.json，旧安装默认按双栈显示。
 

@@ -14,7 +14,7 @@ expected = re.search(r'const EXPECTED_SHA256="([0-9a-f]{64})";', html)
 assert expected, "expected SHA-256 pin missing or malformed"
 actual = hashlib.sha256(shell).hexdigest()
 assert expected.group(1) == actual, f"HTML SHA-256 pin mismatch: expected {expected.group(1)}, actual {actual}"
-assert 'const EXPECTED_VERSION="1.5.5";' in html
+assert 'const EXPECTED_VERSION="1.5.6";' in html
 assert "ACTUAL_VERSION=$(sed -n" in html
 assert 'sh -n "$SH"' in html
 assert 'sha256sum "$SH"' in html and 'busybox sha256sum "$SH"' in html
@@ -24,6 +24,7 @@ assert 'mv -f "$MANAGER_BACKUP" "$MANAGER_PATH"' in html
 assert 'WEB_INSTALL_INTEGRITY=1' in html and 'WEB_MANAGER_LOCK=1' in html
 assert 'CF_DIAGNOSTICS=1' in html and 'WARP_BACKEND_SELECTION=1' in html
 assert 'NAIVE_CLIENT_IP_TARGET=1' in html
+assert 'NAIVE_ORIGIN_IP_ONLY=1' in html
 assert '版本不匹配' in html and 'SHA-256 不匹配' in html
 assert 'EXPECTED_SHA256=\'${EXPECTED_SHA256}\'' in html
 assert 'if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]' in html
@@ -36,7 +37,7 @@ assert 'RUNNER_FILE="$RUNNER"' in html
 assert 'MANAGER_BACKUP' in html and '严重警告：旧管理器恢复失败；备份已保留' in html
 assert '为保护现有管理器，本次未替换' in html
 assert 'require_marker()' in html and 'WEB_INSTALL_DIAGNOSTICS=1' in html
-assert '?v=1.5.5-naive-client-ip-server-20261130' in html
+assert '?v=1.5.6-naive-origin-ip-only-20261130' in html
 
 # Render the actual command template and parse it with POSIX sh.
 if shutil.which("node"):
