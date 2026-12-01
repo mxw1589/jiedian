@@ -14,7 +14,9 @@ expected = re.search(r'const EXPECTED_SHA256="([0-9a-f]{64})";', html)
 assert expected, "expected SHA-256 pin missing or malformed"
 actual = hashlib.sha256(shell).hexdigest()
 assert expected.group(1) == actual, f"HTML SHA-256 pin mismatch: expected {expected.group(1)}, actual {actual}"
-assert 'const EXPECTED_VERSION="1.5.6";' in html
+version = re.search(rb'^# PROJECT_VERSION=([^\r\n]+)', shell, re.M)
+assert version, "Shell project version missing"
+assert f'const EXPECTED_VERSION="{version.group(1).decode()}";' in html
 assert "ACTUAL_VERSION=$(sed -n" in html
 assert 'sh -n "$SH"' in html
 assert 'sha256sum "$SH"' in html and 'busybox sha256sum "$SH"' in html
@@ -37,7 +39,12 @@ assert 'RUNNER_FILE="$RUNNER"' in html
 assert 'MANAGER_BACKUP' in html and '严重警告：旧管理器恢复失败；备份已保留' in html
 assert '为保护现有管理器，本次未替换' in html
 assert 'require_marker()' in html and 'WEB_INSTALL_DIAGNOSTICS=1' in html
-assert '?v=1.5.6-naive-origin-ip-only-20261130' in html
+assert re.search(
+    r'const RAW_URL="https://raw\.githubusercontent\.com/mxw1589/jiedian/'
+    r'[0-9a-f]{40}/sb-manager-debian-alpine\.sh";', html
+), "installer download URL must pin a Git commit"
+for marker in re.findall(r"^require_marker '([^']+)'$", html, re.M):
+    assert marker.encode() in shell, f"installer requires a marker missing from the pinned Shell: {marker}"
 
 # Render the actual command template and parse it with POSIX sh.
 if shutil.which("node"):
@@ -59,9 +66,9 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
 """
         result = subprocess.run(
             ["node", "-e", node_script, str(ROOT / "index.html")],
-            text=True, capture_output=True, check=True
+            encoding="utf-8", capture_output=True, check=True
         )
-        generated.write_text(result.stdout, encoding="utf-8")
+        generated.write_bytes(result.stdout.encode())
         subprocess.run(["sh", "-n", str(generated)], check=True)
         command = result.stdout
         assert "nohup sh \"$RUNNER\"" in command
@@ -72,7 +79,7 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
         inner = re.search(r'cat > "\$RUNNER" <<\'SB_INSTALL\'\n(.*?)\nSB_INSTALL\n', command, re.S)
         assert inner, "detached installer runner heredoc missing"
         inner_file = Path(td) / "inner-runner.sh"
-        inner_file.write_text(inner.group(1) + "\n", encoding="utf-8")
+        inner_file.write_bytes((inner.group(1) + "\n").encode())
         subprocess.run(["sh", "-n", str(inner_file)], check=True)
         assert 'trap \'\' HUP' in inner.group(1)
         assert 'if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]' in inner.group(1)
@@ -86,15 +93,14 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
         stale_remote = Path(td) / "stale-remote.sh"
         stale_remote.write_bytes(shell + b"\n# simulated stale remote revision\n")
         fake_curl = fakebin / "curl"
-        fake_curl.write_text(
-            "#!/bin/sh\n"
-            "out=''\n"
-            "while [ \"$#\" -gt 0 ]; do\n"
-            "  if [ \"$1\" = '-o' ]; then shift; out=$1; fi\n"
-            "  shift\n"
-            "done\n"
-            "cp \"$FIXTURE\" \"$out\"\n",
-            encoding="utf-8",
+        fake_curl.write_bytes(
+            b"#!/bin/sh\n"
+            b"out=''\n"
+            b"while [ \"$#\" -gt 0 ]; do\n"
+            b"  if [ \"$1\" = '-o' ]; then shift; out=$1; fi\n"
+            b"  shift\n"
+            b"done\n"
+            b"cp \"$FIXTURE\" \"$out\"\n"
         )
         fake_curl.chmod(0o755)
         status_file = Path(td) / "install.exit"
@@ -102,13 +108,13 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
         runner_cleanup_file.write_text("temporary", encoding="utf-8")
         env = dict(__import__("os").environ)
         env.update({
-            "RUNNER_FILE": str(runner_cleanup_file),
-            "STATUS_FILE": str(status_file),
-            "FIXTURE": str(stale_remote),
-            "PATH": str(fakebin) + ":" + env.get("PATH", ""),
+            "RUNNER_FILE": runner_cleanup_file.name,
+            "STATUS_FILE": status_file.name,
+            "FIXTURE": stale_remote.name,
         })
         mismatch = subprocess.run(
-            ["sh", str(inner_file)], env=env, text=True, capture_output=True
+            ["sh", "-c", 'PATH="$PWD/bin:$PATH"; export PATH; exec sh ./inner-runner.sh'],
+            cwd=td, env=env, encoding="utf-8", capture_output=True
         )
         assert mismatch.returncode != 0
         assert "网页期望：" in mismatch.stderr and "实际下载：" in mismatch.stderr

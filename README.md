@@ -53,16 +53,16 @@ GitHub：<https://github.com/mxw1589/jiedian/>
 - SHA-256 校验失败时，旧命令在 `set -u` 模式下读取未初始化的 Shell 变量 `EXPECTED_SHA256`，导致真实的“网页期望值 / 实际下载值”没有显示。本版会先将网页固定值写入 Shell 变量，再显示两边的完整哈希；仍然严格校验，不会绕过校验。
 - 安装任务改为 `nohup` 后台运行，日志保存在 `/var/log/sb-manager-installer/`。SSH 窗口关闭或网络短暂中断，不会仅因 SIGHUP 终止安装任务。可通过生成命令输出的日志路径查看进度；状态文件内容 `0` 表示成功，非 `0` 表示失败。
 - 旧管理器只有在新管理器已替换后才会进入回滚流程。若恢复旧管理器失败，会保留备份文件，不再出现“提示备份已保留、随后又删除备份”的问题。
-- GitHub raw 下载地址增加缓存版本标记。发布网页前，必须把本 ZIP 中的 `sb-manager-debian-alpine.sh` 和 `index.html` 一起更新到 GitHub `main`；如果远端 Shell 与网页的固定 SHA-256 不一致，安装器会显示网页期望值和实际下载值，并在替换旧管理器之前安全退出。
+- 从 1.5.6 起，网页安装器按 Git 提交下载管理脚本。每次更新网页安装器时，先发布脚本，再将 `index.html` 内的 `RAW_URL`、`EXPECTED_VERSION` 和 `EXPECTED_SHA256` 更新为该脚本的提交地址、版本和 SHA-256。
 
 ### 发布与部署顺序
 
-1. 将本 ZIP 内 `sb-manager-debian-alpine.sh` 和 `index.html` 一起提交到 `mxw1589/jiedian` 的 `main` 分支。
+1. 确认 `index.html` 指向的脚本提交已发布，再将更新后的网页提交到 `mxw1589/jiedian` 的 `main` 分支。
 2. 等 GitHub 同步后，刷新 <https://mxw1589.github.io/jiedian/>（建议 Ctrl+F5）。
 3. 重新生成安装命令并在 VPS 执行。命令会立即返回后台任务 PID、日志路径和状态文件路径；不需要保持 SSH 窗口一直打开。
 4. 查看实时日志：`tail -f /var/log/sb-manager-installer/install-时间戳.log`。安装结束后查看同名 `.exit` 文件，内容 `0` 表示成功。
 
-如果日志再次报告 SHA-256 不匹配，比较输出中的“网页期望”和“实际下载”：两者不同意味着 GitHub `main` 上的 Shell 仍不是此 ZIP 对应文件，或者网页缓存尚未刷新。**不要删除 SHA-256 校验，也不要手动把期望值改成实际值来绕过校验。**
+如果日志再次报告 SHA-256 不匹配，请刷新网页、重新生成命令，并核对 `RAW_URL` 所指提交的脚本与网页中的固定 SHA-256。校验失败时，安装器会在替换旧管理器之前退出。
 
 本 ZIP 对应的 Shell 文件 SHA-256：
 
@@ -73,7 +73,7 @@ GitHub：<https://github.com/mxw1589/jiedian/>
 也可以在 VPS 上直接检查 GitHub raw 文件：
 
 ```bash
-curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.6-naive-origin-ip-only-20261130' -o /tmp/sb-manager-debian-alpine.sh
+curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/287bbb43a72c62e5ad5edbf8f1225d8f62818af8/sb-manager-debian-alpine.sh' -o /tmp/sb-manager-debian-alpine.sh
 sha256sum /tmp/sb-manager-debian-alpine.sh
 ```
 
@@ -306,7 +306,7 @@ git commit -m "Release Jiedian Manager v1.5.4 Cloudflare diagnostics and WARP ba
 git push origin main
 ```
 
-注意：GitHub 仓库如果不存在 `README_CN.md`，`git add` 命令中的该文件名可删除。建议先在 GitHub 仓库确认 Pages 的发布源是 `main` 分支根目录。部署顺序上，Shell 和 HTML 应来自同一个 ZIP；网页会校验远端 Shell 的精确 SHA-256。
+请在 GitHub 仓库确认 Pages 的发布源是 `main` 分支根目录，并确认网页 `RAW_URL` 指向的脚本提交已上传。网页安装器会校验下载脚本的 SHA-256。
 
 ## 回归测试
 
