@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.6
+# PROJECT_VERSION=1.5.7
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -15,6 +15,7 @@
 # WARP_BACKEND_SELECTION=1; prefer healthy active backend and avoid SOCKS port conflicts
 # NAIVE_CLIENT_IP_TARGET=1; Naive sing-box client JSON connects to numeric IP and retains TLS SNI
 # NAIVE_ORIGIN_IP_ONLY=1; never resolve TLS / CDN domains as Naive server endpoints
+# WEB_ARGO_QUICK_TUNNEL=1; fixed token or temporary Quick Tunnel
 # WEB_PORT_REUSE=1
 # WEB_CERT_ROLLBACK=1; WEB_SERVICE_MANAGER_DETECT=1; WEB_SECURE_TMPFILES=1
 # WEB_INSTALL_INTEGRITY=1; WEB_CRON_OWNERSHIP=1; WEB_ACME_CREDENTIAL_ROLLBACK=1; WEB_MANAGER_LOCK=1; WEB_OPENRC_RUNTIME_CHECK=1; WEB_ACME_BOOTSTRAP_FALLBACK=1; WEB_INSTALL_DIAGNOSTICS=1; WEB_NAT64_DIAGNOSTICS=1; WEB_HTTP01_521_DIAGNOSTICS=1
@@ -79,6 +80,7 @@ ENABLE_VLESS_REALITY=1
 ENABLE_NAIVE=1
 ENABLE_ANYTLS_REALITY=1
 ENABLE_WS_ARGO=0
+ARGO_MODE=fixed
 ARGO_PORT=""
 ARGO_SERVER=""
 ARGO_UUID=""
@@ -90,6 +92,7 @@ ARGO_TOKEN_FILE="$APP_DIR/cloudflared.token"
 CLOUDFLARED_BIN=/usr/local/libexec/sb-manager/cloudflared
 CLOUDFLARED_RUN=/usr/local/sbin/sb-cloudflared-run
 CLOUDFLARED_SERVICE=cloudflared-sb-tunnel
+CLOUDFLARED_RUNTIME=/run/cloudflared-sb-tunnel
 MANAGED_SB_BIN=/usr/local/libexec/sb-manager/sing-box
 NEED_CERT=0
 NEED_ORIGIN=1
@@ -1617,38 +1620,192 @@ APT_EOF
     install_debian_core_package
 }
 
+core_official_release() {
+    core_release_json=$(curl -fsSL --retry 2 --connect-timeout 10 --max-time 45 \
+        https://api.github.com/repos/SagerNet/sing-box/releases/latest) || return 1
+    core_tag=$(printf '%s\n' "$core_release_json" | jq -er '
+        select(.draft == false and .prerelease == false) | .tag_name
+        | select(type == "string" and test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))') || return 1
+    core_release_version=${core_tag#v}
+}
+
+core_download_verified() {
+    case "$(uname -m)" in
+        x86_64) core_arch=amd64 ;;
+        aarch64) core_arch=arm64 ;;
+        armv7l|armv7) core_arch=armv7 ;;
+        i?86) core_arch=386 ;;
+        riscv64) core_arch=riscv64 ;;
+        *) warn '当前 CPU 架构没有受支持的 sing-box 官方更新资产。'; return 1 ;;
+    esac
+    core_prefix="sing-box-$core_release_version-linux-$core_arch"
+    core_archive="$core_prefix.tar.gz"
+    core_asset_url="https://github.com/SagerNet/sing-box/releases/download/$core_tag/$core_archive"
+    core_hash=$(printf '%s\n' "$core_release_json" | jq -er \
+        --arg name "$core_archive" --arg url "$core_asset_url" '
+        [.assets[] | select(.name == $name and .browser_download_url == $url)]
+        | select(length == 1) | .[0].digest
+        | select(type == "string" and test("^sha256:[0-9a-f]{64}$")) | ltrimstr("sha256:")') || {
+        warn '官方发布清单缺少匹配的下载资产或 SHA-256。'
+        return 1
+    }
+    core_archive_path="$1/$core_archive"
+    curl -fsSL --retry 2 --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 180 \
+        "$core_asset_url" -o "$core_archive_path" || return 1
+    core_actual_hash=$(sha256sum "$core_archive_path") || return 1
+    [ "${core_actual_hash%% *}" = "$core_hash" ] || { warn 'sing-box 官方压缩包 SHA-256 校验失败。'; return 1; }
+    tar -xzf "$core_archive_path" -C "$1" "$core_prefix/sing-box" || return 1
+    core_downloaded_bin="$1/$core_prefix/sing-box"
+    [ -f "$core_downloaded_bin" ] && [ ! -L "$core_downloaded_bin" ]
+}
+
+core_restart_proxy() {
+    case "$SERVICE_KIND" in
+        systemd) systemctl daemon-reload && systemctl restart sing-box ;;
+        openrc) rc-service sing-box restart ;;
+    esac
+}
+
+core_verify_running_proxy() {
+    sleep 1
+    case "$SERVICE_KIND" in
+        systemd)
+            systemctl is-active --quiet sing-box || return 1
+            core_pid=$(systemctl show --property=MainPID --value sing-box) || return 1
+            ;;
+        openrc)
+            rc-service sing-box status >/dev/null 2>&1 || return 1
+            core_pid=$(cat /run/sing-box.pid) || return 1
+            ;;
+    esac
+    case "$core_pid" in ''|0|*[!0-9]*) return 1 ;; esac
+    [ "$(readlink "/proc/$core_pid/exe")" = "$(readlink -f "$1")" ]
+}
+
+core_update() (
+    core_update_mode=${1:-install}
+    case "$core_update_mode" in install|--check) ;; *) err '用法：sb-manager core update [--check]' ;; esac
+    [ -s "$CONFIG_FILE" ] && [ -s "$STATE_FILE" ] || err '请先完成 sing-box 安装。'
+    manager_state_is_valid || err '当前管理状态无效，无法核对所需协议。'
+    load_state
+    detect_service_manager || err '未检测到可用的 systemd 或 OpenRC 服务管理器。'
+    case "$SERVICE_KIND" in
+        systemd)
+            core_service_file=/etc/systemd/system/sing-box.service
+            core_current_bin=$(sed -n 's|^ExecStart=\(/[^[:space:]]*\) run -c .*|\1|p' "$core_service_file") || err '无法读取 sing-box 服务。'
+            core_old_line="ExecStart=$core_current_bin run -c $CONFIG_FILE"
+            core_new_line="ExecStart=$MANAGED_SB_BIN run -c $CONFIG_FILE"
+            ;;
+        openrc)
+            core_service_file=/etc/init.d/sing-box
+            core_current_bin=$(sed -n 's|^command="\(/[^[:space:]]*\)"$|\1|p' "$core_service_file") || err '无法读取 sing-box 服务。'
+            grep -Fxq "command_args=\"run -c $CONFIG_FILE\"" "$core_service_file" || err 'OpenRC 服务未使用预期的 sing-box 配置文件。'
+            core_old_line="command=\"$core_current_bin\""
+            core_new_line="command=\"$MANAGED_SB_BIN\""
+            ;;
+    esac
+    [ ! -L "$core_service_file" ] && [ "$(grep -Fxc "$core_old_line" "$core_service_file")" = 1 ] ||
+        err '无法识别管理器生成的 sing-box 服务启动配置。'
+    core_current_version=$(sing_box_version_from "$core_current_bin") || err '无法执行服务配置中的 sing-box。'
+    printf '%s\n' "$core_current_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || err '无法识别当前内核的版本号。'
+    core_official_release || err '无法读取 sing-box 官方稳定版发布清单。'
+    printf '当前 sing-box：%s\n官方稳定版：%s\n' "$core_current_version" "$core_release_version"
+    if ! awk -v current="$core_current_version" -v candidate="$core_release_version" 'BEGIN {
+        split(current,a,"."); split(candidate,b,".");
+        for (i=1;i<=3;i++) { if (b[i]+0 > a[i]+0) exit 0; if (b[i]+0 < a[i]+0) exit 1 }
+        exit 1
+    }'; then
+        msg '本机内核版本已达到或高于官方稳定版。'
+        exit 0
+    fi
+    version_supports_required_features "$core_release_version" || err "官方稳定版暂未满足当前协议所需的最低内核版本 $(minimum_sing_box_version)。"
+    if [ "$core_update_mode" = --check ]; then
+        msg '发现可用的 sing-box 内核更新。'
+        exit 0
+    fi
+
+    core_tmp=$(mktemp -d "${TMPDIR:-/tmp}/sb-manager-core-update.XXXXXX") || err '无法创建内核更新临时目录。'
+    core_candidate= core_unit_candidate= core_old_bin= core_old_unit=
+    core_binary_changed=0 core_unit_changed=0 core_restart_started=0 core_success=0
+    core_update_cleanup() {
+        if [ "$core_success" -eq 0 ]; then
+            if [ "$core_binary_changed" -eq 1 ]; then
+                if [ -n "$core_old_bin" ]; then
+                    mv -f "$core_old_bin" "$MANAGED_SB_BIN" || { warn "恢复原内核失败，备份位于 $core_old_bin"; core_old_bin=; }
+                else
+                    rm -f "$MANAGED_SB_BIN" || warn '无法移除未完成更新的新内核。'
+                fi
+            fi
+            if [ "$core_unit_changed" -eq 1 ]; then
+                mv -f "$core_old_unit" "$core_service_file" || { warn "恢复原服务配置失败，备份位于 $core_old_unit"; core_old_unit=; }
+            fi
+            if [ "$core_restart_started" -eq 1 ]; then
+                if core_restart_proxy; then
+                    msg '已恢复原 sing-box 服务。'
+                else
+                    warn '原 sing-box 服务恢复失败，请检查服务日志。'
+                fi
+            fi
+        fi
+        rm -f "$core_candidate" "$core_unit_candidate" "$core_old_bin" "$core_old_unit"
+        rm -rf "$core_tmp"
+    }
+    trap core_update_cleanup 0
+    trap '' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    core_download_verified "$core_tmp" || err '无法下载并验证官方 sing-box 内核。'
+    install -d -m 0755 "${MANAGED_SB_BIN%/*}" || err '无法创建托管内核目录。'
+    core_candidate=$(mktemp "$MANAGED_SB_BIN.new.XXXXXX") || err '无法暂存新 sing-box 内核。'
+    install -m 0755 "$core_downloaded_bin" "$core_candidate" || err '无法复制新内核。'
+    [ "$(sing_box_version_from "$core_candidate")" = "$core_release_version" ] || err '下载内核版本与官方发布清单不一致。'
+    "$core_candidate" check -c "$CONFIG_FILE" || err '新内核无法加载现有配置，更新已停止。'
+
+    if [ -e "$MANAGED_SB_BIN" ] || [ -L "$MANAGED_SB_BIN" ]; then
+        [ -f "$MANAGED_SB_BIN" ] && [ ! -L "$MANAGED_SB_BIN" ] || err '托管内核路径不是常规文件。'
+        core_old_bin=$(mktemp "$MANAGED_SB_BIN.backup.XXXXXX") || err '无法创建内核备份。'
+        cp -p "$MANAGED_SB_BIN" "$core_old_bin" || err '无法备份当前托管内核。'
+    fi
+    if [ "$core_old_line" != "$core_new_line" ]; then
+        core_old_unit=$(mktemp "$core_service_file.backup.XXXXXX") || err '无法创建服务配置备份。'
+        core_unit_candidate=$(mktemp "$core_service_file.new.XXXXXX") || err '无法暂存新服务配置。'
+        cp -p "$core_service_file" "$core_old_unit" && cp -p "$core_service_file" "$core_unit_candidate" || err '无法备份服务配置。'
+        awk -v old="$core_old_line" -v new="$core_new_line" '{ print ($0 == old ? new : $0) }' \
+            "$core_old_unit" > "$core_unit_candidate" || err '无法更新服务启动路径。'
+        core_unit_changed=1
+        mv -f "$core_unit_candidate" "$core_service_file" || err '无法应用新服务启动路径。'
+    fi
+    core_binary_changed=1
+    mv -f "$core_candidate" "$MANAGED_SB_BIN" || err '无法切换托管内核。'
+    core_restart_started=1
+    if ! core_restart_proxy || ! core_verify_running_proxy "$MANAGED_SB_BIN"; then
+        err '新内核服务启动检查失败，正在恢复原内核与服务配置。'
+    fi
+    mark_managed_core release-core || err '无法记录托管内核，正在恢复原内核与服务配置。'
+    core_success=1
+    msg "sing-box 内核升级完成：$core_current_version → $core_release_version"
+)
+
 install_alpine_official_release() {
     msg 'Alpine 仓库中的 sing-box 不满足当前所选协议的最低版本要求，改用 sing-box 官方 Linux 发布版……'
-    if ! release_json=$(curl -fsSL --connect-timeout 10 --max-time 45 https://api.github.com/repos/SagerNet/sing-box/releases/latest); then
-        err '无法访问 GitHub Releases API；请检查 VPS 网络后重试。'
-    fi
-    tag=$(printf '%s\n' "$release_json" | jq -r '.tag_name // empty') ||
-        err '无法解析 GitHub 最新 sing-box 版本信息。'
-    case "$tag" in ''|null) err 'GitHub 未返回 sing-box 最新版本号。' ;; esac
-    ver=${tag#v}
-    case "$(uname -m)" in
-        x86_64) rel_arch=amd64 ;;
-        aarch64) rel_arch=arm64 ;;
-        armv7l|armv7) rel_arch=armv7 ;;
-        *) err "暂不支持此 Alpine CPU 架构：$(uname -m)" ;;
-    esac
-    archive="sing-box-${ver}-linux-${rel_arch}.tar.gz"
+    core_official_release || err '无法读取 sing-box 官方稳定版发布清单。'
+    version_supports_required_features "$core_release_version" ||
+        err "官方稳定版暂未满足当前协议所需的最低内核版本 $(minimum_sing_box_version)。"
     unpack_dir=$(mktemp -d /tmp/sing-box-unpack.XXXXXX) || err '无法创建 sing-box 临时解压目录。'
-    if ! curl -fsSL --connect-timeout 10 --max-time 180 "https://github.com/SagerNet/sing-box/releases/download/${tag}/${archive}" -o "$unpack_dir/$archive"; then
+    if ! core_download_verified "$unpack_dir"; then
         rm -rf "$unpack_dir"
-        err "下载 sing-box 官方发布版失败（${archive}）；请检查 GitHub 网络连接后重试。"
+        err '无法下载并验证官方 sing-box 内核。'
     fi
-    if ! tar -xzf "$unpack_dir/$archive" -C "$unpack_dir"; then
+    if ! install -d -m 0755 "${MANAGED_SB_BIN%/*}" ||
+       ! core_install_candidate=$(mktemp "$MANAGED_SB_BIN.new.XXXXXX"); then
         rm -rf "$unpack_dir"
-        err '解压 sing-box 官方发布版失败。'
+        err '无法暂存官方 sing-box 内核。'
     fi
-    unpacked_core="$unpack_dir/sing-box-${ver}-linux-${rel_arch}/sing-box"
-    if ! version_supports_required_features "$(sing_box_version_from "$unpacked_core")"; then
-        rm -rf "$unpack_dir"
-        err '下载的 sing-box 官方版本不满足当前所选协议的最低版本要求（Naive >= 1.13.0；Snell v6 >= 1.14.0）。'
-    fi
-    install -d -m 0755 "${MANAGED_SB_BIN%/*}"
-    if ! install -m 0755 "$unpacked_core" "$MANAGED_SB_BIN"; then
+    if ! install -m 0755 "$core_downloaded_bin" "$core_install_candidate" ||
+       [ "$(sing_box_version_from "$core_install_candidate")" != "$core_release_version" ] ||
+       ! mv -f "$core_install_candidate" "$MANAGED_SB_BIN"; then
+        rm -f "$core_install_candidate"
         rm -rf "$unpack_dir"
         err '安装 sing-box 官方 Linux 二进制文件失败。'
     fi
@@ -1788,9 +1945,9 @@ service_restart() {
     elif [ "$SERVICE_KIND" = openrc ]; then
         rc-service sing-box restart >/dev/null 2>&1 || rc-service sing-box start || return 1
     else err '服务管理器尚未初始化。'; fi
-    if [ "$ENABLE_WS_ARGO" = 1 ] && ! start_cloudflared_service; then
+    if [ "$ENABLE_WS_ARGO" = 1 ] && [ "${argo_installing:-0}" = 1 ] && ! start_cloudflared_service; then
         warn 'sing-box 已重启，但 Cloudflare Tunnel 重启失败。'
-        [ "${web_protocol_sync:-0}" = 0 ] || return 1
+        return 1
     fi
 }
 
@@ -2416,34 +2573,61 @@ install_cloudflared() {
         *) err "暂不支持自动安装 cloudflared 的 CPU 架构：$arch" ;;
     esac
     if [ "$OS_FAMILY" = alpine ]; then apk add --no-cache gcompat >/dev/null 2>&1 || true; fi
-    install -d -m 0755 /usr/local/libexec/sb-manager
-    tmp_cf=$(mktemp)
-    if ! curl -fL --retry 3 --connect-timeout 15 --max-time 180 \
-        "https://github.com/cloudflare/cloudflared/releases/latest/download/$asset" -o "$tmp_cf"; then
+    cf_release=$(curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 60 \
+        https://api.github.com/repos/cloudflare/cloudflared/releases/latest) || err '无法读取 cloudflared 官方发布信息。'
+    cf_asset=$(printf '%s' "$cf_release" | jq -ce --arg asset "$asset" '
+        [.assets[] | select(.name == $asset and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$")))] |
+        select(length == 1) | .[0]') || err '官方 cloudflared 发布缺少此架构的 SHA-256。'
+    cf_url=$(printf '%s' "$cf_asset" | jq -r '.browser_download_url')
+    case "$cf_url" in
+        https://github.com/cloudflare/cloudflared/releases/download/*/"$asset") ;;
+        *) err 'cloudflared 发布文件不在 Cloudflare 官方下载路径中。' ;;
+    esac
+    cf_digest=$(printf '%s' "$cf_asset" | jq -r '.digest | sub("^sha256:"; "")')
+    install -d -m 0755 "${CLOUDFLARED_BIN%/*}"
+    tmp_cf=$(mktemp "${CLOUDFLARED_BIN%/*}/.cloudflared.XXXXXX")
+    if ! curl -fL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 180 "$cf_url" -o "$tmp_cf"; then
         rm -f "$tmp_cf"
         err '下载 cloudflared 官方发布版失败；请检查 VPS 出站网络后重试。'
+    fi
+    if ! printf '%s  %s\n' "$cf_digest" "$tmp_cf" | sha256sum -c - >/dev/null; then
+        rm -f "$tmp_cf"
+        err 'cloudflared 发布文件的 SHA-256 校验失败。'
     fi
     chmod 0755 "$tmp_cf"
     if ! cloudflared_supports_token_file "$tmp_cf"; then
         rm -f "$tmp_cf"
         err '下载的 cloudflared 版本无法运行或低于 2025.4.0（不支持安全的 --token-file）。'
     fi
-    install -m 0755 "$tmp_cf" "$CLOUDFLARED_BIN"
-    rm -f "$tmp_cf"
+    mv -f "$tmp_cf" "$CLOUDFLARED_BIN" || { rm -f "$tmp_cf"; err '无法安装已校验的 cloudflared。'; }
     printf 'managed-by-sb-manager\n' > "$APP_DIR/cloudflared-managed"
     chmod 0600 "$APP_DIR/cloudflared-managed"
     msg "cloudflared 已安装：$CLOUDFLARED_BIN ($arch)"
 }
 
 create_cloudflared_service() {
-    [ -s "$ARGO_TOKEN_FILE" ] || err "Cloudflare Tunnel Token 文件不存在：$ARGO_TOKEN_FILE"
-    cat > "$CLOUDFLARED_RUN" <<EOF_RUN
+    if [ "$ARGO_MODE" = quick ]; then
+        cat > "$CLOUDFLARED_RUN" <<EOF_RUN
+#!/bin/sh
+set -eu
+umask 077
+port=\$(jq -er '.inbounds[] | select(.tag == "vless-ws-argo-in" and .listen == "127.0.0.1") | .listen_port | select(type == "number" and . >= 1024 and . <= 65535 and floor == .)' '$CONFIG_FILE')
+case "\$port" in ''|*[!0-9]*) exit 1 ;; esac
+cd '$CLOUDFLARED_RUNTIME'
+exec > quick.log 2>&1
+printf '%s\n' "\$\$" > quick.pid
+exec '$CLOUDFLARED_BIN' tunnel --no-autoupdate --loglevel info --url "http://127.0.0.1:\$port"
+EOF_RUN
+    else
+        [ -s "$ARGO_TOKEN_FILE" ] || err "Cloudflare Tunnel Token 文件不存在：$ARGO_TOKEN_FILE"
+        cat > "$CLOUDFLARED_RUN" <<EOF_RUN
 #!/bin/sh
 set -eu
 TOKEN_FILE='$ARGO_TOKEN_FILE'
 [ -s "\$TOKEN_FILE" ] || { echo 'Cloudflare Tunnel Token 文件不存在。' >&2; exit 1; }
 exec '$CLOUDFLARED_BIN' tunnel --no-autoupdate run --token-file "\$TOKEN_FILE"
 EOF_RUN
+    fi
     chown root:sing-box "$CLOUDFLARED_RUN"
     chmod 0750 "$CLOUDFLARED_RUN"
 
@@ -2459,6 +2643,8 @@ Type=simple
 User=sing-box
 Group=sing-box
 ExecStart=$CLOUDFLARED_RUN
+RuntimeDirectory=$CLOUDFLARED_SERVICE
+RuntimeDirectoryMode=0750
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
@@ -2483,6 +2669,10 @@ depend() {
     need net
     after sing-box
 }
+
+start_pre() {
+    checkpath --directory --owner sing-box:sing-box --mode 0750 '$CLOUDFLARED_RUNTIME'
+}
 EOF_CF_SERVICE
         chmod 0755 "/etc/init.d/$CLOUDFLARED_SERVICE"
         rc-update add "$CLOUDFLARED_SERVICE" default >/dev/null 2>&1 || true
@@ -2491,20 +2681,50 @@ EOF_CF_SERVICE
     fi
 }
 
+argo_quick_process_matches_port() {
+    IFS= read -r quick_pid < "$CLOUDFLARED_RUNTIME/quick.pid" || return 1
+    case "$quick_pid" in ''|0|*[!0-9]*) return 1 ;; esac
+    [ -r "/proc/$quick_pid/cmdline" ] || return 1
+    tr '\000' '\n' < "/proc/$quick_pid/cmdline" | grep -Fxq "http://127.0.0.1:$ARGO_PORT"
+}
+
+argo_quick_hostname() {
+    [ -s "$CLOUDFLARED_RUNTIME/quick.pid" ] && argo_quick_process_matches_port || return 1
+    [ -f "$CLOUDFLARED_RUNTIME/quick.log" ] || return 1
+    awk '
+        !host && match($0, /https:\/\/[a-z0-9]([a-z0-9-]*[a-z0-9])?\.trycloudflare\.com([[:space:]|"]|$)/) {
+            host = substr($0, RSTART + 8, RLENGTH - 8)
+            sub(/[[:space:]|"]$/, "", host)
+        }
+        host && /Registered tunnel connection/ { print host; exit }
+    ' "$CLOUDFLARED_RUNTIME/quick.log" | grep -E '^[a-z0-9]([a-z0-9-]*[a-z0-9])?\.trycloudflare\.com$'
+}
+
 start_cloudflared_service() {
-    [ -s "$ARGO_TOKEN_FILE" ] || return 1
-    if [ "$SERVICE_KIND" = systemd ]; then
-        systemctl restart "$CLOUDFLARED_SERVICE" 2>/dev/null || systemctl start "$CLOUDFLARED_SERVICE"
-    elif [ "$SERVICE_KIND" = openrc ]; then
-        rc-service "$CLOUDFLARED_SERVICE" restart >/dev/null 2>&1 || rc-service "$CLOUDFLARED_SERVICE" start
-    else return 1; fi
+    [ "$ARGO_MODE" = quick ] || [ -s "$ARGO_TOKEN_FILE" ] || return 1
+    if [ "$ARGO_MODE" != quick ] || ! argo_quick_hostname >/dev/null; then
+        if [ "$SERVICE_KIND" = systemd ]; then
+            systemctl restart "$CLOUDFLARED_SERVICE" || return 1
+        elif [ "$SERVICE_KIND" = openrc ]; then
+            rc-service "$CLOUDFLARED_SERVICE" restart >/dev/null 2>&1 || rc-service "$CLOUDFLARED_SERVICE" start || return 1
+        else return 1; fi
+    fi
+    [ "$ARGO_MODE" = quick ] || return 0
+    quick_wait=0
+    until argo_quick_hostname >/dev/null; do
+        [ "$quick_wait" -lt 45 ] || { warn "临时 Tunnel 未注册，请查看 $CLOUDFLARED_RUNTIME/quick.log。"; return 1; }
+        sleep 1
+        quick_wait=$((quick_wait + 1))
+    done
 }
 
 cloudflared_status() {
-    msg '========== Cloudflare 固定 Tunnel 状态 =========='
-    printf 'Tunnel 备注：%s\n' "${ARGO_TUNNEL_NAME:-未设置}"
-    printf 'Public Hostname：%s\n' "${ARGO_HOST:-未设置}"
-    if [ -s "$ARGO_TOKEN_FILE" ]; then
+    msg '========== Cloudflare Tunnel 状态 =========='
+    if [ "$ARGO_MODE" = quick ]; then
+        quick_host=$(argo_quick_hostname) || quick_host='等待注册或服务未运行'
+        printf '临时域名：%s\n日志：%s/quick.log\n' "$quick_host" "$CLOUDFLARED_RUNTIME"
+    elif [ -s "$ARGO_TOKEN_FILE" ]; then
+        printf '固定 Tunnel：%s\nPublic Hostname：%s\n' "${ARGO_TUNNEL_NAME:-未设置}" "$ARGO_HOST"
         token_meta=$(stat -c '%a %U:%G' "$ARGO_TOKEN_FILE" 2>/dev/null || ls -l "$ARGO_TOKEN_FILE" 2>/dev/null || true)
         printf 'Tunnel Token：已配置（内容隐藏；权限：%s）\n' "${token_meta:-未知}"
     else
@@ -2520,7 +2740,15 @@ cloudflared_status() {
     else
         warn '尚未识别 systemd / OpenRC。'
     fi
-    msg '提示：服务进程 active 不等于 Cloudflare 控制台已 Healthy；最终请检查 Tunnel 的 Connector 状态。'
+    [ "$ARGO_MODE" = quick ] || msg '请在 Cloudflare 控制台确认 Connector 状态为 Healthy，并从客户端测试节点。'
+}
+
+argo_connection_info() {
+    if [ "$ARGO_MODE" = quick ]; then
+        msg '临时隧道使用 Cloudflare 分配的域名。cloudflared 重启后请执行 sb-manager nodes 获取当前节点。'
+    else
+        msg "请在 Cloudflare Zero Trust 确认 Connector 已连接，并设置 Public Hostname：$ARGO_HOST → http://127.0.0.1:$ARGO_PORT"
+    fi
 }
 
 save_state() {
@@ -2540,6 +2768,7 @@ save_state() {
       --arg snell_v6_mode "$SNELL_V6_MODE" \
       --arg enable_snell_v6 "$ENABLE_SNELL_V6" \
       --arg enable_ws_argo "$ENABLE_WS_ARGO" \
+      --arg argo_mode "${ARGO_MODE:-fixed}" \
       --arg argo_port "$ARGO_PORT" \
       --arg argo_server "$ARGO_SERVER" \
       --arg argo_uuid "$ARGO_UUID" \
@@ -2578,7 +2807,7 @@ save_state() {
       --arg enable_vless_reality "$ENABLE_VLESS_REALITY" \
       --arg enable_naive "$ENABLE_NAIVE" \
       --arg enable_anytls_reality "$ENABLE_ANYTLS_REALITY" \
-      "$PORT_HISTORY_FILTER"'{origin_addr:$origin_addr,origin_ipv6:$origin_ipv6,preferred_ip:$preferred_ip,preferred_ipv6:$preferred_ipv6,ws_server:$ws_server,enabled_ws_argo:($enable_ws_argo=="1"),enabled_ss2022:($enable_ss2022=="1"),ss2022_port:(if $enable_ss2022=="1" then ($ss2022_port|tonumber) else null end),ss2022_password:$ss2022_password,enabled_snell_v6:($enable_snell_v6=="1"),snell_v6_port:(if $enable_snell_v6=="1" then ($snell_v6_port|tonumber) else null end),snell_v6_psk:$snell_v6_psk,snell_v6_mode:$snell_v6_mode,argo_port:(if $enable_ws_argo=="1" then ($argo_port|tonumber) else null end),argo_server:$argo_server,argo_uuid:$argo_uuid,argo_path:$argo_path,argo_host:$argo_host,argo_tunnel_name:$argo_tunnel_name,tls_domain:$tls_domain,ws_host:$ws_host,reality_sni:$reality_sni,enabled_anytls:($enable_anytls=="1"),enabled_ws_tls:($enable_ws_tls=="1"),enabled_vless_reality:($enable_vless_reality=="1"),enabled_naive:($enable_naive=="1"),enabled_anytls_reality:($enable_anytls_reality=="1"),anytls_port:(if $enable_anytls=="1" then ($anytls_port|tonumber) else null end),ws_port:(if $enable_ws_tls=="1" then ($ws_port|tonumber) else null end),reality_port:(if $enable_vless_reality=="1" then ($reality_port|tonumber) else null end),naive_port:(if $enable_naive=="1" then ($naive_port|tonumber) else null end),anyreality_port:(if $enable_anytls_reality=="1" then ($anyreality_port|tonumber) else null end),naive_username:$naive_username,naive_password:$naive_password,anyreality_password:$anyreality_password,anyreality_private:$anyreality_private,anyreality_public:$anyreality_public,anyreality_sid:$anyreality_sid,anytls_password:$anytls_password,ws_uuid:$ws_uuid,reality_uuid:$reality_uuid,reality_private:$reality_private,reality_public:$reality_public,reality_sid:$reality_sid,ws_path:$ws_path,cert_file:$cert_file,key_file:$key_file,cert_mode:$cert_mode,cf_zone_name:$cf_zone_name,node_prefix:$node_prefix,node_ip_mode:$node_ip_mode} | .port_history = ($saved_ports + active_ports)' > "$tmp"; then
+      "$PORT_HISTORY_FILTER"'{origin_addr:$origin_addr,origin_ipv6:$origin_ipv6,preferred_ip:$preferred_ip,preferred_ipv6:$preferred_ipv6,ws_server:$ws_server,enabled_ws_argo:($enable_ws_argo=="1"),enabled_ss2022:($enable_ss2022=="1"),ss2022_port:(if $enable_ss2022=="1" then ($ss2022_port|tonumber) else null end),ss2022_password:$ss2022_password,enabled_snell_v6:($enable_snell_v6=="1"),snell_v6_port:(if $enable_snell_v6=="1" then ($snell_v6_port|tonumber) else null end),snell_v6_psk:$snell_v6_psk,snell_v6_mode:$snell_v6_mode,argo_port:(if $enable_ws_argo=="1" then ($argo_port|tonumber) else null end),argo_mode:$argo_mode,argo_server:$argo_server,argo_uuid:$argo_uuid,argo_path:$argo_path,argo_host:$argo_host,argo_tunnel_name:$argo_tunnel_name,tls_domain:$tls_domain,ws_host:$ws_host,reality_sni:$reality_sni,enabled_anytls:($enable_anytls=="1"),enabled_ws_tls:($enable_ws_tls=="1"),enabled_vless_reality:($enable_vless_reality=="1"),enabled_naive:($enable_naive=="1"),enabled_anytls_reality:($enable_anytls_reality=="1"),anytls_port:(if $enable_anytls=="1" then ($anytls_port|tonumber) else null end),ws_port:(if $enable_ws_tls=="1" then ($ws_port|tonumber) else null end),reality_port:(if $enable_vless_reality=="1" then ($reality_port|tonumber) else null end),naive_port:(if $enable_naive=="1" then ($naive_port|tonumber) else null end),anyreality_port:(if $enable_anytls_reality=="1" then ($anyreality_port|tonumber) else null end),naive_username:$naive_username,naive_password:$naive_password,anyreality_password:$anyreality_password,anyreality_private:$anyreality_private,anyreality_public:$anyreality_public,anyreality_sid:$anyreality_sid,anytls_password:$anytls_password,ws_uuid:$ws_uuid,reality_uuid:$reality_uuid,reality_private:$reality_private,reality_public:$reality_public,reality_sid:$reality_sid,ws_path:$ws_path,cert_file:$cert_file,key_file:$key_file,cert_mode:$cert_mode,cf_zone_name:$cf_zone_name,node_prefix:$node_prefix,node_ip_mode:$node_ip_mode} | .port_history = ($saved_ports + active_ports)' > "$tmp"; then
         rm -f "$tmp"
         warn '无法生成 manager.json；原有管理状态未更改。'
         return 1
@@ -2615,6 +2844,7 @@ load_state() {
     SNELL_V6_PSK=$(jq -r '.snell_v6_psk // ""' "$STATE_FILE")
     SNELL_V6_MODE=$(jq -r '.snell_v6_mode // "default"' "$STATE_FILE")
     ENABLE_WS_ARGO=$(jq -r 'if .enabled_ws_argo == true then "1" else "0" end' "$STATE_FILE")
+    ARGO_MODE=$(jq -r '.argo_mode // "fixed"' "$STATE_FILE")
     ARGO_PORT=$(jq -r '.argo_port // ""' "$STATE_FILE")
     ARGO_SERVER=$(jq -r '.argo_server // ""' "$STATE_FILE")
     ARGO_UUID=$(jq -r '.argo_uuid // ""' "$STATE_FILE")
@@ -2664,6 +2894,7 @@ load_state() {
 migrate_legacy_argo() {
     ENABLE_WS_TLS=0
     ENABLE_WS_ARGO=1
+    ARGO_MODE=fixed
     ARGO_SERVER=${legacy_ws_server:-${PREFERRED_IP:-${PREFERRED_IPV6:-$ARGO_HOST}}}
     ARGO_PORT=$WS_PORT
     ARGO_UUID=${WS_UUID:-}
@@ -2685,6 +2916,13 @@ derive_runtime_needs() {
 }
 
 build_config() {
+    # Older domain commands set this directory to 0700, blocking the sing-box service user.
+    if [ "$(stat -c '%a' "$APP_DIR" 2>/dev/null || true)" = 700 ]; then
+        install -d -o root -g sing-box -m 0750 "$APP_DIR" || {
+            warn '无法恢复 sing-box 配置目录的访问权限。'
+            return 1
+        }
+    fi
     tmp=$(umask 077; mktemp "$CONFIG_FILE.tmp.XXXXXX") || { warn '无法创建安全的配置临时文件。'; return 1; }
     if ipv6_kernel_enabled; then listen_addr="::"; else listen_addr="0.0.0.0"; fi
 
@@ -2744,11 +2982,17 @@ build_config() {
     # Optional Cloudflare WARP local-proxy routing.
     # Keep the VPS default route untouched: only TCP connections matching
     # explicitly configured domains may use the local SOCKS5 proxy.
+    warp_routing_applied=0
     if [ -n "${WARP_STATE_FILE:-}" ] && [ -s "$WARP_STATE_FILE" ] && command -v jq >/dev/null 2>&1; then
         warp_enabled=$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null || printf false)
         warp_suffix_count=$(jq -r '(.domain_suffixes // []) | if type == "array" then length else 0 end' "$WARP_STATE_FILE" 2>/dev/null || printf 0)
         if [ "$warp_enabled" = true ] && [ "$warp_suffix_count" -gt 0 ]; then
             if ! command -v warp_proxy_healthcheck >/dev/null 2>&1 || ! warp_proxy_healthcheck; then
+                if [ "${1:-}" = require-warp ]; then
+                    rm -f "$tmp"
+                    warn 'WARP SOCKS5 健康检查失败；原 sing-box 配置未更改。'
+                    return 1
+                fi
                 warn 'WARP SOCKS5 健康检查失败；本次配置将对所有域名使用原有 direct 出站，避免把流量送入失效代理。'
             else
                 if ! jq --argjson port "$WARP_PROXY_PORT" --slurpfile warp_state "$WARP_STATE_FILE" '
@@ -2777,8 +3021,14 @@ build_config() {
                     return 1
                 fi
                 mv -f "$tmp.warp" "$tmp" || { rm -f "$tmp" "$tmp.warp"; return 1; }
+                warp_routing_applied=1
             fi
         fi
+    fi
+    if [ "${1:-}" = require-warp ] && [ "$warp_routing_applied" = 0 ]; then
+        rm -f "$tmp"
+        warn '未生成 WARP 域名分流规则；原 sing-box 配置未更改。'
+        return 1
     fi
 
     if ! "$SB_BIN" check -c "$tmp"; then
@@ -2810,7 +3060,12 @@ build_config() {
         warn '新配置启动失败，正在恢复旧配置和管理状态。'
         if [ "$had_config" -eq 1 ]; then cp -p "$config_backup" "$CONFIG_FILE"; else rm -f "$CONFIG_FILE"; fi
         if [ "$had_state" -eq 1 ]; then cp -p "$state_backup" "$STATE_FILE"; else rm -f "$STATE_FILE"; fi
-        service_restart || true
+        if [ "$had_config" -eq 1 ] && [ "${web_protocol_sync:-0}" = 0 ]; then
+            ( [ "$had_state" -eq 0 ] || load_state; service_restart ) || true
+        elif [ "$had_config" -eq 0 ]; then
+            if [ "$SERVICE_KIND" = systemd ]; then systemctl stop sing-box || true
+            else rc-service sing-box stop || true; fi
+        fi
         rm -f "$config_backup" "$state_backup"
         return 1
     fi
@@ -2818,7 +3073,12 @@ build_config() {
         warn '管理状态写入失败，正在恢复旧配置和管理状态。'
         if [ "$had_config" -eq 1 ]; then cp -p "$config_backup" "$CONFIG_FILE"; else rm -f "$CONFIG_FILE"; fi
         if [ "$had_state" -eq 1 ]; then cp -p "$state_backup" "$STATE_FILE"; else rm -f "$STATE_FILE"; fi
-        service_restart || true
+        if [ "$had_config" -eq 1 ] && [ "${web_protocol_sync:-0}" = 0 ]; then
+            ( [ "$had_state" -eq 0 ] || load_state; service_restart ) || true
+        elif [ "$had_config" -eq 0 ]; then
+            if [ "$SERVICE_KIND" = systemd ]; then systemctl stop sing-box || true
+            else rc-service sing-box stop || true; fi
+        fi
         rm -f "$config_backup" "$state_backup"
         return 1
     fi
@@ -2924,8 +3184,6 @@ write_anyreality_client_json() {
 # answer is a Cloudflare edge address, not the VPS origin. Keep TLS_DOMAIN only
 # as the certificate identity / TLS SNI in the client profile.
 naive_client_server_address() {
-    [ -n "$TLS_DOMAIN" ] || return 1
-
     case "${NODE_IP_MODE:-dual}" in
         ipv4)
             valid_ipv4_address "${ORIGIN_ADDR:-}" || return 1
@@ -3048,8 +3306,8 @@ write_snell_v6_client_json() {
 show_ss2022_node() {
     ss_tag=$(node_tag "$1" "$2" ss2022)
     ss_tag_uri=$(jq -nr --arg value "$ss_tag" '$value | @uri')
-    ss_auth=$(printf '%s:%s' "$SS2022_METHOD" "$SS2022_PASSWORD" | openssl base64 -A | tr '+/' '-_' | tr -d '=')
-    [ -n "$ss_auth" ] || { warn 'Shadowsocks 2022 URI 用户信息编码失败。'; return 1; }
+    ss_auth=$(jq -nr --arg method "$SS2022_METHOD" --arg password "$SS2022_PASSWORD" \
+        '[$method, $password] | map(@uri) | join(":")') || { warn 'Shadowsocks 2022 URI 用户信息编码失败。'; return 1; }
     printf '[%s] Shadowsocks 2022 | TCP/UDP：%s\nss://%s@%s:%s#%s\n\n' \
         "$ss_tag" "$SS2022_PORT" "$ss_auth" "$(uri_host "$2")" "$SS2022_PORT" "$ss_tag_uri"
 }
@@ -3087,6 +3345,12 @@ node_address_allowed() {
 }
 
 show_nodes() {
+    argo_node_host=${ARGO_HOST:-}
+    argo_node_server=${ARGO_SERVER:-}
+    if [ "$ENABLE_WS_ARGO" = 1 ] && [ "${ARGO_MODE:-fixed}" = quick ]; then
+        argo_node_host=$(argo_quick_hostname) || argo_node_host=""
+        argo_node_server=$argo_node_host
+    fi
     NAIVE_CLIENT_READY=0
     NAIVE_CLIENT_SERVER=""
     if [ "$ENABLE_NAIVE" = 1 ]; then
@@ -3130,12 +3394,16 @@ show_nodes() {
             WS_LINK="vless://${WS_UUID}@${ws_server_uri}:${WS_PORT}?encryption=none&security=tls&sni=${TLS_DOMAIN}&type=ws&host=${WS_HOST}&path=${WS_PATH_ENC}#${tag_uri}"
             printf '[%s] VLESS + WebSocket + TLS（直连） | 端口：%s\n%s\n\n' "$tag" "$WS_PORT" "$WS_LINK"
         fi
-        if [ "$ENABLE_WS_ARGO" = 1 ] && node_address_allowed "$ARGO_SERVER"; then
-            argo_server_uri=$(uri_host "$ARGO_SERVER")
-            argo_path_enc=$(printf '%s' "$ARGO_PATH" | sed 's#/#%2F#g')
-            tag=$(node_tag_single vless+ws+tls-argo "$ARGO_SERVER"); tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
-            ARGO_LINK="vless://${ARGO_UUID}@${argo_server_uri}:443?encryption=none&security=tls&sni=${ARGO_HOST}&type=ws&host=${ARGO_HOST}&path=${argo_path_enc}#${tag_uri}"
-            printf '[%s] VLESS + WebSocket + TLS（Argo） | 客户端端口：443 | 本机端口：%s\n%s\n\n' "$tag" "$ARGO_PORT" "$ARGO_LINK"
+        if [ "$ENABLE_WS_ARGO" = 1 ]; then
+            if [ -z "$argo_node_host" ]; then
+                printf 'Argo 临时隧道尚无可用域名。注册完成后执行 sb-manager nodes。\n\n'
+            elif node_address_allowed "$argo_node_server"; then
+                argo_server_uri=$(uri_host "$argo_node_server")
+                argo_path_enc=$(jq -nr --arg path "$ARGO_PATH" '$path | @uri')
+                tag=$(node_tag_single vless+ws+tls-argo "$argo_node_server"); tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
+                ARGO_LINK="vless://${ARGO_UUID}@${argo_server_uri}:443?encryption=none&security=tls&sni=${argo_node_host}&type=ws&host=${argo_node_host}&path=${argo_path_enc}#${tag_uri}"
+                printf '[%s] VLESS + WebSocket + TLS（Argo） | 客户端端口：443 | 本机端口：%s\n%s\n\n' "$tag" "$ARGO_PORT" "$ARGO_LINK"
+            fi
         fi
 
         if [ -n "$ORIGIN_IPV6" ] && node_address_allowed "$ORIGIN_IPV6"; then
@@ -3246,7 +3514,7 @@ overlay_install() {
         fi
         setup_reload_hook
     fi
-    if [ "$ENABLE_WS_ARGO" = 1 ]; then
+    if [ "$ENABLE_WS_ARGO" = 1 ] && [ "$ARGO_MODE" = fixed ]; then
         [ -s "$ARGO_TOKEN_FILE" ] || err 'Cloudflare Tunnel Token 文件缺失，停止覆盖升级。'
     fi
 
@@ -3258,11 +3526,10 @@ overlay_install() {
         install_cloudflared
         create_cloudflared_service
     fi
-    build_config || err '覆盖安装未能应用当前所选协议配置。'
+    argo_installing=1 build_config || err '覆盖安装未能应用当前所选协议配置。'
     save_state || err '覆盖安装成功但管理状态保存失败。'
     if [ "$ENABLE_WS_ARGO" = 1 ]; then
-        start_cloudflared_service || warn 'Cloudflare Tunnel 服务启动失败，请检查 Token 和 cloudflared 日志。'
-        msg "Cloudflare Tunnel 公网主机名：$ARGO_HOST → http://127.0.0.1:$ARGO_PORT"
+        argo_connection_info
     fi
     msg '覆盖升级完成：保留原有已选协议、UUID、密码、密钥、端口和节点路径。'
     show_nodes
@@ -3586,7 +3853,8 @@ add_missing_protocols() {
         valid_domain "$REALITY_SNI" || err 'Reality SNI 必须是有效域名。'
     fi
 
-    if [ "$NEED_ORIGIN" = 1 ] && [ "$add_old_need_origin" -eq 0 ]; then
+    if [ "$NEED_ORIGIN" = 1 ] && { [ "$add_old_need_origin" -eq 0 ] ||
+       { [ "$add_naive" -eq 1 ] && ! naive_client_server_address >/dev/null; }; }; then
         msg '新节点需要源站公网地址。留空时脚本会尝试通过 IPv4 / IPv6 外部检测服务自动识别。'
         [ "$ENABLE_NAIVE" != 1 ] || msg 'NaiveProxy 客户端配置要求数值型源站 IP；若自动检测不到，请填写 VPS 实际公网 IPv4 / IPv6。'
         ask_value '源站 IPv4 / 域名（留空自动检测）' "$ORIGIN_ADDR"
@@ -3715,12 +3983,16 @@ add_missing_protocols() {
                 err '无法备份现有 Tunnel Token；为避免丢失凭据，停止添加。'
             add_argo_token_had_old=1
         fi
-        write_argo_token_file "$ARGO_TOKEN" || err '无法安全保存 Cloudflare Tunnel Token。'
+        if [ "$ARGO_MODE" = fixed ]; then
+            write_argo_token_file "$ARGO_TOKEN" || err '无法安全保存 Cloudflare Tunnel Token。'
+        fi
     fi
 
     create_service
-    if ! build_config; then
+    [ "$add_argo" -eq 0 ] || create_cloudflared_service
+    if ! argo_installing=$add_argo build_config; then
         if [ "$add_argo" -eq 1 ]; then
+            remove_cloudflared_local_service
             if [ "$add_argo_token_had_old" -eq 1 ]; then
                 cp -p "$add_argo_token_backup" "$ARGO_TOKEN_FILE"
                 chown root:sing-box "$ARGO_TOKEN_FILE" 2>/dev/null || true
@@ -3738,13 +4010,8 @@ add_missing_protocols() {
 
     if [ "$add_argo" -eq 1 ]; then
         rm -f "$add_argo_token_backup"
-        create_cloudflared_service
-        if start_cloudflared_service; then
-            msg '新增的 Cloudflare Tunnel 服务已启动。'
-        else
-            warn 'Argo WS 配置已写入，但 cloudflared 未能启动；请检查 Tunnel Token、出站网络及日志。'
-        fi
-        msg "请在 Cloudflare Zero Trust 添加/确认 Public Hostname：$ARGO_HOST → http://127.0.0.1:$ARGO_PORT"
+        [ "$ARGO_MODE" = fixed ] || rm -f "$ARGO_TOKEN_FILE"
+        argo_connection_info
     fi
 
     msg '增量添加完成。旧节点参数保持不变；以下为当前全部已安装节点：'
@@ -3761,6 +4028,12 @@ add_missing_protocols() {
 }
 
 ask_argo_install_fields() {
+    ask_value 'Argo 隧道类型（1 固定，2 临时）' '1'
+    case "$REPLY" in
+        1) ARGO_MODE=fixed ;;
+        2) ARGO_MODE=quick; ARGO_HOST=""; ARGO_SERVER=""; ARGO_TUNNEL_NAME=""; ARGO_TOKEN=""; return 0 ;;
+        *) err '请选择 1（固定）或 2（临时）。' ;;
+    esac
     ask_value 'Cloudflare Tunnel Public Hostname（例如 tunnel.example.com）' ''
     ARGO_HOST=$(trim_value "$REPLY")
     ask_value 'Tunnel 备注名（可选）' ''
@@ -3853,7 +4126,7 @@ resolve_install_domains() {
         WS_HOST=""
     fi
 
-    if [ "$ENABLE_WS_ARGO" = 1 ]; then
+    if [ "$ENABLE_WS_ARGO" = 1 ] && [ "$ARGO_MODE" = fixed ]; then
         valid_cert_domain "$ARGO_HOST" || err '请输入有效且已接入 Cloudflare 的 Argo 公网主机名。'
         ARGO_SERVER=${ARGO_SERVER:-$ARGO_HOST}
         ARGO_TUNNEL_NAME=$(normalize_tunnel_name "$ARGO_TUNNEL_NAME")
@@ -3936,6 +4209,9 @@ resolve_install_addresses() {
                 *) err '节点 IP 类型无效；请刷新网页并重新生成安装命令。' ;;
             esac
         fi
+        if [ "${ENABLE_NAIVE:-0}" = 1 ] && ! naive_client_server_address >/dev/null; then
+            err 'NaiveProxy 需要与所选节点 IP 类型匹配的实际公网源站 IP。请填写数值型 IPv4 或 IPv6；NAT VPS 请使用服务商提供的公网映射 IP。'
+        fi
     else
         ORIGIN_ADDR=""
         ORIGIN_IPV6=""
@@ -3955,7 +4231,7 @@ resolve_install_addresses() {
                 ;;
         esac
     fi
-    if [ "$ENABLE_WS_ARGO" = 1 ]; then
+    if [ "$ENABLE_WS_ARGO" = 1 ] && [ "$ARGO_MODE" = fixed ]; then
         case "$ARGO_SERVER" in
             *:*) valid_ipv6_literal "$ARGO_SERVER" || err 'Argo 客户端 IPv6 地址格式不正确。' ;;
             *) valid_main_address "$ARGO_SERVER" || err 'Argo 客户端连接地址应为 IPv4、IPv6 或域名。' ;;
@@ -4029,7 +4305,7 @@ install_from_config() {
     [ "$selected_count" -gt 0 ] || err '至少选择一种协议。'
 
     derive_runtime_needs
-    if [ "$ENABLE_WS_ARGO" = 1 ]; then
+    if [ "$ENABLE_WS_ARGO" = 1 ] && [ "$ARGO_MODE" = fixed ]; then
         valid_argo_token "$ARGO_TOKEN" || err 'Cloudflare Tunnel Token 格式无效；请粘贴完整的 eyJ... Token。'
     fi
 
@@ -4107,26 +4383,27 @@ install_from_config() {
 
     if [ "$ENABLE_WS_ARGO" = 1 ]; then
         web_argo_touched=1
-        write_argo_token_file "$ARGO_TOKEN" || err '无法安全写入 Cloudflare Tunnel Token 文件；请检查 /etc/sing-box 权限。'
-    fi
-
-    if [ "$ENABLE_WS_ARGO" = 1 ]; then
+        if [ "$ARGO_MODE" = fixed ]; then
+            write_argo_token_file "$ARGO_TOKEN" || err '无法安全写入 Cloudflare Tunnel Token 文件；请检查 /etc/sing-box 权限。'
+        fi
         install_cloudflared
         create_cloudflared_service
     fi
 
-    build_config || err '配置未能成功应用，请检查 sing-box 日志。'
+    if ! argo_installing=1 build_config; then
+        if [ "${web_protocol_sync:-0}" = 0 ] && [ "$ENABLE_WS_ARGO" = 1 ]; then remove_cloudflared_local_service; fi
+        err '配置未能成功应用，请检查 sing-box 或 Cloudflare Tunnel 日志。'
+    fi
     if [ "${web_previous_argo:-0}" = 1 ] && [ "$ENABLE_WS_ARGO" = 0 ]; then
         remove_cloudflared_local_service
         msg '已移除本机 Argo 服务；Cloudflare 控制台中的 Tunnel 和 DNS 路由未更改。'
     fi
-    web_sync_modified=0
-
     if [ "$ENABLE_WS_ARGO" = 1 ]; then
-        msg '请在 Cloudflare 控制台确认 Tunnel Connector 已连接。'
-        msg "Cloudflare Tunnel 路由必须设置：Public Hostname $ARGO_HOST → http://127.0.0.1:$ARGO_PORT"
+        [ "$ARGO_MODE" = fixed ] || rm -f "$ARGO_TOKEN_FILE"
+        argo_connection_info
         msg 'Argo 模式客户端使用 TLS 443；本机 WS 监听端口不需要 NAT 入站映射。'
     fi
+    web_sync_modified=0
 
     msg '安装完成。仅显示已选择的协议节点：'
     show_nodes
@@ -4200,7 +4477,9 @@ manager_state_is_valid() {
         (if .ws_mode == "argo" then nonempty(.argo_host) else nonempty(.tls_domain) and nonempty(.ws_host) end))) and
       ((.enabled_ss2022 != true) or (nonempty(.ss2022_password) and (.ss2022_port | type == "number"))) and
       ((.enabled_snell_v6 != true) or (nonempty(.snell_v6_psk) and (.snell_v6_port | type == "number") and ((.snell_v6_mode // "default") == "default" or (.snell_v6_mode // "default") == "unshaped") and ((.snell_v6_psk | length) >= 12 and (.snell_v6_psk | length) <= 255))) and
-      ((.enabled_ws_argo != true) or (nonempty(.argo_host) and nonempty(.argo_uuid) and (.argo_port | type == "number") and nonempty(.argo_path))) and
+      ((.enabled_ws_argo != true) or (
+        ((.argo_mode // "fixed") == "quick" or ((.argo_mode // "fixed") == "fixed" and nonempty(.argo_host))) and
+        nonempty(.argo_uuid) and (.argo_port | type == "number") and nonempty(.argo_path))) and
       ((enabled("enabled_vless_reality") | not) or (nonempty(.reality_uuid) and nonempty(.reality_private) and nonempty(.reality_public) and nonempty(.reality_sid) and (.reality_port | type == "number") and nonempty(.reality_sni))) and
       ((enabled("enabled_naive") | not) or (nonempty(.naive_username) and nonempty(.naive_password) and (.naive_port | type == "number") and nonempty(.tls_domain))) and
       ((enabled("enabled_anytls_reality") | not) or (nonempty(.anyreality_password) and nonempty(.anyreality_private) and nonempty(.anyreality_public) and nonempty(.anyreality_sid) and (.anyreality_port | type == "number") and nonempty(.reality_sni))) and
@@ -4312,6 +4591,7 @@ apply_web_protocol_policy() {
     fi
 
     if [ "$web_preserve_old_argo" = 1 ]; then
+        ARGO_MODE=${web_old_argo_mode:-fixed}
         ARGO_HOST=${ARGO_HOST:-$web_old_argo_host}
         ARGO_SERVER=${ARGO_SERVER:-$web_old_argo_server}
         ARGO_TUNNEL_NAME=${ARGO_TUNNEL_NAME:-$web_old_argo_tunnel_name}
@@ -4356,7 +4636,10 @@ restore_web_sync() {
             restore_web_file "$web_backup/openrc-cloudflared" "/etc/init.d/$CLOUDFLARED_SERVICE" || web_restore_failed=1
             if [ "$web_previous_argo" = 1 ]; then rc-update add "$CLOUDFLARED_SERVICE" default >/dev/null || web_restore_failed=1; fi
         fi
-        if [ -n "$SERVICE_KIND" ]; then ENABLE_WS_ARGO=$web_previous_argo service_restart || web_restore_failed=1; fi
+        if [ -n "$SERVICE_KIND" ]; then
+            load_state
+            argo_installing=1 service_restart || web_restore_failed=1
+        fi
         if [ "$web_restore_failed" = 1 ]; then warn "未能完全恢复服务；原文件备份位于 $web_backup。"; fi
     fi
     exit "$web_exit_status"
@@ -4420,6 +4703,7 @@ install_web_config() {
         (if (.schema == 10 or .schema == 11) then (.protocol_policy == "preserve" or .protocol_policy == "replace") else true end) and
         (if .schema == 11 then (.node_ip_mode == "dual" or .node_ip_mode == "ipv4" or .node_ip_mode == "ipv6") else true end)
        else true end) and
+      (.argo_mode == null or .argo_mode == "fixed" or (.schema == 11 and .argo_mode == "quick")) and
       ([.origin_ipv4,.origin_ipv6,.ws_server,.argo_server,.ws_mode,.argo_host,.argo_tunnel_name,.argo_token,.tls_domain,.ws_host,.reality_sni,.node_label,.node_prefix,.snell_v6_mode,.node_ip_mode,.cert_mode,.cf_zone_name,.cf_token,.cf_email,.cf_zone_id]
         | all(. == null or text)) and
       (.ports | type == "object")
@@ -4460,6 +4744,7 @@ install_web_config() {
         web_old_argo_server=$ARGO_SERVER
         web_old_argo_tunnel_name=$ARGO_TUNNEL_NAME
         web_old_argo_token=$ARGO_TOKEN
+        web_old_argo_mode=$ARGO_MODE
         web_old_reality_sni=$REALITY_SNI
         web_old_snell_v6_mode=$SNELL_V6_MODE
         web_old_node_prefix=$NODE_PREFIX
@@ -4476,6 +4761,7 @@ install_web_config() {
     SNELL_V6_PORT=$(web_port snell_v6 "${PREVIOUS_SNELL_V6_PORT:-}")
     SNELL_V6_MODE=$(jq -r '.snell_v6_mode // "default"' "$web_cfg")
     ENABLE_WS_ARGO=$(jq -r 'if .schema >= 6 and .protocols.ws_argo == true then "1" else "0" end' "$web_cfg")
+    ARGO_MODE=$(jq -r '.argo_mode // "fixed"' "$web_cfg")
     ARGO_HOST=$(web_string argo_host)
     ARGO_TUNNEL_NAME=$(web_string argo_tunnel_name)
     ARGO_TOKEN=$(web_string argo_token)
@@ -4489,6 +4775,7 @@ install_web_config() {
     WS_PORT=$(web_port ws_tls "${PREVIOUS_WS_PORT:-}")
     ARGO_PORT=$(web_port ws_argo "${PREVIOUS_ARGO_PORT:-}")
     ARGO_SERVER=$(web_ws_setting argo_server "${web_previous_argo_server:-}")
+    if [ "$ARGO_MODE" = quick ]; then ARGO_HOST=""; ARGO_SERVER=""; ARGO_TUNNEL_NAME=""; ARGO_TOKEN=""; fi
     if [ "$web_schema" = 5 ] && [ "$ENABLE_WS_TLS" = 1 ]; then
         case "$(web_string ws_mode)" in
             argo) legacy_ws_server=$WS_SERVER; migrate_legacy_argo ;;
@@ -4785,6 +5072,7 @@ change_preferred_ip() {
 }
 
 change_argo_address() {
+    [ "$ARGO_MODE" = fixed ] || { warn '临时隧道使用当前分配的域名。执行 sb-manager nodes 查看。'; return 0; }
     ask_value '新的 Argo 连接地址（IPv4 / IPv6 / 域名；输入 - 恢复 Public Hostname）' "$ARGO_SERVER"
     new_argo_server=$(trim_value "$REPLY")
     [ "$new_argo_server" != '-' ] || new_argo_server=$ARGO_HOST
@@ -4803,6 +5091,7 @@ change_argo_binding() {
         warn '当前未启用 VLESS + WS 固定 Argo Tunnel。'
         return 0
     }
+    [ "$ARGO_MODE" = fixed ] || { warn '临时隧道域名由 Cloudflare 分配。需要切换到固定隧道时，请使用网页重新同步。'; return 0; }
     old_argo_token_exists=0
     [ ! -s "$ARGO_TOKEN_FILE" ] || old_argo_token_exists=1
 
@@ -5025,7 +5314,11 @@ change_single_port() {
         msg '直连 Cloudflare 橙云 WS TLS 端口请使用 443、2053、2083、2087、2096 或 8443。'
         ask_value '输入新端口（留空自动随机）' ''
     elif [ "$selected_kind" = argo ]; then
-        msg 'Argo 模式该端口是 VPS 本机 127.0.0.1 监听端口，不是公网端口。修改后需同步更新 Cloudflare Tunnel Public Hostname 的 Service URL。'
+        if [ "$ARGO_MODE" = quick ]; then
+            msg '临时隧道会用新的本机端口重新注册。请刷新并导入新节点。'
+        else
+            msg '修改本机端口后，请在 Cloudflare 更新固定 Tunnel 的 Service URL。'
+        fi
         ask_value '输入新的本机 WS 端口（留空自动随机）' ''
     elif [ "$selected_kind" = range ] || [ "$selected_kind" = ss2022 ]; then
         ask_value '输入新端口（1024–65535；留空自动随机）' ''
@@ -5095,7 +5388,9 @@ change_single_port() {
     esac
 
     msg "正在仅修改 $selected_name 端口，并检查完整 sing-box 配置……"
-    if ! build_config; then
+    argo_port_update=0
+    if [ "$selected_kind" = argo ] && [ "$ARGO_MODE" = quick ]; then argo_port_update=1; fi
+    if ! argo_installing=$argo_port_update build_config; then
         case "$selected_choice" in
             1) ANYTLS_PORT=$old_selected_port ;;
             2) WS_PORT=$old_selected_port ;;
@@ -5112,7 +5407,7 @@ change_single_port() {
 
     msg "$selected_name 端口修改成功：$old_selected_port → $selected_new_port"
     show_nodes
-    if [ "$selected_choice" = 6 ]; then msg "请在 Cloudflare Tunnel Public Hostname 中将 $ARGO_HOST 的 Service URL 更新为 http://127.0.0.1:$ARGO_PORT。Argo WS 本机端口不需要 NAT 入站映射。"; else msg '请同步更新系统防火墙、云安全组及 NAT 服务商公网端口映射。'; fi
+    if [ "$selected_choice" = 6 ]; then argo_connection_info; else msg '请同步更新系统防火墙、云安全组及 NAT 服务商公网端口映射。'; fi
 }
 change_ports() {
     [ "$ENABLE_WS_ARGO" = 0 ] || printf 'Argo 本机端口：%s/tcp\n' "$ARGO_PORT"
@@ -5136,7 +5431,9 @@ change_ports() {
     PREVIOUS_ANYREALITY_PORT=$old_anyreality
     ask_ports
     assign_ports
-    if ! build_config; then
+    argo_port_update=0
+    if [ "$ARGO_MODE" = quick ] && [ "$ARGO_PORT" != "$old_argo" ]; then argo_port_update=1; fi
+    if ! argo_installing=$argo_port_update build_config; then
         ANYTLS_PORT=$old_anytls
         WS_PORT=$old_ws
         ARGO_PORT=$old_argo
@@ -5148,7 +5445,7 @@ change_ports() {
         return 0
     fi
     show_nodes
-    if [ "$ENABLE_WS_ARGO" = 1 ]; then msg "如 WS 本机端口发生变化，请将 Cloudflare Tunnel Service URL 更新为 http://127.0.0.1:$ARGO_PORT。Argo WS 不需要公网入站映射。"; fi
+    if [ "$ENABLE_WS_ARGO" = 1 ] && [ "$ARGO_PORT" != "$old_argo" ]; then argo_connection_info; fi
     msg '请同步修改其他已安装直连协议的云安全组、系统防火墙和 NAT 映射。'
 }
 
@@ -5189,6 +5486,12 @@ change_origin_addresses() {
     fi
     ORIGIN_ADDR=$new_ipv4
     ORIGIN_IPV6=$new_ipv6
+    if [ "$ENABLE_NAIVE" = 1 ] && ! naive_client_server_address >/dev/null; then
+        ORIGIN_ADDR=$old_ipv4
+        ORIGIN_IPV6=$old_ipv6
+        warn 'NaiveProxy 需要与当前节点 IP 类型匹配的实际公网源站 IP。'
+        return 0
+    fi
     if ! save_state; then
         ORIGIN_ADDR=$old_ipv4
         ORIGIN_IPV6=$old_ipv6
@@ -5747,7 +6050,7 @@ warp_settings_is_proxy() {
 warp_proxy_healthcheck() {
     command -v curl >/dev/null 2>&1 || return 1
     warp_trace=$(curl -fsS --connect-timeout 5 --max-time 15 \
-        --socks5-hostname "127.0.0.1:${WARP_PROXY_PORT}" \
+        --noproxy '' --socks5-hostname "127.0.0.1:${WARP_PROXY_PORT}" \
         'https://www.cloudflare.com/cdn-cgi/trace' 2>/dev/null) || return 1
     printf '%s\n' "$warp_trace" | grep -Eq '^warp=(on|plus)$'
 }
@@ -6147,14 +6450,10 @@ warp_enable_routing() {
         return 1
     fi
 
-    if ! build_config || ! jq -e '
-        ([.route.rules[]? | select(.action == "sniff" and .network == ["tcp"])] | length == 1) and
-        ([.route.rules[]? | select(.outbound == "warp-proxy" and .action == "route" and .network == ["tcp"])] | length == 1)
-    ' "$CONFIG_FILE" >/dev/null 2>&1; then
+    if ! build_config require-warp; then
         cp -p "$warp_state_backup" "$WARP_STATE_FILE"
         rm -f "$warp_state_backup"
-        build_config >/dev/null 2>&1 || true
-        warn 'WARP 分流配置未能安全应用，已恢复 direct 出站和原分流状态。'
+        warn 'WARP 分流配置未能安全应用，已恢复原分流状态。'
         return 1
     fi
     rm -f "$warp_state_backup"
@@ -6190,8 +6489,6 @@ domain_suffix_command() {
     need_root
     action=${1:-list}
     if [ "$#" -gt 0 ]; then shift; fi
-    install -d -m 0700 "$APP_DIR"
-
     if [ "$action" = list ]; then
         [ -s "$WARP_STATE_FILE" ] && jq -r '.domain_suffixes[]? // empty' "$WARP_STATE_FILE" || true
         return 0
@@ -6232,7 +6529,8 @@ domain_suffix_command() {
             ;;
     esac
 
-    [ -s "$WARP_STATE_FILE" ] || printf '%s\n' '{"enabled":false,"domain_suffixes":[]}' > "$WARP_STATE_FILE"
+    [ -s "$WARP_STATE_FILE" ] || (umask 077; printf '%s\n' '{"enabled":false,"domain_suffixes":[]}' > "$WARP_STATE_FILE") ||
+        { warn '无法创建 WARP 分流状态文件。'; return 1; }
     jq -e 'type == "object" and ((.domain_suffixes // []) | type == "array" and all(.[]; type == "string"))' "$WARP_STATE_FILE" >/dev/null 2>&1 ||
         { warn 'WARP 分流状态文件格式无效；为保护现有配置，停止修改。'; return 1; }
 
@@ -6290,21 +6588,14 @@ domain_suffix_command() {
 
     warp_now_enabled=$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null || printf false)
     if [ "$warp_was_enabled" = true ] || [ "$warp_now_enabled" = true ]; then
-        if ! build_config; then
+        warp_build_mode=
+        if [ "$action" = add ] && [ "$warp_now_enabled" = true ]; then
+            warp_build_mode=require-warp
+        fi
+        if ! build_config "$warp_build_mode"; then
             cp -p "$warp_state_backup" "$WARP_STATE_FILE"
             rm -f "$warp_state_backup"
             warn '域名规则应用失败，已恢复原规则和 sing-box 配置。'
-            return 1
-        fi
-        if [ "$action" = add ] && [ "$warp_now_enabled" = true ] &&
-            ! jq -e '
-                ([.route.rules[]? | select(.action == "sniff" and .network == ["tcp"])] | length == 1) and
-                ([.route.rules[]? | select(.outbound == "warp-proxy" and .action == "route" and .network == ["tcp"])] | length == 1)
-            ' "$CONFIG_FILE" >/dev/null 2>&1; then
-            cp -p "$warp_state_backup" "$WARP_STATE_FILE"
-            rm -f "$warp_state_backup"
-            build_config >/dev/null 2>&1 || true
-            warn 'WARP 域名嗅探/路由规则未能应用，已撤销本次批量添加。'
             return 1
         fi
     fi
@@ -6373,11 +6664,15 @@ warp_diagnose() {
     esac
     printf '\n--- sing-box 实际配置 ---\n'
     if [ -s "$CONFIG_FILE" ] && jq empty "$CONFIG_FILE" >/dev/null 2>&1; then
-        if jq -e '
-          ([.outbounds[]? | select(.tag == "warp-proxy" and .type == "socks")] | length == 1) and
-          ([.route.rules[]? | select(.action == "sniff" and .network == ["tcp"])] | length == 1) and
-          ([.route.rules[]? | select(.action == "route" and .outbound == "warp-proxy" and .network == ["tcp"])] | length == 1) and
-          (.route.final == "direct")
+        if jq -e --argjson port "$WARP_PROXY_PORT" --slurpfile warp_state "$WARP_STATE_FILE" '
+          ($warp_state[0].domain_suffixes // []) as $suffixes
+          | ([.outbounds[]? | select(.tag == "warp-proxy")] ==
+              [{type:"socks",tag:"warp-proxy",server:"127.0.0.1",server_port:$port}])
+            and ([.route.rules[]? | select((.action == "sniff" and .network == ["tcp"]) or .outbound == "warp-proxy")] == [
+              {network:["tcp"],action:"sniff"},
+              {network:["tcp"],action:"route",outbound:"warp-proxy",domain:$suffixes,domain_suffix:($suffixes | map("." + .))}
+            ])
+            and (.route.final == "direct")
         ' "$CONFIG_FILE" >/dev/null 2>&1; then
             msg 'sing-box 配置包含 SOCKS WARP outbound、TCP sniff、WARP route 和 direct fallback。'
             jq -r '
@@ -6386,7 +6681,7 @@ warp_diagnose() {
               "route.final：" + (.route.final // "未设置")
             ' "$CONFIG_FILE"
         else
-            warn 'sing-box 当前配置缺少完整的 WARP route / sniff / SOCKS outbound 规则。'
+            warn 'sing-box 当前配置与已保存的 WARP 后缀、嗅探规则或 SOCKS5 端口不一致。'
             diagnose_failed=1
         fi
         if "$SB_BIN" check -c "$CONFIG_FILE" >/dev/null 2>&1; then
@@ -6626,10 +6921,15 @@ menu() {
         printf '\n========== sing-box 节点管理 =========='
         printf '\n源站 IPv4/域名：%s | 源站 IPv6：%s' "${ORIGIN_ADDR:-未设置}" "${ORIGIN_IPV6:-未设置}"
         printf '\nWS 单一连接地址：%s' "${WS_SERVER:-未设置}"
-        printf '\nTLS 证书域名 / TLS SNI（证书协议）：%s' "${TLS_DOMAIN:-不需要（Argo WS 使用 $ARGO_HOST）}"
+        printf '\nTLS 证书域名 / TLS SNI（证书协议）：%s' "${TLS_DOMAIN:-未配置}"
         printf '\n直连 WS HTTP Host：%s' "${WS_HOST:-未设置}"
         if [ "$ENABLE_WS_ARGO" = 1 ]; then
-            printf '\n固定 Tunnel：%s | Public Hostname：%s | 连接地址：%s | 本机端口：%s' "${ARGO_TUNNEL_NAME:-未命名}" "$ARGO_HOST" "$ARGO_SERVER" "$ARGO_PORT"
+            if [ "$ARGO_MODE" = quick ]; then
+                menu_quick_host=$(argo_quick_hostname) || menu_quick_host='等待注册'
+                printf '\n临时 Tunnel：%s | 本机端口：%s' "$menu_quick_host" "$ARGO_PORT"
+            else
+                printf '\n固定 Tunnel：%s | Public Hostname：%s | 连接地址：%s | 本机端口：%s' "${ARGO_TUNNEL_NAME:-未命名}" "$ARGO_HOST" "$ARGO_SERVER" "$ARGO_PORT"
+            fi
         fi
         [ "$ENABLE_SS2022" = 0 ] || printf '\nShadowsocks 2022：%s/tcp + udp' "$SS2022_PORT"
         [ "$ENABLE_SNELL_V6" = 0 ] || printf '\nSnell v6：%s/tcp | mode=%s' "$SNELL_V6_PORT" "$SNELL_V6_MODE"
@@ -6673,7 +6973,7 @@ menu() {
             6) change_cloudflare_zone ;;
             7) change_single_port ;;
             15) change_ports ;;
-            8) service_restart && msg '服务已重启。' ;;
+            8) argo_installing=1 service_restart && msg '服务已重启。' ;;
             9) service_status ;;
             10) show_logs ;;
             11) if confirm_uninstall; then uninstall_manager; exit 0; fi ;;
@@ -6727,6 +7027,11 @@ main() {
     if [ "${1:-}" = update ]; then
         shift
         manager_update "$@"
+        return 0
+    fi
+    if [ "${1:-}" = core ]; then
+        [ "${2:-}" = update ] && [ "$#" -le 3 ] || err '用法：sb-manager core update [--check]'
+        core_update "${3:-}"
         return 0
     fi
     if [ "${1:-}" = bbr ] || [ "${1:-}" = bbr-status ]; then
