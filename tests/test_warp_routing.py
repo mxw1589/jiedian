@@ -20,7 +20,7 @@ assert 'warp-cli proxy port "$WARP_PROXY_PORT" ||' in shell
 assert "warp-cli mode proxy || true" not in shell
 assert 'warp-cli proxy port "$WARP_PROXY_PORT" || true' not in shell
 assert "warp-cli connect || true" not in shell
-assert "--socks5-hostname" in shell
+assert "--noproxy '' --socks5-hostname" in shell
 assert "cdn-cgi/trace" in shell
 assert "warp=(on|plus)" in shell
 assert 'network:["tcp"]' in shell
@@ -56,6 +56,8 @@ assert "sb-manager warp recover" in shell
 
 build = shell[shell.index("build_config() {"):shell.index("\nnode_tag() {")]
 assert "if ! command -v warp_proxy_healthcheck" in build
+assert 'install -d -o root -g sing-box -m 0750 "$APP_DIR"' in build
+assert 'if [ "${1:-}" = require-warp ]; then' in build
 assert "WARP SOCKS5 健康检查失败" in build
 assert build.index('{network:["tcp"],action:"sniff"}') < build.index('outbound:"warp-proxy"')
 assert 'server:"127.0.0.1",server_port:$port' in build
@@ -64,14 +66,14 @@ enable = shell[shell.index("warp_enable_routing() {"):shell.index("warp_disable_
 assert "domain_suffixes" in enable
 assert "warp_connect_and_verify" in enable
 assert enable.index("warp_connect_and_verify") < enable.index(".enabled=true")
-assert 'action == "sniff"' in enable
-assert "build_config" in enable
+assert "build_config require-warp" in enable
 
 domain = shell[shell.index("domain_suffix_command() {"):shell.index("\nwarp_recover() {")]
 assert 'map(. as $suffix | select(($remove | index($suffix)) == null))' in domain
 assert 'if (.domain_suffixes | length) == 0 then .enabled = false else . end' in domain
 assert "已批量删除" in domain and "已添加/确认" in domain
 assert "clear" in domain and ".enabled=false" in domain
+assert 'install -d -m 0700 "$APP_DIR"' not in domain
 
 if shutil.which("jq"):
     # Exercise the exact production jq filter embedded in build_config().

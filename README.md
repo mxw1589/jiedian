@@ -1,6 +1,16 @@
-# Jiedian 管理器 1.5.6 — NaiveProxy 源站 IP 直连修复
+# Jiedian 管理器 1.5.7
 
-本版本基于已上传的 1.5.5 项目包，保留原有协议、网页安装器、WARP 域名分流、WireProxy、TCP BBR 调优和命令行更新功能。
+## Argo 隧道
+
+- 固定隧道适合长期使用。填写 Cloudflare Zero Trust 的 Public Hostname 和 Tunnel Token。将公开应用路由的 Service URL 设为安装时显示的 `http://127.0.0.1:本机端口`，然后确认 Connector 为 Healthy。
+- 临时隧道适合短期测试。网页和命令行向导均可选择这一模式。Cloudflare 注册成功后，执行 `sb-manager nodes` 获取 `*.trycloudflare.com` 节点。cloudflared 进程重启或本机端口变更后，请重新获取并导入节点。
+- 两种模式均由 cloudflared 出站连接，客户端通过 TLS 443 访问。VPS 的 VLESS WebSocket 入站只监听 `127.0.0.1`。
+
+## 1.5.7 更新内容
+
+- Shadowsocks 2022 分享链接使用 SIP002 规定的百分号编码。已有节点可运行 `sb-manager nodes` 生成新的分享链接。
+- WARP 保留已保存的域名后缀、配置目录权限和 TCP 分流回退行为，诊断会核对实际路由和 SOCKS5 端点。
+- 通过 `sb-manager core update` 升级 sing-box 内核。升级会校验官方发布文件和当前配置，并在启动验证失败时恢复原服务。
 
 ## 1.5.6 更新内容
 
@@ -64,20 +74,11 @@ GitHub：<https://github.com/mxw1589/jiedian/>
 
 如果日志再次报告 SHA-256 不匹配，请刷新网页、重新生成命令，并核对 `RAW_URL` 所指提交的脚本与网页中的固定 SHA-256。校验失败时，安装器会在替换旧管理器之前退出。
 
-本 ZIP 对应的 Shell 文件 SHA-256：
-
-```text
-62d8f341aa7061f68cf1a4985553a7e761c6b973133e89fd462452e8337b0fb5
-```
-
-也可以在 VPS 上直接检查 GitHub raw 文件：
+可以在仓库目录检查 `sb-manager-debian-alpine.sh` 的 SHA-256。发布时以 `index.html` 和 `release.json` 中对应的值为准。
 
 ```bash
-curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/287bbb43a72c62e5ad5edbf8f1225d8f62818af8/sb-manager-debian-alpine.sh' -o /tmp/sb-manager-debian-alpine.sh
-sha256sum /tmp/sb-manager-debian-alpine.sh
+sha256sum sb-manager-debian-alpine.sh
 ```
-
-输出应与上面的 SHA-256 完全一致，才能继续安装。
 
 ## 1.5.3 更新内容
 
@@ -104,23 +105,6 @@ NaiveProxy 使用源站数值型 IP 作为 `server`，并将证书域名保留�
 
 网页配置升级到 Schema 11；后端继续兼容 Schema 5–10。旧协议保留 / 替换按钮仍默认选择“保留以前的协议”。
 
-### ZIP 解压与测试
-
-将发布 ZIP 上传到 VPS 后执行（文件名按实际下载名称调整）：
-
-```bash
-apt-get update
-apt-get install -y unzip python3 jq
-mkdir -p /opt/jiedian
-unzip -o Jiedian_HTTP01_1.5.6_NaiveProxy_Origin_IP_Fix.zip -d /opt/jiedian
-cd /opt/jiedian/Jiedian_HTTP01_1.5.6_NaiveProxy_Origin_IP_Fix
-sha256sum -c SHA256SUMS.txt
-sh tests/run-tests.sh
-```
-
-以上只解压和测试源码，不会自动覆盖运行中的管理器。网页安装仍须通过同版本 `index.html` 生成的命令，远端 Shell 版本和 SHA-256 必须匹配。
-
-
 ### WARP 域名分流与 CLI 更新
 
 - `sb-manager warp wireproxy-install` 使用 WGCF + WireProxy 为 Linux VPS 建立用户态 WARP WireGuard/SOCKS5 后端，不创建 wg0、不替换系统默认路由。
@@ -140,22 +124,6 @@ sh tests/run-tests.sh
 保留模式会继续使用旧协议已有端口和凭据。若旧协议共享 TLS 证书域名或 Reality SNI，且本次只更新其中一部分，安装器会拒绝不兼容的共享参数更改，避免悄悄破坏未勾选的旧节点。首次安装时没有旧节点，两种方式效果相同。
 
 网页配置升级到 Schema 10。Shell 后端仍兼容旧 Schema 5–9；旧版本配置按原来的替换同步语义处理。
-
-### ZIP 解压与测试
-
-将发布 ZIP 上传到 VPS 后执行（文件名按实际下载名称调整）：
-
-```bash
-apt-get update
-apt-get install -y unzip python3 jq
-mkdir -p /opt/jiedian
-unzip -o Jiedian_HTTP01_1.4.9_ProtocolPolicy.zip -d /opt/jiedian
-cd /opt/jiedian/Jiedian_HTTP01_1.4.9_ProtocolPolicy
-sha256sum -c SHA256SUMS.txt
-sh tests/run-tests.sh
-```
-
-以上只解压和测试源码，不会自动覆盖运行中的管理器。网页安装仍须通过同版本 `index.html` 生成的命令，远端 Shell 版本和 SHA-256 必须匹配。
 
 ## 1.4.8 更新内容
 
@@ -189,7 +157,7 @@ sh tests/run-tests.sh
 - VLESS + WebSocket + TLS（直连 / Cloudflare Argo）
 - VLESS + Reality
 - Shadowsocks 2022
-- NaiveProxy（标准域名分享链接、TLS SNI、HTTP/2 ALPN、TCP / sing-box UDP-over-TCP 客户端配置）
+- NaiveProxy（源站 IP、TLS SNI、HTTP/2 ALPN、TCP / sing-box UDP-over-TCP 客户端配置）
 - **Snell v6**
 - Debian / Ubuntu / Alpine；POSIX `sh`、dash、BusyBox ash
 - HTTP-01 / Cloudflare DNS-01 / 手动证书、证书校验和回滚
@@ -210,7 +178,7 @@ Snell v6 不需要 TLS 证书、TLS SNI、Reality SNI、Cloudflare Token 或单�
 ### 网页安装步骤
 
 1. 打开 <https://mxw1589.github.io/jiedian/>。
-2. 勾选 **Snell v6**。端口框与协议名称在同一行；留空代表自动分配。注意网页默认预选 Argo WS；如果只需要 Snell，请取消 Argo WS 勾选，否则安装器还会要求 Cloudflare Tunnel Token。
+2. 勾选 **Snell v6**。端口留空时自动分配。如果只需要 Snell，请取消默认预选的 Argo WS。
 3. 在“Snell v6 参数”中选择 `default`（推荐）或 `unshaped`。
 4. 在“节点 IP 类型”中选择双栈、仅 IPv4 或仅 IPv6。IPv6-only VPS 应选择“仅 IPv6”，并在源站 IPv6 项填写公网 IPv6；客户端网络必须具备 IPv6 连通性。双栈选项要求两种地址均可用。
 5. 复制网页自动生成的安装 / 同步命令，在 VPS root SSH 终端执行。
@@ -268,45 +236,14 @@ curl -fL --retry 3 --connect-timeout 10 \
 mkdir -p /opt/jiedian
 unzip -o /tmp/jiedian-main.zip -d /opt/jiedian
 cd /opt/jiedian/jiedian-main
-sha256sum -c SHA256SUMS.txt
 sh tests/run-tests.sh
 ```
 
-### 使用本次发布包 ZIP
-
-将本发布包下载到本地或 VPS 后，使用以下命令解压：
-
-```bash
-apt-get update
-apt-get install -y unzip python3 jq
-mkdir -p /opt/jiedian
-unzip -o Jiedian_HTTP01_1.5.6_NaiveProxy_Origin_IP_Fix.zip -d /opt/jiedian
-cd /opt/jiedian/Jiedian_HTTP01_1.5.6_NaiveProxy_Origin_IP_Fix
-sha256sum -c SHA256SUMS.txt
-sh tests/run-tests.sh
-```
-
-这一步是解压项目源码并运行测试，不会自动覆盖 VPS 正在运行的 `/usr/local/sbin/sb-manager`。实际安装 / 更新仍应通过网页生成的、带版本和 SHA-256 校验的命令执行。
 当前网页固定校验的管理脚本 SHA-256 以本版本 `index.html`、`release.json` 和 `scripts/update-domain-split-hotfix.sh` 中同步的值为准。若修改 `sb-manager-debian-alpine.sh`，必须同步更新这三个位置，否则网页会安全拒绝安装。
 
 ## 发布到 GitHub Pages
 
-将 ZIP 解压到本地，然后将项目文件同步到仓库 `mxw1589/jiedian` 的 `main` 分支。示例（假设 ZIP 和解压目录位于当前用户目录）：
-
-```bash
-unzip -o Jiedian_HTTP01_1.5.6_NaiveProxy_Origin_IP_Fix.zip -d /tmp/jiedian-release
-
-git clone https://github.com/mxw1589/jiedian.git /tmp/jiedian-repo
-cp -a /tmp/jiedian-release/Jiedian_HTTP01_1.5.6_NaiveProxy_Origin_IP_Fix/. /tmp/jiedian-repo/
-cd /tmp/jiedian-repo
-sha256sum -c SHA256SUMS.txt
-
-git add index.html sb-manager-debian-alpine.sh README.md CHANGELOG.md AUDIT.md docs tests SHA256SUMS.txt VERSION
-git commit -m "Release Jiedian Manager v1.5.4 Cloudflare diagnostics and WARP backend fix"
-git push origin main
-```
-
-请在 GitHub 仓库确认 Pages 的发布源是 `main` 分支根目录，并确认网页 `RAW_URL` 指向的脚本提交已上传。网页安装器会校验下载脚本的 SHA-256。
+在 GitHub 仓库确认 Pages 的发布源为 `main` 分支根目录。将管理脚本及对应的网页提交发布到 `mxw1589/jiedian` 的 `main` 分支。网页的 `RAW_URL` 应指向管理脚本的 Git 提交，且脚本内容应与网页、`release.json` 和恢复脚本的 SHA-256 一致。
 
 ## 回归测试
 
@@ -354,7 +291,7 @@ Linux VPS 推荐使用 `sb-manager warp wireproxy-install`：它通过 WGCF 生�
 - 一次可输入多个后缀。支持空格、逗号、分号、制表符或换行分隔；支持 `*.example.com` / `.example.com` 写法并自动规范化为 `example.com`。输入会转小写、去重；批次中只要有一个后缀格式无效，整批都会拒绝，不会部分写入。
 - UDP / QUIC、常规 DNS（53 端口）以及未匹配域名继续走原有 direct 路径。WARP Local Proxy 的 SOCKS5 转发在本项目中只承载 TCP，不会把 UDP 强行塞入不支持的代理链路。
 - sing-box 显式设置 `route.final: direct`，作为未匹配流量的兜底。
-- 重新生成配置时，如果本地 WARP SOCKS5 健康检查失败，会跳过 WARP 出站和路由规则，让所有流量恢复 direct；不会把流量送进失效代理。
+- 启用分流或在分流已启用时添加后缀，如果本地 WARP SOCKS5 健康检查失败，会保留原分流状态和 sing-box 配置。协议安装等其他配置重建遇到健康检查失败时会使用 direct 出站。
 - WARP 模式、MASQUE 或代理端口无法确认时，脚本绝不继续执行 `warp-cli connect`，避免意外启用全局 WARP 隧道并接管 VPS 默认路由。
 
 ```sh
@@ -395,13 +332,12 @@ sb-manager domain clear
 
 ### 更新已有 VPS（不重装协议）
 
-先把本 ZIP 中以下文件同步到 GitHub `main`：
+以下文件随项目发布到 GitHub `main`：
 
 - `index.html`
 - `sb-manager-debian-alpine.sh`
 - `scripts/update-domain-split-hotfix.sh`
 - `release.json`（命令行 `sb-manager update` 使用的版本与 SHA-256 清单）
-- `THIRD_PARTY_NOTICES.md`
 
 然后在 VPS root 终端执行：
 
@@ -471,7 +407,7 @@ sb-manager tcp-tune restore
 
 
 
-## 命令行版本检查与更新（1.5.3）
+## 命令行版本检查与更新
 
 ```sh
 # 显示当前管理器版本
@@ -482,9 +418,13 @@ sb-manager update --check
 
 # 下载、SHA-256 校验、Shell 语法检查、备份并原子更新管理器
 sb-manager update
+
+# 检查或升级当前 VPS 的 sing-box 内核
+sb-manager core update --check
+sb-manager core update
 ```
 
-首次使用命令行更新前，必须先把本 ZIP 中的 `sb-manager-debian-alpine.sh`、`release.json`、`index.html` 和 `scripts/update-domain-split-hotfix.sh` 发布到 GitHub `main`。更新命令只替换 `/usr/local/sbin/sb-manager`，不会重建 sing-box 配置或修改节点端口、UUID、证书、WARP 域名列表。旧版备份保存在 `/usr/local/sbin/sb-manager.backup.*`。
+管理器继续从原项目 GitHub 地址读取 `release.json`，旧版备份保存在 `/usr/local/sbin/sb-manager.backup.*`。内核升级从 SagerNet 官方稳定发布下载，沿用当前节点端口、凭据、证书和分流配置。
 
 ## 管理器锁诊断（1.5.3 lock / WARP update）
 

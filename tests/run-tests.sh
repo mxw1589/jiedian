@@ -60,6 +60,7 @@ python3 "$ROOT/tests/test_cron_management.py"
 python3 "$ROOT/tests/test_manager_lock.py"
 python3 "$ROOT/tests/test_service_manager.py"
 python3 "$ROOT/tests/test_web_installer_integrity.py"
+python3 "$ROOT/tests/test_argo_tunnel.py"
 
 python3 "$ROOT/tests/test_warp_routing.py"
 python3 "$ROOT/tests/test_domain_suffix_batch.py"
@@ -67,6 +68,7 @@ python3 "$ROOT/tests/test_domain_split_updater.py"
 python3 "$ROOT/tests/test_tcp_tune.py"
 
 python3 "$ROOT/tests/test_manager_update.py"
+python3 "$ROOT/tests/test_core_update.py"
 
 python3 "$ROOT/tests/test_wireproxy_backend.py"
 

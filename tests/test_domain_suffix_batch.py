@@ -115,8 +115,12 @@ need_root() { :; }
 warn() { printf 'WARN: %s\\n' "$*" >&2; }
 msg() { printf 'MSG: %s\\n' "$*"; }
 err() { printf 'ERR: %s\\n' "$*" >&2; exit 1; }
+install() { err 'domain commands must preserve sing-box directory permissions'; }
 warp_proxy_healthcheck() { return 0; }
 build_config() {
+  if [ "${FAIL_WARP_REBUILD:-0}" = 1 ] && [ "${1:-}" = require-warp ]; then
+    return 1
+  fi
   if [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE")" = true ] &&
      [ "$(jq -r '.domain_suffixes | length' "$WARP_STATE_FILE")" -gt 0 ]; then
     printf '%s\\n' '{"outbounds":[{"tag":"direct"},{"tag":"warp-proxy"}],"route":{"rules":[{"network":["tcp"],"action":"sniff"},{"network":["tcp"],"action":"route","outbound":"warp-proxy"}]}}' > "$CONFIG_FILE"
@@ -138,6 +142,10 @@ grep -Fx "google.com" "$APP_DIR/list.txt" >/dev/null
 jq '.enabled=true' "$WARP_STATE_FILE" > "$WARP_STATE_FILE.tmp"
 mv "$WARP_STATE_FILE.tmp" "$WARP_STATE_FILE"
 domain_suffix_command add github.com another.net
+jq -e '.domain_suffixes == ["another.net","example.com","github.com","google.com","youtube.com"] and .enabled == true' "$WARP_STATE_FILE" >/dev/null
+cp "$CONFIG_FILE" "$CONFIG_FILE.before"
+if FAIL_WARP_REBUILD=1 domain_suffix_command add unavailable.com; then exit 1; fi
+cmp "$CONFIG_FILE" "$CONFIG_FILE.before"
 jq -e '.domain_suffixes == ["another.net","example.com","github.com","google.com","youtube.com"] and .enabled == true' "$WARP_STATE_FILE" >/dev/null
 domain_suffix_command add "*.Example.com"
 jq -e '.domain_suffixes == ["another.net","example.com","github.com","google.com","youtube.com"] and .enabled == true' "$WARP_STATE_FILE" >/dev/null

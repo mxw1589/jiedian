@@ -26,14 +26,14 @@ assert ids_arr
 for ref in re.findall(r'"([^"]+)"', ids_arr.group(1)):
     assert ref in ids, f"event binding references missing DOM id: {ref}"
 
-assert 'v1.5.4' in html and 'PROJECT_VERSION=1.5.6' in shell
-assert '<meta name="application-version" content="1.5.6">' in html
-assert '<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.6</strong>' in html
+assert 'v1.5.4' in html and 'PROJECT_VERSION=1.5.7' in shell
+assert '<meta name="application-version" content="1.5.7">' in html
+assert '<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.7</strong>' in html
 assert html.index('<div class="version-banner">') < html.index('<div class="wrap">')
 assert 'schema:11' in html
 assert 'WEB_CERT_ROLLBACK=1' in shell and 'WEB_SERVICE_MANAGER_DETECT=1' in shell and 'WEB_SECURE_TMPFILES=1' in shell
 assert "require_marker 'WEB_CERT_ROLLBACK=1'" in html
-assert 'EXPECTED_VERSION=\"1.5.6\"' in html
+assert 'EXPECTED_VERSION=\"1.5.7\"' in html
 assert 'EXPECTED_SHA256=\"' in html
 assert 'sh -n \"$SH\"' in html and 'sha256sum \"$SH\"' in html
 assert 'MANAGER_BACKUP=\"$MANAGER_DIR/.sb-manager.backup.$$\"' in html
@@ -61,7 +61,7 @@ assert "(.schema == 5 or .schema == 6 or .schema == 7 or .schema == 8 or .schema
 assert ".node_prefix // .node_label // \"\"" in shell
 assert 'tag="${NODE_PREFIX}-${family_lc}-${address}"' in shell
 assert 'ss://%s@%s:%s#%s' in shell
-assert "openssl base64 -A | tr '+/' '-_' | tr -d '='" in shell
+assert '[$method, $password] | map(@uri) | join(":")' in shell
 assert 'WEB_SNELL_V6=1' in shell
 assert 'version:6,psk:$snell_v6_psk,mode:$snell_v6_mode' in shell
 assert 'version_supports_snell_v6' in shell and '1.14.0' in shell
@@ -74,7 +74,7 @@ assert 'install_acme_cert_pair' in shell
 assert 'detect_service_manager' in shell and 'systemd_run_dir=/run/systemd/system' in shell and 'openrc_run_dir=/run/openrc' in shell
 assert 'STATE=${SB_MANAGER_STATE_FILE:-/etc/sing-box/manager.json}' in shell
 assert 'cert_pub=$(openssl x509 -in "$cert" -pubkey -noout 2>/dev/null)' in shell
-assert 'PROJECT_VERSION=1.5.6' in shell
+assert 'PROJECT_VERSION=1.5.7' in shell
 assert 'Object.prototype.hasOwnProperty.call(historyFields,id)' in html
 assert 'setTimeout(()=>URL.revokeObjectURL(url),1000)' in html
 assert 'WEB_INSTALL_INTEGRITY=1' in shell and 'WEB_CRON_OWNERSHIP=1' in shell

@@ -61,6 +61,7 @@ print("PASS: explicit IPv4 / IPv6 node filtering; domain endpoints remain domain
 
 # Verify required address families and independent auto-detection.
 RESOLVE = extract("resolve_install_addresses", "resolve_install_domains")
+NAIVE_RESOLVE = extract("naive_client_server_address", "write_naive_client_profile")
 base_lines = [
     "#!/bin/sh", "set -eu",
     "err() { printf '%s\\n' \"$*\" >&2; exit 1; }",
@@ -74,17 +75,18 @@ base_lines = [
 base = "\n".join(base_lines) + "\n"
 with tempfile.TemporaryDirectory(prefix="jiedian-node-family-validation-") as td:
     harness = Path(td) / "resolve.sh"
-    def run_resolve(mode, v4="", v6="", detect4="", detect6=""):
+    def run_resolve(mode, v4="", v6="", detect4="", detect6="", naive_only=False):
         vars_text = "\n".join([
             "NEED_ORIGIN=1", f'NODE_IP_MODE="{mode}"',
             f'ORIGIN_ADDR="{v4}"', f'ORIGIN_IPV6="{v6}"',
-            "ENABLE_ANYTLS=1", "ENABLE_VLESS_REALITY=0",
+            f"ENABLE_ANYTLS={int(not naive_only)}", "ENABLE_VLESS_REALITY=0",
+            f"ENABLE_NAIVE={int(naive_only)}",
             "ENABLE_ANYTLS_REALITY=0", "ENABLE_SS2022=0",
             "ENABLE_SNELL_V6=0", "ENABLE_WS_TLS=0", "ENABLE_WS_ARGO=0",
             'WS_SERVER=""', 'ARGO_SERVER=""',
             f'DETECT_V4="{detect4}"', f'DETECT_V6="{detect6}"',
         ])
-        harness.write_text(base + vars_text + "\n" + RESOLVE + "\nresolve_install_addresses\n", encoding="utf-8")
+        harness.write_bytes((base + vars_text + "\n" + NAIVE_RESOLVE + "\n" + RESOLVE + "\nresolve_install_addresses\n").encode())
         return subprocess.run(["sh", str(harness)], text=True, capture_output=True)
     result = run_resolve("dual", "198.51.100.10", "2001:db8::10")
     assert result.returncode == 0, (result.stdout, result.stderr)
@@ -95,6 +97,10 @@ with tempfile.TemporaryDirectory(prefix="jiedian-node-family-validation-") as td
     assert run_resolve("ipv6", "198.51.100.10", "").returncode != 0
     auto = run_resolve("dual", "", "", "198.51.100.10", "2001:db8::10")
     assert auto.returncode == 0, auto.stderr
+    assert run_resolve("ipv4", "proxy.example.test", "2001:db8::10", naive_only=True).returncode != 0
+    assert run_resolve("ipv6", "198.51.100.10", naive_only=True).returncode != 0
+    assert run_resolve("ipv4", detect4="198.51.100.10", naive_only=True).returncode == 0
+    assert run_resolve("dual", "proxy.example.test", "2001:db8::10", naive_only=True).returncode == 0
 print("PASS: dual / IPv4-only / IPv6-only address validation and independent detection")
 
 def profile_functions(kind):
