@@ -2,7 +2,7 @@
 """Exercise real HTTPS requests and all three wire formats with synthetic nodes."""
 
 import base64
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from ipaddress import ip_address
 import json
@@ -11,8 +11,11 @@ import os
 import runpy
 import ssl
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlsplit
 from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
@@ -98,6 +101,8 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
         origin = f"{base}/sub/{token}"
         opener = build_opener(ProxyHandler({}), HTTPSHandler(context=ssl.create_default_context(cafile=str(cert))))
         try:
+            SUB["wait_for_https"](SimpleNamespace(cert=cert, ip=ip_address("127.0.0.1"),
+                                                  listen=None, port=server.server_port), token)
             assert_status(opener, f"{base}/sub/{'X' * 43}/v2rayn.txt", 404)
             assert_status(opener, f"{origin}/manager.json", 404)
             with opener.open(Request(f"{origin}/sing-box.json", method="HEAD"), timeout=5) as head:
@@ -134,4 +139,74 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             server.shutdown()
             thread.join(timeout=5)
 
-print("PASS: authenticated HTTPS IP subscriptions, client formats, TLS IP SAN, and live state refresh")
+    state_file.write_text(json.dumps(STATE), encoding="utf-8")
+    scope = SUB["main"].__globals__
+    real_run = subprocess.run
+    simulated_os = Mock(wraps=os, name="simulated-linux")
+    simulated_os.name = "posix"
+    simulated_os.geteuid = lambda: 0
+    fcntl = SimpleNamespace(flock=Mock(), LOCK_EX=2)
+    for manager, service_id, enable, service_command in (
+        ("systemctl", "sb-manager-subscription.service", ["systemctl", "enable", "sb-manager-subscription"],
+         lambda action: ["systemctl", action, "sb-manager-subscription"]),
+        ("rc-service", "sb-manager-subscription", ["rc-update", "add", "sb-manager-subscription", "default"],
+         lambda action: ["rc-service", "sb-manager-subscription", action]),
+    ):
+        commands = []
+        unit = work / service_id
+        installed_script = work / f"installed {manager}"
+        config = work / f"{manager}.json"
+        active = False
+
+        def fake_run(command, **kwargs):
+            if command[0] == "openssl":
+                return real_run(command, **kwargs)
+            commands.append(command)
+            if command == service_command("is-active" if manager == "systemctl" else "status"):
+                return subprocess.CompletedProcess(command, 0 if active else 3)
+            return subprocess.CompletedProcess(command, 0)
+
+        backend = (unit, 0o755, "test unit\n", [manager], enable)
+        health = Mock()
+        with patch.dict(scope, {"APP_DIR": work, "SERVICE_CONFIG": config, "SERVICE_EXEC": installed_script,
+                                "os": simulated_os, "service_files": lambda: backend, "wait_for_https": health,
+                                "create_token": lambda _: token}), \
+             patch.dict(sys.modules, {"fcntl": fcntl}), patch.object(subprocess, "run", side_effect=fake_run):
+            args = ["install", "--ip", "127.0.0.1", "--public-port", "18443", "--cert", str(cert),
+                    "--key", str(key), "--state", str(state_file), "--token-file", str(token_file)]
+            with redirect_stdout(StringIO()) as installed:
+                SUB["main"](args)
+            with patch.dict(scope, {"os": os}), redirect_stdout(StringIO()) as displayed:
+                SUB["main"](["urls"])
+            assert installed.getvalue() == displayed.getvalue()
+            assert len(displayed.getvalue().splitlines()) == 3
+            assert all(urlsplit(line.split()[-1]).netloc == "127.0.0.1:18443"
+                       for line in displayed.getvalue().splitlines())
+            source = (ROOT / "scripts/sb-subscription.py").read_bytes()
+            assert installed_script.read_bytes() == source.replace(b"\r\n", b"\n")
+            assert unit.read_text(encoding="utf-8") == "test unit\n"
+            assert service_command("start") in commands and commands[-1] == enable
+            health.assert_called_once()
+            assert health.call_args[0][1] == token
+
+            with patch.dict(scope, {"SubscriptionServer": MagicMock()}), redirect_stdout(StringIO()) as log:
+                SUB["main"](["run-service"])
+            assert not log.getvalue()
+
+            active = True
+            original = config.read_bytes()
+            health.side_effect = OSError("simulated bind failure")
+            commands.clear()
+            with redirect_stdout(StringIO()) as failed, redirect_stderr(StringIO()) as diagnostics:
+                try:
+                    SUB["main"](args + ["--port", "19443"])
+                except SystemExit as error:
+                    assert error.code == 1
+                else:
+                    raise AssertionError("Expected failed managed reconfiguration")
+            assert not failed.getvalue() and config.read_bytes() == original
+            assert "simulated bind failure" in diagnostics.getvalue()
+            assert service_command("restart") in commands and service_command("stop") in commands
+            assert commands[-1] == service_command("start") and enable not in commands
+
+print("PASS: authenticated HTTPS IP subscriptions, client formats, live state refresh, service install and rollback")

@@ -109,16 +109,15 @@ NaiveProxy 使用源站数值型 IP 作为 `server`，并将证书域名保留�
 
 订阅服务从 VPS 的 `/etc/sing-box/manager.json` 读取已安装节点。三个客户端使用同一个 VPS IP 和不同的订阅路径。每次拉取都会读取当前状态，包括端口、凭据和协议开关。节点的连接地址、证书 SNI 和 WebSocket Host 沿用管理器设置。
 
-在已部署节点的 VPS 上准备 Python 3、OpenSSL 和包含对外 IPv4 或 IPv6 的可信 IP 证书。把仓库里的 [sb-subscription.py](scripts/sb-subscription.py) 放到 VPS，以下示例在项目目录以 root 运行。把示例 IP 和 PEM 路径替换成实际值。
+在已部署节点的 VPS 上准备 Python 3.8+、OpenSSL 和包含对外 IPv4 或 IPv6 的可信 IP 证书。把仓库里的 [sb-subscription.py](scripts/sb-subscription.py) 放到 VPS。用 root 在项目目录执行以下命令，并将示例 IP 和 PEM 路径换成实际值。
 
 ```sh
-install -m 0755 scripts/sb-subscription.py /usr/local/sbin/sb-subscription
-sb-subscription serve --ip 203.0.113.10 --port 8443 \
+python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
   --cert /etc/letsencrypt/live/203.0.113.10/fullchain.pem \
   --key /etc/letsencrypt/live/203.0.113.10/privkey.pem
 ```
 
-服务启动后会打印三条 URL，并显示对应的客户端。请让客户端能访问该 TCP 端口。NAT VPS 可用 `--public-port` 指定公网映射端口。IPv6 链接会自动带上方括号。
+安装命令通过 systemd 或 OpenRC 启动订阅服务并设为开机启动。服务通过本机 HTTPS 检查后，终端会打印三条可复制的 URL。以后执行 `sb-subscription urls` 可再次查看相同地址。请确保客户端能访问订阅的 TCP 端口。NAT VPS 可用 `--public-port` 指定公网映射端口。IPv6 链接会自动带上方括号。
 
 | 客户端 | 订阅内容 |
 | --- | --- |
@@ -128,9 +127,11 @@ sb-subscription serve --ip 203.0.113.10 --port 8443 \
 
 当 VPS 没有安装某个客户端兼容的协议时，对应订阅会返回错误。
 
-订阅链接含随机访问令牌，响应含节点凭据。仅在自己的客户端使用链接。服务启动时创建权限为 `0600` 的 `/etc/sing-box/subscription.token`。可用相同的 IP 和端口参数运行 `sb-subscription urls --ip 203.0.113.10 --port 8443` 重新查看链接。
+订阅链接含随机访问令牌，响应含节点凭据。仅在自己的客户端使用链接。令牌保存于权限为 `0600` 的 `/etc/sing-box/subscription.token`，重复安装会沿用已有令牌。
 
-服务可由 systemd 或 OpenRC 托管。托管时在 `serve` 后加 `--quiet`，避免把链接写入服务日志。证书续期后重启订阅服务以加载新证书。可以用 Certbot 申请和续期 Let's Encrypt 的短期 IP 证书。[Let's Encrypt IP 证书说明](https://letsencrypt.org/2026/03/11/shorter-certs-certbot)
+证书续期后执行 `systemctl restart sb-manager-subscription`（systemd）或 `rc-service sb-manager-subscription restart`（OpenRC），也可将对应命令用于 Certbot 的续期部署钩子。可以用 Certbot 申请和续期 Let's Encrypt 的短期 IP 证书。[Let's Encrypt IP 证书说明](https://letsencrypt.org/2026/03/11/shorter-certs-certbot)
+
+手动部署仍可用 `python3 scripts/sb-subscription.py serve` 加同样的 IP、端口与证书参数启动，或用 `urls --ip` 加相同的 IP 和端口参数查看链接。服务管理器调用手动模式时，在 `serve` 后加 `--quiet`，避免写入带令牌的链接。
 
 ### WARP 域名分流与 CLI 更新
 

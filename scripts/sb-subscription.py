@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+from http.client import HTTPException, HTTPResponse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
 import json
@@ -10,19 +11,29 @@ import os
 from pathlib import Path
 import re
 import secrets
+from shutil import which
 import socket
 import ssl
+from stat import S_IMODE
 import subprocess
+import sys
+from tempfile import NamedTemporaryFile
 from threading import BoundedSemaphore
+from time import monotonic, sleep
 from urllib.parse import quote, urlencode
 
 
 APP_DIR = Path("/etc/sing-box")
+SERVICE_CONFIG = APP_DIR / "subscription.json"
+SERVICE_NAME = "sb-manager-subscription"
+SERVICE_EXEC = Path("/usr/local/sbin/sb-subscription")
+SERVICE_FIELDS = ("ip", "port", "public_port", "listen", "state", "token_file", "cert", "key")
 QUICK_DIR = Path("/run/cloudflared-sb-tunnel")
 SS2022_METHOD = "2022-blake3-aes-128-gcm"
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 SUB_PATH = re.compile(r"/sub/([A-Za-z0-9_-]{43})/([a-z0-9.\-]+)")
 HOST_PATTERN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
+NO_COMPATIBLE_NODES = "No installed nodes compatible with this client"
 
 
 def address_ip(host):
@@ -293,7 +304,7 @@ class SubscriptionHandler(BaseHTTPRequestHandler):
             self.send_error(503, "Installed state unavailable")
             return
         if not body:
-            self.send_error(503, "No installed nodes compatible with this client")
+            self.send_error(503, NO_COMPATIBLE_NODES)
             return
         self.send_response(200)
         self.send_header("Content-Type", content_type)
@@ -366,10 +377,156 @@ def listen_port(value):
     return port
 
 
-def main():
+def listen_address(args):
+    if args.listen is not None:
+        return str(args.listen)
+    return "::" if args.ip.version == 6 else "0.0.0.0"
+
+
+def service_files():
+    if which("systemctl") and Path("/run/systemd/system").is_dir():
+        return Path(f"/etc/systemd/system/{SERVICE_NAME}.service"), 0o644, f"""[Unit]
+Description=Jiedian HTTPS subscriptions
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart={SERVICE_EXEC} run-service
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+""", ["systemctl"], ["systemctl", "enable", SERVICE_NAME]
+    if which("rc-service") and which("rc-update") and Path("/run/openrc").is_dir():
+        return Path(f"/etc/init.d/{SERVICE_NAME}"), 0o755, f"""#!/sbin/openrc-run
+description="Jiedian HTTPS subscriptions"
+command="{SERVICE_EXEC}"
+command_args="run-service"
+supervisor="supervise-daemon"
+respawn_delay=2
+
+depend() {{
+    need net
+}}
+""", ["rc-service"], ["rc-update", "add", SERVICE_NAME, "default"]
+    raise ValueError("常驻安装需要运行中的 systemd 或 OpenRC。")
+
+
+def replace_file(path, data, mode):
+    with NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
+        candidate = Path(temporary.name)
+    try:
+        candidate.chmod(mode)
+        candidate.write_bytes(data)
+        candidate.replace(path)
+    finally:
+        candidate.unlink(missing_ok=True)
+
+
+def wait_for_https(args, token):
+    context = ssl.create_default_context()
+    context.load_verify_locations(cafile=str(args.cert))
+    address = listen_address(args)
+    host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(address, address)
+    request = (f"HEAD /sub/{token}/sing-box.json HTTP/1.1\r\n"
+               f"Host: {uri_host(str(args.ip))}\r\nConnection: close\r\n\r\n").encode("ascii")
+    deadline = monotonic() + 10
+    while True:
+        try:
+            with socket.create_connection((host, args.port), timeout=1) as connection:
+                with context.wrap_socket(connection, server_hostname=str(args.ip)) as secure:
+                    secure.sendall(request)
+                    with HTTPResponse(secure, method="HEAD") as response:
+                        response.begin()
+                        if response.status == 200 or (response.status, response.reason) == (503, NO_COMPATIBLE_NODES):
+                            return
+                        raise OSError(f"服务返回 HTTP {response.status}。")
+        except ssl.SSLCertVerificationError:
+            raise
+        except (OSError, HTTPException) as error:
+            if monotonic() >= deadline:
+                raise OSError(f"订阅服务未在 {uri_host(host)}:{args.port} 就绪。") from error
+            sleep(0.2)
+
+
+def install_service(args):
+    if os.name != "posix" or os.geteuid() != 0:
+        raise ValueError("请在 VPS 上以 root 运行 install。")
+    import fcntl
+
+    unit, unit_mode, contents, manager, enable = service_files()
+    systemd = manager == ["systemctl"]
+
+    def service(action, check=True, quiet=False):
+        arguments = [action, SERVICE_NAME] if systemd else [SERVICE_NAME, action]
+        output = subprocess.DEVNULL if quiet else None
+        return subprocess.run(manager + arguments, check=check, stdout=output, stderr=output)
+
+    def reload_units():
+        if systemd:
+            subprocess.run(["systemctl", "daemon-reload"], check=True)
+
+    config = {}
+    for field in SERVICE_FIELDS:
+        value = getattr(args, field)
+        if isinstance(value, Path):
+            value = str(value.absolute())
+        if value is not None:
+            config[field] = str(value)
+
+    with (APP_DIR / "subscription.install.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        read_state(args.state)
+        tls_context(args.cert, args.key, args.ip)
+        token = create_token(args.token_file)
+        active = service("is-active" if systemd else "status", check=False, quiet=True).returncode == 0
+        files = (
+            (SERVICE_EXEC, Path(__file__).read_bytes().replace(b"\r\n", b"\n"), 0o700),
+            (SERVICE_CONFIG, json.dumps(config).encode("utf-8") + b"\n", 0o600),
+            (unit, contents.encode("utf-8"), unit_mode),
+        )
+        originals = []
+        start_attempted = False
+        try:
+            for path, data, mode in files:
+                try:
+                    original = (path, path.read_bytes(), S_IMODE(path.stat().st_mode))
+                except FileNotFoundError:
+                    original = (path, None, None)
+                if original[1:] != (data, mode):
+                    replace_file(path, data, mode)
+                    originals.append(original)
+            reload_units()
+            start_attempted = True
+            service("restart" if active else "start")
+            wait_for_https(args, token)
+            subprocess.run(enable, check=True)
+        except (OSError, subprocess.CalledProcessError, KeyboardInterrupt):
+            if start_attempted:
+                service("stop", check=False, quiet=True)
+            for path, previous, mode in reversed(originals):
+                if previous is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    replace_file(path, previous, mode)
+            reload_units()
+            if active and start_attempted:
+                service("start")
+            raise
+    return token
+
+
+def configured_args(arguments):
+    config = read_state(SERVICE_CONFIG)
+    defaults = [f"--{field.replace('_', '-')}={config[field]}" for field in SERVICE_FIELDS if field in config]
+    return defaults + arguments
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description="通过 VPS IP 提供 Clash/Mihomo、sing-box 和 v2rayN 订阅。")
-    parser.add_argument("action", choices=("serve", "urls"))
-    parser.add_argument("--ip", type=ip_address, required=True, help="客户端访问的 VPS IPv4 或 IPv6")
+    parser.add_argument("action", choices=("install", "serve", "urls", "run-service"))
+    parser.add_argument("--ip", type=ip_address, help="客户端访问的 VPS IPv4 或 IPv6")
     parser.add_argument("--port", type=listen_port, default=8443, help="HTTPS 监听端口")
     parser.add_argument("--public-port", type=listen_port, help="NAT 公网端口，与监听端口相同时可省略")
     parser.add_argument("--listen", type=ip_address, help="监听 IP，默认监听所选地址族的所有接口")
@@ -378,25 +535,37 @@ def main():
     parser.add_argument("--cert", type=Path, help="包含该 IP 的证书链 PEM")
     parser.add_argument("--key", type=Path, help="证书私钥 PEM")
     parser.add_argument("--quiet", action="store_true", help="启动时不打印带令牌的订阅链接")
-    args = parser.parse_args()
-    if args.ip.is_unspecified or args.ip.is_multicast or getattr(args.ip, "scope_id", None):
-        parser.error("--ip 必须是客户端可连接的 IP。")
-    port = args.public_port or args.port
+    argv = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(argv)
     try:
+        if args.action == "run-service" or (args.action == "urls" and args.ip is None):
+            if not SERVICE_CONFIG.is_file():
+                parser.error("尚未安装常驻订阅服务。请先运行 install；手动部署可用 urls --ip 查看链接。")
+            args = parser.parse_args(configured_args(argv))
+        if not args.ip or args.ip.is_unspecified or args.ip.is_multicast or "%" in str(args.ip):
+            parser.error("--ip 必须是客户端可连接的 IP。")
+        if args.listen is not None and args.listen.version != args.ip.version:
+            parser.error("--listen 和 --ip 必须使用相同的地址族。")
+        port = args.public_port or args.port
         if args.action == "urls":
             print_urls(args.ip, port, read_token(args.token_file))
             return
         if not args.cert or not args.key:
-            parser.error("serve 需要 --cert 和 --key。")
+            parser.error(f"{args.action} 需要 --cert 和 --key。")
+        if args.action == "install":
+            token = install_service(args)
+            print_urls(args.ip, port, token)
+            return
         read_state(args.state)
         context = tls_context(args.cert, args.key, args.ip)
-        listen = str(args.listen) if args.listen else ("::" if args.ip.version == 6 else "0.0.0.0")
         token = create_token(args.token_file)
-        with SubscriptionServer((listen, args.port), args.state, token, context) as server:
-            if not args.quiet:
+        with SubscriptionServer((listen_address(args), args.port), args.state, token, context) as server:
+            if args.action == "serve" and not args.quiet:
                 print_urls(args.ip, port, token)
             server.serve_forever()
     except KeyboardInterrupt:
+        if args.action == "install":
+            parser.exit(130, "订阅服务安装已中断。\n")
         return
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"订阅服务错误：{error}\n")
