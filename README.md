@@ -105,6 +105,33 @@ NaiveProxy 使用源站数值型 IP 作为 `server`，并将证书域名保留�
 
 网页配置升级到 Schema 11；后端继续兼容 Schema 5–10。旧协议保留 / 替换按钮仍默认选择“保留以前的协议”。
 
+### VPS IP 订阅
+
+订阅服务从 VPS 的 `/etc/sing-box/manager.json` 读取已安装节点。三个客户端使用同一个 VPS IP 和不同的订阅路径。每次拉取都会读取当前状态，包括端口、凭据和协议开关。节点的连接地址、证书 SNI 和 WebSocket Host 沿用管理器设置。
+
+在已部署节点的 VPS 上准备 Python 3、OpenSSL 和包含对外 IPv4 或 IPv6 的可信 IP 证书。把仓库里的 [sb-subscription.py](scripts/sb-subscription.py) 放到 VPS，以下示例在项目目录以 root 运行。把示例 IP 和 PEM 路径替换成实际值。
+
+```sh
+install -m 0755 scripts/sb-subscription.py /usr/local/sbin/sb-subscription
+sb-subscription serve --ip 203.0.113.10 --port 8443 \
+  --cert /etc/letsencrypt/live/203.0.113.10/fullchain.pem \
+  --key /etc/letsencrypt/live/203.0.113.10/privkey.pem
+```
+
+服务启动后会打印三条 URL，并显示对应的客户端。请让客户端能访问该 TCP 端口。NAT VPS 可用 `--public-port` 指定公网映射端口。IPv6 链接会自动带上方括号。
+
+| 客户端 | 订阅内容 |
+| --- | --- |
+| Clash / Mihomo | 导入远程 YAML。包含 VLESS、AnyTLS、Shadowsocks 2022 和受内核支持的 Snell v6。 |
+| sing-box | 添加远程 JSON 配置。包含已安装的八种协议，NaiveProxy 和 Snell v6 需要支持相应协议的客户端内核。 |
+| v2rayN | 添加订阅并更新。包含 VLESS、AnyTLS 和 Shadowsocks 2022 分享链接。AnyTLS 需使用支持它的客户端和内核。 |
+
+当 VPS 没有安装某个客户端兼容的协议时，对应订阅会返回错误。
+
+订阅链接含随机访问令牌，响应含节点凭据。仅在自己的客户端使用链接。服务启动时创建权限为 `0600` 的 `/etc/sing-box/subscription.token`。可用相同的 IP 和端口参数运行 `sb-subscription urls --ip 203.0.113.10 --port 8443` 重新查看链接。
+
+服务可由 systemd 或 OpenRC 托管。托管时在 `serve` 后加 `--quiet`，避免把链接写入服务日志。证书续期后重启订阅服务以加载新证书。可以用 Certbot 申请和续期 Let's Encrypt 的短期 IP 证书。[Let's Encrypt IP 证书说明](https://letsencrypt.org/2026/03/11/shorter-certs-certbot)
+
 ### WARP 域名分流与 CLI 更新
 
 - `sb-manager warp wireproxy-install` 使用 WGCF + WireProxy 为 Linux VPS 建立用户态 WARP WireGuard/SOCKS5 后端，不创建 wg0、不替换系统默认路由。

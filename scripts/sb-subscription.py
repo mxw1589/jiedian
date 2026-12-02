@@ -1,0 +1,406 @@
+#!/usr/bin/env python3
+"""Serve private client subscriptions from sb-manager's installed state."""
+
+import argparse
+import base64
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import ip_address
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import ssl
+import subprocess
+from threading import BoundedSemaphore
+from urllib.parse import quote, urlencode
+
+
+APP_DIR = Path("/etc/sing-box")
+QUICK_DIR = Path("/run/cloudflared-sb-tunnel")
+SS2022_METHOD = "2022-blake3-aes-128-gcm"
+TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
+SUB_PATH = re.compile(r"/sub/([A-Za-z0-9_-]{43})/([a-z0-9.\-]+)")
+HOST_PATTERN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
+
+
+def address_ip(host):
+    try:
+        return ip_address(host)
+    except ValueError:
+        return None
+
+
+def uri_host(host):
+    return f"[{host}]" if ":" in host else host
+
+
+def allowed_host(host, ip_mode):
+    if not isinstance(host, str) or not host:
+        return False
+    address = address_ip(host)
+    if address is not None:
+        return "%" not in host and ip_mode != ("ipv6" if address.version == 4 else "ipv4")
+    return HOST_PATTERN.fullmatch(host) is not None
+
+
+def read_state(path):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("manager.json 应为 JSON 对象。")
+    return data
+
+
+def quick_hostname(port):
+    try:
+        pid = (QUICK_DIR / "quick.pid").read_text(encoding="ascii").strip()
+        if not re.fullmatch(r"[1-9][0-9]*", pid):
+            return ""
+        command = (Path("/proc") / pid / "cmdline").read_bytes().split(b"\0")
+        if f"http://127.0.0.1:{port}".encode("ascii") not in command:
+            return ""
+        host = ""
+        with (QUICK_DIR / "quick.log").open(encoding="utf-8", errors="replace") as log:
+            for line in log:
+                if not host:
+                    match = re.search(r'https://([a-z0-9-]+\.trycloudflare\.com)(?=[\s|"]|$)', line)
+                    if match:
+                        host = match[1]
+                if host and "Registered tunnel connection" in line:
+                    return host
+    except (OSError, UnicodeError):
+        pass
+    return ""
+
+
+def tls_settings(sni, public_key="", short_id=""):
+    settings = {"enabled": True, "server_name": sni}
+    if public_key:
+        settings["utls"] = {"enabled": True, "fingerprint": "chrome"}
+        settings["reality"] = {"enabled": True, "public_key": public_key, "short_id": short_id}
+    return settings
+
+
+def installed_nodes(state):
+    prefix = state.get("node_prefix") or state.get("node_label") or ""
+    ip_mode = state.get("node_ip_mode", "dual")
+    origin = state.get("origin_addr")
+    origin6 = state.get("origin_ipv6")
+    origins = [host for host in dict.fromkeys((origin, origin6)) if allowed_host(host, ip_mode)]
+    snell_origins = {"ipv4": [origin], "ipv6": [origin6]}.get(ip_mode, origins)
+    tls_domain = state.get("tls_domain")
+    reality_sni = state.get("reality_sni") or "www.bing.com"
+    nodes = []
+
+    def add(label, protocol, host, port, **settings):
+        if not allowed_host(host, ip_mode) or type(port) is not int or not 1 <= port <= 65535:
+            return
+        address = address_ip(host)
+        family = f"ipv{address.version}" if address else "domain"
+        tag = "-".join(part for part in (prefix, family, host, label) if part)
+        nodes.append({"type": protocol, "tag": tag, "server": host, "server_port": port, **settings})
+
+    def add_ws(label, host, port, uuid, path, sni, ws_host):
+        if uuid and path and sni and ws_host:
+            add(label, "vless", host, port, uuid=uuid, tls=tls_settings(sni),
+                transport={"type": "ws", "path": path, "headers": {"Host": ws_host}})
+
+    for host in origins:
+        if state.get("enabled_ss2022") and state.get("ss2022_password"):
+            add("ss2022", "shadowsocks", host, state.get("ss2022_port"),
+                method=SS2022_METHOD, password=state["ss2022_password"])
+        if state.get("enabled_anytls", True) and state.get("anytls_password") and tls_domain:
+            add("anytls", "anytls", host, state.get("anytls_port"),
+                password=state["anytls_password"], tls=tls_settings(tls_domain))
+        if state.get("enabled_vless_reality", True) and state.get("reality_uuid") and state.get("reality_public"):
+            add("vless+reality", "vless", host, state.get("reality_port"), uuid=state["reality_uuid"],
+                flow="xtls-rprx-vision",
+                tls=tls_settings(reality_sni, state["reality_public"], state.get("reality_sid") or ""))
+        if state.get("enabled_anytls_reality", True) and state.get("anyreality_password") and state.get("anyreality_public"):
+            add("anytls+reality", "anytls", host, state.get("anyreality_port"),
+                password=state["anyreality_password"],
+                tls=tls_settings(reality_sni, state["anyreality_public"], state.get("anyreality_sid") or ""))
+        if host in snell_origins and state.get("enabled_snell_v6") and state.get("snell_v6_psk"):
+            add("snell-v6", "snell", host, state.get("snell_v6_port"),
+                version=6, psk=state["snell_v6_psk"], mode=state.get("snell_v6_mode") or "default")
+
+    naive_host = next((host for host in origins if address_ip(host)), None)
+    if state.get("enabled_naive", True) and state.get("naive_username") and state.get("naive_password") and tls_domain:
+        add("naiveproxy", "naive", naive_host, state.get("naive_port"), username=state["naive_username"],
+            password=state["naive_password"], tls=tls_settings(tls_domain))
+
+    preferred = state.get("ws_server") or state.get("preferred_ip") or state.get("preferred_ipv6")
+    legacy_argo = "enabled_ws_argo" not in state and state.get("ws_mode") == "argo"
+    if legacy_argo and state.get("enabled_ws_tls", True):
+        host = state.get("argo_host")
+        add_ws("vless+ws+tls-argo", preferred or host, 443, state.get("ws_uuid"), state.get("ws_path"), host, host)
+    elif state.get("enabled_ws_tls", True):
+        add_ws("vless+ws+tls", preferred or tls_domain, state.get("ws_port"),
+               state.get("ws_uuid"), state.get("ws_path"), tls_domain, state.get("ws_host") or tls_domain)
+    if state.get("enabled_ws_argo"):
+        if state.get("argo_mode") == "quick":
+            host = server = quick_hostname(state.get("argo_port"))
+        else:
+            host = state.get("argo_host")
+            server = state.get("argo_server") or host
+        add_ws("vless+ws+tls-argo", server, 443, state.get("argo_uuid"), state.get("argo_path"), host, host)
+    return nodes
+
+
+def sing_box_config(nodes):
+    if not nodes:
+        return None
+    return {
+        "log": {"level": "warn"},
+        "dns": {"servers": [{"type": "local", "tag": "local"}], "final": "local"},
+        "inbounds": [
+            {"type": "tun", "tag": "tun-in", "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
+             "auto_route": True},
+            {"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080},
+        ],
+        "outbounds": [{"type": "selector", "tag": "proxy", "outbounds": [node["tag"] for node in nodes]},
+                      *nodes, {"type": "direct", "tag": "direct"}],
+        "route": {"rules": [{"action": "sniff"}, {"protocol": "dns", "action": "hijack-dns"}],
+                  "default_domain_resolver": "local", "auto_detect_interface": True, "final": "proxy"},
+    }
+
+
+def mihomo_proxy(node):
+    protocol = node["type"]
+    tls = node.get("tls", {})
+    reality = tls.get("reality")
+    if protocol == "naive" or (protocol == "anytls" and reality):
+        return None
+    proxy = {"name": node["tag"], "type": protocol, "server": node["server"], "port": node["server_port"],
+             "udp": True}
+    if protocol == "shadowsocks":
+        proxy.update(type="ss", cipher=node["method"], password=node["password"])
+    elif protocol == "snell":
+        proxy.update(version=node["version"], psk=node["psk"], mode=node["mode"])
+    elif protocol == "anytls":
+        proxy.update(password=node["password"], sni=tls["server_name"])
+    elif protocol == "vless":
+        proxy.update(uuid=node["uuid"], tls=True, servername=tls["server_name"])
+        if reality:
+            proxy.update(flow=node["flow"], network="tcp")
+            proxy["client-fingerprint"] = tls["utls"]["fingerprint"]
+            proxy["reality-opts"] = {"public-key": reality["public_key"], "short-id": reality["short_id"]}
+        else:
+            proxy["network"] = "ws"
+            proxy["ws-opts"] = {"path": node["transport"]["path"], "headers": node["transport"]["headers"]}
+    return proxy
+
+
+def clash_yaml(nodes):
+    proxies = [proxy for proxy in map(mihomo_proxy, nodes) if proxy]
+    if not proxies:
+        return None
+    group = {"name": "PROXY", "type": "select", "proxies": [proxy["name"] for proxy in proxies]}
+    # YAML flow mappings are JSON-compatible and preserve strings such as numeric passwords.
+    lines = ["mixed-port: 7890", "allow-lan: false", "mode: rule", "proxies:"]
+    lines.extend(f"  - {json.dumps(proxy, ensure_ascii=False)}" for proxy in proxies)
+    lines.extend(("proxy-groups:", f"  - {json.dumps(group, ensure_ascii=False)}", "rules:", "  - MATCH,PROXY"))
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def v2rayn_uri(node):
+    protocol = node["type"]
+    host_port = f'{uri_host(node["server"])}:{node["server_port"]}'
+    fragment = quote(node["tag"], safe="")
+    if protocol == "shadowsocks":
+        return f'ss://{quote(node["method"], safe="")}:{quote(node["password"], safe="")}@{host_port}#{fragment}'
+    if protocol not in ("vless", "anytls"):
+        return None
+    tls = node["tls"]
+    reality = tls.get("reality")
+    query = {"sni": tls["server_name"], "security": "tls"}
+    userinfo = node["password"] if protocol == "anytls" else node["uuid"]
+    if protocol == "vless":
+        query["encryption"] = "none"
+    if reality:
+        query.update(security="reality", type="tcp", fp=tls["utls"]["fingerprint"],
+                     pbk=reality["public_key"], sid=reality["short_id"])
+        if protocol == "vless":
+            query["flow"] = node["flow"]
+    elif protocol == "vless":
+        ws = node["transport"]
+        query.update(type="ws", host=ws["headers"]["Host"], path=ws["path"])
+    return f'{protocol}://{quote(userinfo, safe="")}@{host_port}?{urlencode(query, quote_via=quote)}#{fragment}'
+
+
+def v2rayn_subscription(nodes):
+    links = [link for link in map(v2rayn_uri, nodes) if link]
+    return base64.b64encode(("\n".join(links) + "\n").encode("utf-8")) if links else None
+
+
+def sing_box_json(nodes):
+    config = sing_box_config(nodes)
+    return (json.dumps(config, ensure_ascii=False, indent=2) + "\n").encode("utf-8") if config else None
+
+
+FORMATS = {
+    "clash.yaml": ("Clash/Mihomo", "application/yaml; charset=utf-8", clash_yaml),
+    "sing-box.json": ("sing-box", "application/json", sing_box_json),
+    "v2rayn.txt": ("v2rayN", "text/plain; charset=utf-8", v2rayn_subscription),
+}
+
+
+def read_token(path):
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        raise ValueError("订阅令牌文件必须仅对所有者可读写，请设置权限为 0600。")
+    token = path.read_text(encoding="ascii").strip()
+    if not TOKEN_PATTERN.fullmatch(token):
+        raise ValueError("订阅令牌文件格式无效。")
+    return token
+
+
+def create_token(path):
+    try:
+        return read_token(path)
+    except FileNotFoundError:
+        pass
+    token = secrets.token_urlsafe(32)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return read_token(path)
+    with os.fdopen(fd, "w", encoding="ascii") as file:
+        file.write(f"{token}\n")
+    return token
+
+
+class SubscriptionHandler(BaseHTTPRequestHandler):
+    def log_message(self, *_args):
+        # The bearer token is part of the path.
+        pass
+
+    def do_GET(self):
+        self.respond()
+
+    def do_HEAD(self):
+        self.respond(head_only=True)
+
+    def respond(self, head_only=False):
+        match = SUB_PATH.fullmatch(self.path.partition("?")[0])
+        if not match or match[2] not in FORMATS or not secrets.compare_digest(match[1], self.server.token):
+            self.send_error(404)
+            return
+        _, content_type, renderer = FORMATS[match[2]]
+        try:
+            body = renderer(installed_nodes(read_state(self.server.state_file)))
+        except (OSError, TypeError, ValueError, KeyError):
+            self.send_error(503, "Installed state unavailable")
+            return
+        if not body:
+            self.send_error(503, "No installed nodes compatible with this client")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if not head_only:
+            self.wfile.write(body)
+
+
+class SubscriptionServer(ThreadingHTTPServer):
+    def __init__(self, bind, state_file, token, context):
+        self.address_family = socket.AF_INET6 if ":" in bind[0] else socket.AF_INET
+        self.state_file = state_file
+        self.token = token
+        self.context = context
+        self.workers = BoundedSemaphore(16)
+        super().__init__(bind, SubscriptionHandler)
+
+    def get_request(self):
+        sock, peer = super().get_request()
+        sock.settimeout(5)
+        return sock, peer
+
+    def process_request(self, request, client_address):
+        if not self.workers.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.workers.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            with self.context.wrap_socket(request, server_side=True) as secure:
+                self.finish_request(secure, client_address)
+        except OSError:
+            pass
+        finally:
+            self.shutdown_request(request)
+            self.workers.release()
+
+
+def tls_context(cert, key, ip):
+    result = subprocess.run(
+        ["openssl", "x509", "-in", str(cert), "-noout", "-checkend", "0", "-ext", "subjectAltName"],
+        capture_output=True, text=True, check=True,
+    )
+    cert_ips = [address_ip(item) for item in re.findall(r"IP Address:([^,\s]+)", result.stdout)]
+    if ip not in cert_ips:
+        raise ValueError(f"证书的 IP SAN 必须包含 {ip}。")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(cert, key)
+    return context
+
+
+def print_urls(ip, port, token):
+    for filename, (client, _, _) in FORMATS.items():
+        print(f"{client}\t https://{uri_host(str(ip))}:{port}/sub/{token}/{filename}", flush=True)
+
+
+def listen_port(value):
+    port = int(value)
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("端口必须是 1–65535 的整数。")
+    return port
+
+
+def main():
+    parser = argparse.ArgumentParser(description="通过 VPS IP 提供 Clash/Mihomo、sing-box 和 v2rayN 订阅。")
+    parser.add_argument("action", choices=("serve", "urls"))
+    parser.add_argument("--ip", type=ip_address, required=True, help="客户端访问的 VPS IPv4 或 IPv6")
+    parser.add_argument("--port", type=listen_port, default=8443, help="HTTPS 监听端口")
+    parser.add_argument("--public-port", type=listen_port, help="NAT 公网端口，与监听端口相同时可省略")
+    parser.add_argument("--listen", type=ip_address, help="监听 IP，默认监听所选地址族的所有接口")
+    parser.add_argument("--state", type=Path, default=APP_DIR / "manager.json")
+    parser.add_argument("--token-file", type=Path, default=APP_DIR / "subscription.token")
+    parser.add_argument("--cert", type=Path, help="包含该 IP 的证书链 PEM")
+    parser.add_argument("--key", type=Path, help="证书私钥 PEM")
+    parser.add_argument("--quiet", action="store_true", help="启动时不打印带令牌的订阅链接")
+    args = parser.parse_args()
+    if args.ip.is_unspecified or args.ip.is_multicast or getattr(args.ip, "scope_id", None):
+        parser.error("--ip 必须是客户端可连接的 IP。")
+    port = args.public_port or args.port
+    try:
+        if args.action == "urls":
+            print_urls(args.ip, port, read_token(args.token_file))
+            return
+        if not args.cert or not args.key:
+            parser.error("serve 需要 --cert 和 --key。")
+        read_state(args.state)
+        context = tls_context(args.cert, args.key, args.ip)
+        listen = str(args.listen) if args.listen else ("::" if args.ip.version == 6 else "0.0.0.0")
+        token = create_token(args.token_file)
+        with SubscriptionServer((listen, args.port), args.state, token, context) as server:
+            if not args.quiet:
+                print_urls(args.ip, port, token)
+            server.serve_forever()
+    except KeyboardInterrupt:
+        return
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"订阅服务错误：{error}\n")
+
+
+if __name__ == "__main__":
+    main()
