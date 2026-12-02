@@ -225,6 +225,7 @@ const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/bd8d4f0500fb8c2
 const EXPECTED_VERSION="1.5.7";
 const EXPECTED_SHA256="101384834ef9a9583c9b6014fee028d6ca4e9e883b5fb968e213b4ca7be1594c";
 const UNINSTALL_COMMAND="/usr/local/sbin/sb-manager uninstall";
+const INVALID_PORT_MESSAGE="已启用协议的手动端口必须是 1024–65535 的整数。";
 const $=id=>document.getElementById(id);
 let protocolPolicy="preserve";
 let nodeIpMode="dual";
@@ -311,7 +312,7 @@ function validate(c){
   if(p.snell_v6&&!(["default","unshaped"].includes(c.snell_v6_mode)))throw Error("Snell v6 模式只能选择 default 或 unshaped。");
   if(c.node_prefix&&!/^[\p{L}\p{N}._-]{1,20}$/u.test(c.node_prefix))throw Error("节点前缀最多 20 个字符，只允许中文、字母、数字、点、下划线和短横线，不要使用空格。");
   const activePorts=Object.entries(c.ports).filter(([k,x])=>p[k]&&x);
-  for(const [k,x] of activePorts)if(!/^\d+$/.test(x)||+x<1024||+x>65535)throw Error("已启用协议的手动端口必须是 1024–65535 的整数。");
+  for(const [,x] of activePorts)if(!/^\d+$/.test(x)||+x<1024||+x>65535)throw Error(INVALID_PORT_MESSAGE);
   const portNums=activePorts.map(([,x])=>+x);if(new Set(portNums).size!==portNums.length)throw Error("已启用协议的端口不能重复。");
   const endpointMatchesMode=(address,mode)=>!address||domainRe.test(address)||(isIPv4(address)?mode!=="ipv6":isIPv6(address)?mode!=="ipv4":true);
   if(p.ws_argo&&!['fixed','quick'].includes(c.argo_mode))throw Error("请选择 Argo 隧道类型。");
@@ -338,6 +339,10 @@ function validate(c){
     if(!domainRe.test(c.tls_domain)||/^(?:www\.)?(?:bing|microsoft)\.com$/i.test(c.tls_domain))throw Error("请填写指向 VPS 的 TLS 证书域名；不要填优选 IP、通配符或 Reality 示例域名。");
   }
   return c;
+}
+function validateForm(c){
+  if(document.querySelector(".protocol-port:enabled:invalid"))throw Error(INVALID_PORT_MESSAGE);
+  return validate(c);
 }
 function oneCommandText(c){
   const encoded=b64(JSON.stringify(c));
@@ -602,6 +607,7 @@ async function copyCommand(output){
     await navigator.clipboard.writeText(output.value);
     alert("已复制到剪贴板。");
   }catch{
+    if(!output.value)return;
     output.focus();
     output.select();
     let copied=false;
@@ -634,7 +640,7 @@ function render(){
   let command="",message;
   try{
     if(missing.length)throw Error(`请填写 ${missing.join("、")}。`);
-    validate(config);
+    validateForm(config);
     const policyText=config.protocol_policy==="preserve"?"保留以前的协议":"不保留以前的协议";
     const ipModeText=config.node_ip_mode==="dual"?"IPv4 + IPv6":config.node_ip_mode==="ipv4"?"仅 IPv4":"仅 IPv6";
     command="# 安装 / 同步命令（以 root 执行）\n# 旧协议处理："+policyText+"\n# 节点 IP 类型："+ipModeText+"\n# 该命令包含敏感 Token，不要公开分享。\n\n"+oneCommandText(config);
@@ -668,7 +674,7 @@ $("clearHistory").addEventListener("click",()=>{
 });
 $("copyOutput").addEventListener("click",()=>copyCommand($("commandOutput")));
 $("downloadOutput").addEventListener("click",()=>download("sing-box-install-command.txt",$("commandOutput").value));
-$("exportConfig").addEventListener("click",()=>{try{const c=validate(cfgFromForm());c.cf_token="";c.argo_token="";download("sing-box-config-no-token.json",JSON.stringify(c,null,2),"application/json");}catch(e){alert(e.message);}});
+$("exportConfig").addEventListener("click",()=>{try{const c=validateForm(cfgFromForm());c.cf_token="";c.argo_token="";download("sing-box-config-no-token.json",JSON.stringify(c,null,2),"application/json");}catch(e){alert(e.message);}});
 $("copyUninstall").addEventListener("click",()=>copyCommand($("uninstallText")));
 $("downloadBoth").addEventListener("click",()=>download("sing-box-install-and-uninstall-commands.txt","========== INSTALL / 安装命令（单独执行） ==========\n\n"+$("commandOutput").value+"\n\n========== UNINSTALL / 卸载命令（需要卸载时单独执行） ==========\n\n"+UNINSTALL_COMMAND+"\n"));
 render();
