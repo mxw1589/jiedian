@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 shell = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
 html = (ROOT / "index.html").read_text(encoding="utf-8")
 
-assert "# PROJECT_VERSION=1.5.7" in shell
+assert "# PROJECT_VERSION=1.5.8" in shell
 assert "# CF_DIAGNOSTICS=1" in shell
 assert "# WARP_BACKEND_SELECTION=1" in shell
 

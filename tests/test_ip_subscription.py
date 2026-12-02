@@ -210,3 +210,44 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             assert commands[-1] == service_command("start") and enable not in commands
 
 print("PASS: authenticated HTTPS IP subscriptions, client formats, live state refresh, service install and rollback")
+
+manager = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
+assert "1) show_nodes with-subscriptions ;;" in manager
+assert 'if [ "${1:-}" = nodes ]; then\n        load_state\n        show_nodes with-subscriptions' in manager
+display = manager[manager.index("show_subscription_links() {"):manager.index("\noverlay_install() {")]
+with TemporaryDirectory(prefix="jiedian-node-subscriptions-") as work:
+    work = Path(work)
+    harness = work / "nodes.sh"
+    setup = """
+set -eu
+APP_DIR=.
+SUBSCRIPTION_BIN=./sb-subscription
+ORIGIN_ADDR= ORIGIN_IPV6= WS_PATH= WS_SERVER=
+ENABLE_SS2022=0 ENABLE_ANYTLS=0 ENABLE_ANYTLS_REALITY=0 ENABLE_VLESS_REALITY=0
+ENABLE_WS_TLS=0 ENABLE_WS_ARGO=0 ENABLE_NAIVE=0 ENABLE_SNELL_V6=0
+msg() { printf '\\n%s\\n' "$*"; }
+node_ip_mode_label() { printf 'dual'; }
+write_naive_client_json() { :; }
+write_snell_v6_client_json() { :; }
+"""
+    harness.write_bytes((setup + display + '\nshow_nodes "$@"\n').encode())
+
+    def show(*args):
+        return subprocess.run(["sh", harness.name, *args], cwd=work, check=True, encoding="utf-8", capture_output=True).stdout
+
+    missing = show("with-subscriptions")
+    assert missing.index("订阅服务尚未安装") < missing.index("sing-box 节点信息")
+    helper = work / "sb-subscription"
+    urls = [f"https://192.0.2.20:8443/sub/{'X' * 43}/{filename}" for filename in SUB["FORMATS"]]
+    helper.write_bytes(('#!/bin/sh\ntest "$1" = urls || exit 2\nprintf "%s\\n" ' + " ".join(urls) + "\n").encode())
+    helper.chmod(0o700)
+    output = show("with-subscriptions")
+    for url in urls:
+        assert output.index("HTTPS 订阅链接") < output.index(url) < output.index("sing-box 节点信息")
+        assert url not in (work / "nodes.txt").read_text(encoding="utf-8")
+    assert "HTTPS 订阅链接" not in show()
+    helper.write_bytes(f"#!/bin/sh\nprintf '%s\\n' {urls[0]}\nexit 1\n".encode())
+    failed = show("with-subscriptions")
+    assert "无法读取订阅链接" in failed and "sing-box 节点信息" in failed and urls[0] not in failed
+
+print("PASS: menu and CLI subscriptions precede node output, including when setup is missing or broken")

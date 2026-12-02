@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.7
+# PROJECT_VERSION=1.5.8
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -43,6 +43,7 @@ PORT_HISTORY_FILTER='
         usable_ports;
 '
 STATE_FILE="$APP_DIR/manager.json"
+SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_PROXY_PORT=40000
 MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
@@ -3344,6 +3345,18 @@ node_address_allowed() {
     esac
 }
 
+show_subscription_links() {
+    msg '============== HTTPS 订阅链接 =============='
+    if [ ! -x "$SUBSCRIPTION_BIN" ]; then
+        printf '订阅服务尚未安装。请在 VPS 上运行 python3 sb-subscription.py install 并填写公网 IP 和对应的证书。\n'
+        printf '安装说明：https://github.com/mxw1589/jiedian#vps-ip-订阅\n'
+    elif subscription_urls=$("$SUBSCRIPTION_BIN" urls 2>/dev/null) && [ -n "$subscription_urls" ]; then
+        printf '%s\n' "$subscription_urls"
+    else
+        printf '无法读取订阅链接。请退出菜单后运行 sb-subscription urls 查看详细提示。\n'
+    fi
+}
+
 show_nodes() {
     argo_node_host=${ARGO_HOST:-}
     argo_node_server=${ARGO_SERVER:-}
@@ -3469,6 +3482,9 @@ show_nodes() {
     } > "$nodes_tmp"
     chmod 0600 "$nodes_tmp"
     mv "$nodes_tmp" "$APP_DIR/nodes.txt"
+    if [ "${1:-}" = with-subscriptions ]; then
+        show_subscription_links
+    fi
     if [ "$ENABLE_ANYTLS_REALITY" = 1 ]; then
         if write_anyreality_client_json; then
             printf 'AnyTLS + Reality 客户端配置片段：%s/anytls-reality-client.json\n' "$APP_DIR"
@@ -6937,7 +6953,7 @@ menu() {
         printf '\n节点前缀：%s' "${NODE_PREFIX:-未设置}"
         printf '\n端口：AnyTLS %s | WS TLS %s | VLESS Reality %s | NaiveProxy %s/TCP | AnyTLS Reality %s | Snell v6 %s/TCP' "$ANYTLS_PORT" "$WS_PORT" "$REALITY_PORT" "$NAIVE_PORT" "$ANYREALITY_PORT" "$SNELL_V6_PORT"
         printf '\n---------------------------------------\n'
-        printf '1. 查看已安装协议节点链接\n'
+        printf '1. 查看订阅链接和已安装节点\n'
         printf '2. 修改 TLS 证书域名 / TLS SNI（AnyTLS + 直连 WS + NaiveProxy）\n'
         printf '3. 修改 Reality SNI（VLESS Reality + AnyTLS Reality；新安装默认 www.bing.com）\n'
         printf '4. 修改直连 VLESS WS TLS 客户端连接地址（优选 IP/域名）\n'
@@ -6959,13 +6975,13 @@ menu() {
         printf '20. 选择协议修改 SNI / WS 优选 IP / Cloudflare 域名 / 端口 / 凭据\n'
         printf '21. Cloudflare WARP 状态 / 安装 / 启用分流\n'
         printf '22. 自定义域名后缀分流管理\n'
-        printf '23. TCP BBR 智能网络调优\\n'
-        printf '24. Cloudflare IP / Turnstile / WARP 验证诊断\\n'
-        printf '0. 退出\\n'
+        printf '23. TCP BBR 智能网络调优\n'
+        printf '24. Cloudflare IP / Turnstile / WARP 验证诊断\n'
+        printf '0. 退出\n'
         printf '请选择：'
         IFS= read -r choice || choice=0
         case "$choice" in
-            1) show_nodes ;;
+            1) show_nodes with-subscriptions ;;
             2) change_tls_sni ;;
             3) change_reality_sni ;;
             4) change_preferred_ip ;;
@@ -7070,7 +7086,7 @@ main() {
     fi
     if [ "${1:-}" = nodes ]; then
         load_state
-        show_nodes
+        show_nodes with-subscriptions
         return 0
     fi
     if [ "${1:-}" = warp ] || [ "${1:-}" = domain ] || [ "${1:-}" = cf ]; then

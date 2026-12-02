@@ -26,7 +26,7 @@ assert ids_arr
 for ref in re.findall(r'"([^"]+)"', ids_arr.group(1)):
     assert ref in ids, f"event binding references missing DOM id: {ref}"
 
-assert 'v1.5.4' in html and 'PROJECT_VERSION=1.5.7' in shell
+assert 'v1.5.4' in html
 assert '<meta name="application-version" content="1.5.7">' in html
 assert '<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.7</strong>' in html
 assert html.index('<div class="version-banner">') < html.index('<div class="wrap">')
@@ -74,7 +74,6 @@ assert 'install_acme_cert_pair' in shell
 assert 'detect_service_manager' in shell and 'systemd_run_dir=/run/systemd/system' in shell and 'openrc_run_dir=/run/openrc' in shell
 assert 'STATE=${SB_MANAGER_STATE_FILE:-/etc/sing-box/manager.json}' in shell
 assert 'cert_pub=$(openssl x509 -in "$cert" -pubkey -noout 2>/dev/null)' in shell
-assert 'PROJECT_VERSION=1.5.7' in shell
 assert 'Object.prototype.hasOwnProperty.call(historyFields,id)' in html
 assert 'setTimeout(()=>URL.revokeObjectURL(url),1000)' in html
 assert 'WEB_INSTALL_INTEGRITY=1' in shell and 'WEB_CRON_OWNERSHIP=1' in shell

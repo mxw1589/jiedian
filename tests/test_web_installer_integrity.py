@@ -6,10 +6,26 @@ import re
 import shutil
 import subprocess
 import tempfile
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 html = (ROOT / "index.html").read_text(encoding="utf-8")
-shell = (ROOT / "sb-manager-debian-alpine.sh").read_bytes()
+script_name = "sb-manager-debian-alpine.sh"
+shell = (ROOT / script_name).read_bytes()
+expected_version = re.search(r'const EXPECTED_VERSION="(\d+\.\d+\.\d+)";', html)
+assert expected_version, "expected version pin missing or malformed"
+raw = re.search(
+    r'const RAW_URL="(https://raw\.githubusercontent\.com/mxw1589/jiedian/'
+    r'([0-9a-f]{40})/sb-manager-debian-alpine\.sh)";', html
+)
+assert raw, "installer download URL must pin a Git commit"
+if f'# PROJECT_VERSION={expected_version.group(1)}\n'.encode() not in shell:
+    # A CLI release can precede the publication of its pinned browser installer.
+    if (ROOT / ".git").exists() and shutil.which("git"):
+        shell = subprocess.check_output(["git", "show", f"{raw.group(2)}:{script_name}"], cwd=ROOT)
+    else:
+        with urlopen(raw.group(1), timeout=15) as published:
+            shell = published.read()
 expected = re.search(r'const EXPECTED_SHA256="([0-9a-f]{64})";', html)
 assert expected, "expected SHA-256 pin missing or malformed"
 actual = hashlib.sha256(shell).hexdigest()
@@ -39,10 +55,6 @@ assert 'RUNNER_FILE="$RUNNER"' in html
 assert 'MANAGER_BACKUP' in html and '严重警告：旧管理器恢复失败；备份已保留' in html
 assert '为保护现有管理器，本次未替换' in html
 assert 'require_marker()' in html and 'WEB_INSTALL_DIAGNOSTICS=1' in html
-assert re.search(
-    r'const RAW_URL="https://raw\.githubusercontent\.com/mxw1589/jiedian/'
-    r'[0-9a-f]{40}/sb-manager-debian-alpine\.sh";', html
-), "installer download URL must pin a Git commit"
 for marker in re.findall(r"^require_marker '([^']+)'$", html, re.M):
     assert marker.encode() in shell, f"installer requires a marker missing from the pinned Shell: {marker}"
 

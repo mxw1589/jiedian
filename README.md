@@ -1,4 +1,8 @@
-# Jiedian 管理器 1.5.7
+# Jiedian 管理器 1.5.8
+
+## 1.5.8 更新内容
+
+- 主菜单 `1` 和 `sb-manager nodes` 先显示 HTTPS 订阅链接，再显示各协议节点。已有 VPS 可在新版发布到 GitHub 后运行 `sb-manager update` 升级。
 
 ## Argo 隧道
 
@@ -117,7 +121,7 @@ python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
   --key /etc/letsencrypt/live/203.0.113.10/privkey.pem
 ```
 
-安装命令通过 systemd 或 OpenRC 启动订阅服务并设为开机启动。服务通过本机 HTTPS 检查后，终端会打印三条可复制的 URL。以后执行 `sb-subscription urls` 可再次查看相同地址。请确保客户端能访问订阅的 TCP 端口。NAT VPS 可用 `--public-port` 指定公网映射端口。IPv6 链接会自动带上方括号。
+安装命令通过 systemd 或 OpenRC 启动订阅服务并设为开机启动。通过本机 HTTPS 检查后，终端会打印三条可复制的 URL。用 1.5.8 或更新版本的管理器查看时，在主菜单输入 `1`，或在 Shell 提示符处运行 `sb-manager nodes`，订阅链接会排在各协议节点前面。也可单独运行 `sb-subscription urls`。请确保客户端能访问订阅的 TCP 端口。NAT VPS 可用 `--public-port` 指定公网映射端口。IPv6 链接会自动带上方括号。
 
 | 客户端 | 订阅内容 |
 | --- | --- |
@@ -267,11 +271,11 @@ cd /opt/jiedian/jiedian-main
 sh tests/run-tests.sh
 ```
 
-当前网页固定校验的管理脚本 SHA-256 以本版本 `index.html`、`release.json` 和 `scripts/update-domain-split-hotfix.sh` 中同步的值为准。若修改 `sb-manager-debian-alpine.sh`，必须同步更新这三个位置，否则网页会安全拒绝安装。
+`release.json` 的 SHA-256 对应 `main` 分支上的管理脚本。网页安装器和域名分流恢复脚本分别校验其固定提交中的脚本。通过 ZIP 运行网页完整性测试时，测试会从 GitHub 读取网页固定提交中的脚本。
 
 ## 发布到 GitHub Pages
 
-在 GitHub 仓库确认 Pages 的发布源为 `main` 分支根目录。将管理脚本及对应的网页提交发布到 `mxw1589/jiedian` 的 `main` 分支。网页的 `RAW_URL` 应指向管理脚本的 Git 提交，且脚本内容应与网页、`release.json` 和恢复脚本的 SHA-256 一致。
+在 GitHub 仓库确认 Pages 的发布源为 `main` 分支根目录。发布新版 CLI 时，同时提交管理脚本及对应的 `release.json`。网页安装器目前固定在已发布的 1.5.7，安装后可在 VPS 执行 `sb-manager update`。升级网页安装器时，将 `RAW_URL` 指向已发布的脚本提交，并填写该脚本的版本和 SHA-256。
 
 ## 回归测试
 
