@@ -113,7 +113,11 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 data = response.read()
                 assert b"private-reality-key" not in data and b"private-cloudflare-token" not in data
                 config = json.loads(data)
-                assert len(config["outbounds"][0]["outbounds"]) == 13
+                selectable = config["outbounds"][0]["outbounds"]
+                assert len(set(selectable)) == 14
+                assert selectable == [node["tag"] for node in config["outbounds"][1:-1]]
+                assert {node["server"] for node in config["outbounds"] if node["type"] == "naive"} == {STATE["origin_addr"], STATE["origin_ipv6"]}
+                assert config["inbounds"] == [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}]
                 assert next(n for n in config["outbounds"] if n["type"] == "naive")["tls"]["server_name"] == "tls.example.com"
                 snell = [n for n in config["outbounds"] if n["type"] == "snell"]
                 assert len(snell) == 2 and all(n["version"] == 6 and n["mode"] == "unshaped" for n in snell)

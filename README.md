@@ -1,4 +1,9 @@
-# Jiedian 管理器 1.5.10
+# Jiedian 管理器 1.5.11
+
+## 1.5.11 更新内容
+
+- sing-box 订阅使用本地 HTTP/SOCKS 代理 `127.0.0.1:2080`，避免创建 TUN 时与 Windows 已有 IPv6 地址冲突。需要全局 TUN 时，请在客户端单独配置。
+- sing-box 选择器列出所选地址族下全部可用节点，双栈 NaiveProxy 分别列出 IPv4 和 IPv6。v2rayN 和 Clash 的协议兼容范围见下方订阅表。
 
 ## 1.5.10 更新内容
 

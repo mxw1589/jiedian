@@ -136,10 +136,11 @@ def installed_nodes(state):
             add("snell-v6", "snell", host, state.get("snell_v6_port"),
                 version=6, psk=state["snell_v6_psk"], mode=state.get("snell_v6_mode") or "default")
 
-    naive_host = next((host for host in origins if address_ip(host)), None)
     if state.get("enabled_naive", True) and state.get("naive_username") and state.get("naive_password") and tls_domain:
-        add("naiveproxy", "naive", naive_host, state.get("naive_port"), username=state["naive_username"],
-            password=state["naive_password"], tls=tls_settings(tls_domain))
+        for host in origins:
+            if address_ip(host):
+                add("naiveproxy", "naive", host, state.get("naive_port"), username=state["naive_username"],
+                    password=state["naive_password"], tls=tls_settings(tls_domain))
 
     preferred = state.get("ws_server") or state.get("preferred_ip") or state.get("preferred_ipv6")
     legacy_argo = "enabled_ws_argo" not in state and state.get("ws_mode") == "argo"
@@ -166,8 +167,6 @@ def sing_box_config(nodes):
         "log": {"level": "warn"},
         "dns": {"servers": [{"type": "local", "tag": "local"}], "final": "local"},
         "inbounds": [
-            {"type": "tun", "tag": "tun-in", "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
-             "auto_route": True},
             {"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080},
         ],
         "outbounds": [{"type": "selector", "tag": "proxy", "outbounds": [node["tag"] for node in nodes]},
