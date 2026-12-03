@@ -1,4 +1,8 @@
-# Jiedian 管理器 1.5.8
+# Jiedian 管理器 1.5.9
+
+## 1.5.9 更新内容
+
+- 首次安装、覆盖安装和增量添加节点完成后自动部署或复用 IP 订阅，先显示 v2rayN、sing-box、Clash / Mihomo 的订阅链接，再显示各协议节点。
 
 ## 1.5.8 更新内容
 
@@ -67,16 +71,16 @@ GitHub：<https://github.com/mxw1589/jiedian/>
 - SHA-256 校验失败时，旧命令在 `set -u` 模式下读取未初始化的 Shell 变量 `EXPECTED_SHA256`，导致真实的“网页期望值 / 实际下载值”没有显示。本版会先将网页固定值写入 Shell 变量，再显示两边的完整哈希；仍然严格校验，不会绕过校验。
 - 安装任务改为 `nohup` 后台运行，日志保存在 `/var/log/sb-manager-installer/`。SSH 窗口关闭或网络短暂中断，不会仅因 SIGHUP 终止安装任务。可通过生成命令输出的日志路径查看进度；状态文件内容 `0` 表示成功，非 `0` 表示失败。
 - 旧管理器只有在新管理器已替换后才会进入回滚流程。若恢复旧管理器失败，会保留备份文件，不再出现“提示备份已保留、随后又删除备份”的问题。
-- 从 1.5.6 起，网页安装器按 Git 提交下载管理脚本。每次更新网页安装器时，先发布脚本，再将 `index.html` 内的 `RAW_URL`、`EXPECTED_VERSION` 和 `EXPECTED_SHA256` 更新为该脚本的提交地址、版本和 SHA-256。
+- 网页安装器从固定仓库的 `main` 下载管理脚本，按 `index.html` 中固定的版本、功能标记和 SHA-256 校验下载结果。
 
 ### 发布与部署顺序
 
-1. 确认 `index.html` 指向的脚本提交已发布，再将更新后的网页提交到 `mxw1589/jiedian` 的 `main` 分支。
+1. 将相互匹配的管理脚本、订阅脚本、`release.json` 和网页提交到 `mxw1589/jiedian` 的 `main` 分支。
 2. 等 GitHub 同步后，刷新 <https://mxw1589.github.io/jiedian/>（建议 Ctrl+F5）。
 3. 重新生成安装命令并在 VPS 执行。命令会立即返回后台任务 PID、日志路径和状态文件路径；不需要保持 SSH 窗口一直打开。
 4. 查看实时日志：`tail -f /var/log/sb-manager-installer/install-时间戳.log`。安装结束后查看同名 `.exit` 文件，内容 `0` 表示成功。
 
-如果日志再次报告 SHA-256 不匹配，请刷新网页、重新生成命令，并核对 `RAW_URL` 所指提交的脚本与网页中的固定 SHA-256。校验失败时，安装器会在替换旧管理器之前退出。
+如果日志再次报告 SHA-256 不匹配，请刷新网页、重新生成命令，并核对 `RAW_URL` 返回的脚本与网页中的固定 SHA-256。校验失败时，安装器会在替换旧管理器之前退出。
 
 可以在仓库目录检查 `sb-manager-debian-alpine.sh` 的 SHA-256。发布时以 `index.html` 和 `release.json` 中对应的值为准。
 
@@ -113,7 +117,13 @@ NaiveProxy 使用源站数值型 IP 作为 `server`，并将证书域名保留�
 
 订阅服务从 VPS 的 `/etc/sing-box/manager.json` 读取已安装节点。三个客户端使用同一个 VPS IP 和不同的订阅路径。每次拉取都会读取当前状态，包括端口、凭据和协议开关。节点的连接地址、证书 SNI 和 WebSocket Host 沿用管理器设置。
 
-在已部署节点的 VPS 上准备 Python 3.8+、OpenSSL 和包含对外 IPv4 或 IPv6 的可信 IP 证书。把仓库里的 [sb-subscription.py](scripts/sb-subscription.py) 放到 VPS。用 root 在项目目录执行以下命令，并将示例 IP 和 PEM 路径换成实际值。
+安装完成时先显示订阅链接，再显示节点。主菜单 `1` 或 `sb-manager nodes` 可再次查看。链接格式为 `https://公网IP:端口/sub/随机令牌/客户端配置`，IPv6 地址自动加方括号。
+
+自动安装优先使用节点配置中的公网 IP，必要时检测 VPS 公网地址。默认使用 TCP 8443，若已占用则选一个其他空闲端口。请按安装输出放行或映射实际订阅端口。首次签发和续期 Let's Encrypt IP 证书时，公网 TCP 80 必须能到达本机且未被占用。证书通过独立的定时任务自动续期。[Let's Encrypt IP 证书说明](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)
+
+如果公网 IP 或证书验证失败，安装仍会保留并显示节点。修复后执行 `sb-manager subscription setup` 重新启用订阅。NAT VPS 可在首次启用前设置 `SB_SUBSCRIPTION_IP`、`SB_SUBSCRIPTION_PORT` 和 `SB_SUBSCRIPTION_PUBLIC_PORT`，依次指定对外 IP、本机订阅监听端口和公网映射端口。
+
+已有可信 IP 证书时，也可手动安装。把 [sb-subscription.py](scripts/sb-subscription.py) 放到 VPS，用 root 执行以下命令，并换成实际 IP 和 PEM 路径。
 
 ```sh
 python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
@@ -121,7 +131,7 @@ python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
   --key /etc/letsencrypt/live/203.0.113.10/privkey.pem
 ```
 
-安装命令通过 systemd 或 OpenRC 启动订阅服务并设为开机启动。通过本机 HTTPS 检查后，终端会打印三条可复制的 URL。用 1.5.8 或更新版本的管理器查看时，在主菜单输入 `1`，或在 Shell 提示符处运行 `sb-manager nodes`，订阅链接会排在各协议节点前面。也可单独运行 `sb-subscription urls`。请确保客户端能访问订阅的 TCP 端口。NAT VPS 可用 `--public-port` 指定公网映射端口。IPv6 链接会自动带上方括号。
+手动安装通过 systemd 或 OpenRC 启动订阅服务并设为开机启动。NAT VPS 可加 `--public-port` 指定公网映射端口。后续节点安装会复用已有订阅配置和访问令牌。
 
 | 客户端 | 订阅内容 |
 | --- | --- |
@@ -133,7 +143,7 @@ python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
 
 订阅链接含随机访问令牌，响应含节点凭据。仅在自己的客户端使用链接。令牌保存于权限为 `0600` 的 `/etc/sing-box/subscription.token`，重复安装会沿用已有令牌。
 
-证书续期后执行 `systemctl restart sb-manager-subscription`（systemd）或 `rc-service sb-manager-subscription restart`（OpenRC），也可将对应命令用于 Certbot 的续期部署钩子。可以用 Certbot 申请和续期 Let's Encrypt 的短期 IP 证书。[Let's Encrypt IP 证书说明](https://letsencrypt.org/2026/03/11/shorter-certs-certbot)
+手动管理的证书续期后执行 `systemctl restart sb-manager-subscription`（systemd）或 `rc-service sb-manager-subscription restart`（OpenRC）。
 
 手动部署仍可用 `python3 scripts/sb-subscription.py serve` 加同样的 IP、端口与证书参数启动，或用 `urls --ip` 加相同的 IP 和端口参数查看链接。服务管理器调用手动模式时，在 `serve` 后加 `--quiet`，避免写入带令牌的链接。
 
@@ -271,11 +281,11 @@ cd /opt/jiedian/jiedian-main
 sh tests/run-tests.sh
 ```
 
-`release.json` 的 SHA-256 对应 `main` 分支上的管理脚本。网页安装器和域名分流恢复脚本分别校验其固定提交中的脚本。通过 ZIP 运行网页完整性测试时，测试会从 GitHub 读取网页固定提交中的脚本。
+`release.json` 和网页安装器的 SHA-256 对应同一版本的管理脚本。域名分流恢复脚本继续校验其固定提交中的历史版本。
 
 ## 发布到 GitHub Pages
 
-在 GitHub 仓库确认 Pages 的发布源为 `main` 分支根目录。发布新版 CLI 时，同时提交管理脚本及对应的 `release.json`。网页安装器目前固定在已发布的 1.5.7，安装后可在 VPS 执行 `sb-manager update`。升级网页安装器时，将 `RAW_URL` 指向已发布的脚本提交，并填写该脚本的版本和 SHA-256。
+在 GitHub 仓库确认 Pages 的发布源为 `main` 分支根目录。发布新版时，将管理脚本、订阅脚本、网页和发布清单放在同一次提交中。更新网页的 `RAW_URL` 版本参数、`EXPECTED_VERSION` 和 `EXPECTED_SHA256`，以及 `release.json` 的校验值。
 
 ## 回归测试
 

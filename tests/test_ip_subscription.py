@@ -3,6 +3,7 @@
 
 import base64
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 from io import StringIO
 from ipaddress import ip_address
 import json
@@ -180,6 +181,8 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 SUB["main"](["urls"])
             assert installed.getvalue() == displayed.getvalue()
             assert len(displayed.getvalue().splitlines()) == 3
+            assert [urlsplit(line.split()[-1]).path.rsplit("/", 1)[-1]
+                    for line in displayed.getvalue().splitlines()] == ["v2rayn.txt", "sing-box.json", "clash.yaml"]
             assert all(urlsplit(line.split()[-1]).netloc == "127.0.0.1:18443"
                        for line in displayed.getvalue().splitlines())
             source = (ROOT / "scripts/sb-subscription.py").read_bytes()
@@ -194,6 +197,9 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             assert not log.getvalue()
 
             active = True
+            with redirect_stdout(StringIO()) as quiet:
+                SUB["main"](["install", "--quiet"])
+            assert not quiet.getvalue() and service_command("restart") in commands
             original = config.read_bytes()
             health.side_effect = OSError("simulated bind failure")
             commands.clear()
@@ -251,3 +257,106 @@ write_snell_v6_client_json() { :; }
     assert "无法读取订阅链接" in failed and "sing-box 节点信息" in failed and urls[0] not in failed
 
 print("PASS: menu and CLI subscriptions precede node output, including when setup is missing or broken")
+
+def shell_function(name, next_name):
+    start = manager.index(f"\n{name}()")
+    return manager[start:manager.index(f"\n{next_name}()", start)]
+
+
+assert manager.count("\n    show_install_results\n") == 3
+assert 'if [ "${1:-}" = subscription ]; then' in manager
+payload = (ROOT / "scripts/sb-subscription.py").read_bytes()
+helper_hash = hashlib.sha256(payload).hexdigest()
+assert f"SUBSCRIPTION_SHA256='{helper_hash}'" in manager
+with TemporaryDirectory(prefix="jiedian-auto-subscriptions-") as work:
+    work = Path(work)
+    (work / "helper.py").write_bytes(payload)
+    harness = work / "setup.sh"
+    test_setup = f"""
+set -eu
+APP_DIR=.
+SUBSCRIPTION_BIN=./helper.py
+SUBSCRIPTION_SHA256='{helper_hash}'
+MANAGER_RAW_BASE=https://example.invalid
+warn() {{ printf '%s\\n' "$*" >&2; }}
+detect_public_ip() {{ if [ "$1" = 6 ]; then printf '2606:4700:4700::1111'; else printf '1.1.1.1'; fi; }}
+valid_port() {{ [ "$1" -ge 1024 ] && [ "$1" -le 65535 ]; }}
+port_is_available() {{ [ "$1" != 8443 ]; }}
+pick_random_range_port() {{ printf '24443'; }}
+curl() {{ while [ "$1" != -o ]; do shift; done; printf 'bad helper' > "$2"; }}
+python3() {{
+    if [ "$1" = -c ]; then "$JIEDIAN_TEST_PYTHON" "$@"; return; fi
+    shift
+    printf '%s\\n' "$@"
+}}
+"""
+    imports = shell_function("first_public_subscription_ip", "issue_subscription_certificate")
+    imports += shell_function("setup_ip_subscriptions", "show_subscription_links")
+    body = """
+issue_subscription_certificate() { printf 'cert %s\\n' "$1"; return "${SIMULATE_ACME_FAILURE:-0}"; }
+setup_ip_subscriptions
+"""
+    harness.write_bytes((test_setup + imports + body).encode())
+
+    def auto_setup(**settings):
+        env = dict(os.environ, JIEDIAN_TEST_PYTHON=sys.executable.replace("\\", "/"), **settings)
+        return subprocess.run(["sh", harness.name], cwd=work, encoding="utf-8", capture_output=True, env=env)
+
+    auto = auto_setup(ORIGIN_ADDR="172.26.8.101", NODE_IP_MODE="ipv6", SB_SUBSCRIPTION_PUBLIC_PORT="34443")
+    assert auto.returncode == 0, auto.stderr
+    assert auto.stdout.splitlines() == [
+        "cert 2606:4700:4700::1111", "install", "--quiet", "--ip", "2606:4700:4700::1111", "--port", "24443",
+        "--cert", "./subscription-cert/2606:4700:4700::1111/fullchain.pem", "--key",
+        "./subscription-cert/2606:4700:4700::1111/privkey.pem", "--public-port", "34443",
+    ]
+    private = auto_setup(SB_SUBSCRIPTION_IP="172.26.8.101")
+    assert private.returncode == 1 and not private.stdout
+    failure = auto_setup(SIMULATE_ACME_FAILURE="1")
+    assert failure.returncode == 1 and failure.stdout.splitlines() == ["cert 1.1.1.1"]
+    (work / "subscription.json").write_text("{}", encoding="utf-8")
+    reuse = auto_setup()
+    assert reuse.returncode == 0 and reuse.stdout.splitlines() == ["install", "--quiet"]
+    (work / "helper.py").write_bytes(b"bad helper")
+    tampered = auto_setup()
+    assert tampered.returncode == 1 and "SHA-256" in tampered.stderr and not tampered.stdout
+
+print("PASS: automatic subscription installation, IPv6 and NAT port selection, saved configuration, and failure handling")
+
+with TemporaryDirectory(prefix="jiedian-subscription-renewal-") as work:
+    work = Path(work)
+    harness = work / "renew.sh"
+    test_setup = """
+set -eu
+APP_DIR=.
+OS_FAMILY=debian
+SERVICE_KIND=systemd
+SUBSCRIPTION_SERVICE=sb-manager-subscription
+SUBSCRIPTION_RENEWAL=./subscription-cron
+if [ "$1" = nt ]; then
+    install() { shift 3; mkdir -p "$@"; }
+    chmod() { :; }
+fi
+grep() { :; }
+apt-get() { :; }
+install_acme() { :; }
+msg() { :; }
+run_with_timeout() {
+    printf '%s\\n' "$@" >> acme-args
+    if [ "$3" = --issue ]; then return 2; fi
+    while [ "$1" != --key-file ]; do shift; done
+    printf 'key' > "$2"
+    printf 'cert' > "$4"
+}
+"""
+    issue = shell_function("issue_subscription_certificate", "setup_ip_subscriptions")
+    harness.write_bytes((test_setup + issue + '\nissue_subscription_certificate 1.1.1.1\n').encode())
+    subprocess.run(["sh", harness.name, os.name], cwd=work, check=True)
+    args = (work / "acme-args").read_text(encoding="utf-8").splitlines()
+    assert args[args.index("--certificate-profile") + 1] == "shortlived"
+    assert args[args.index("--days") + 1] == "3" and "--listen-v4" in args
+    assert args[args.index("--config-home") + 1] == "./subscription-acme"
+    assert "systemctl restart sb-manager-subscription" in args[args.index("--reloadcmd") + 1]
+    assert "23 4,16 * * * root" in (work / "subscription-cron").read_text(encoding="utf-8")
+    assert not list(work.glob("subscription-cron.*"))
+
+print("PASS: short-lived IP certificate reuse and dedicated automatic renewal")

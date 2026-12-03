@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.8
+# PROJECT_VERSION=1.5.9
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -16,6 +16,7 @@
 # NAIVE_CLIENT_IP_TARGET=1; Naive sing-box client JSON connects to numeric IP and retains TLS SNI
 # NAIVE_ORIGIN_IP_ONLY=1; never resolve TLS / CDN domains as Naive server endpoints
 # WEB_ARGO_QUICK_TUNNEL=1; fixed token or temporary Quick Tunnel
+# WEB_IP_SUBSCRIPTIONS=1; install and display three private IP subscriptions
 # WEB_PORT_REUSE=1
 # WEB_CERT_ROLLBACK=1; WEB_SERVICE_MANAGER_DETECT=1; WEB_SECURE_TMPFILES=1
 # WEB_INSTALL_INTEGRITY=1; WEB_CRON_OWNERSHIP=1; WEB_ACME_CREDENTIAL_ROLLBACK=1; WEB_MANAGER_LOCK=1; WEB_OPENRC_RUNTIME_CHECK=1; WEB_ACME_BOOTSTRAP_FALLBACK=1; WEB_INSTALL_DIAGNOSTICS=1; WEB_NAT64_DIAGNOSTICS=1; WEB_HTTP01_521_DIAGNOSTICS=1
@@ -44,6 +45,9 @@ PORT_HISTORY_FILTER='
 '
 STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
+SUBSCRIPTION_SERVICE=sb-manager-subscription
+SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
+SUBSCRIPTION_SHA256='c03fa37e46355e2271a424c91ce6b219d655fec0da8e551e0a5ece1d5ea86427'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_PROXY_PORT=40000
 MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
@@ -3345,10 +3349,146 @@ node_address_allowed() {
     esac
 }
 
+first_public_subscription_ip() {
+    python3 -c '
+import ipaddress
+import sys
+for value in sys.argv[1:]:
+    try:
+        address = ipaddress.ip_address(value)
+    except ValueError:
+        continue
+    if address.is_global and not address.is_multicast and not getattr(address, "ipv4_mapped", None) and "%" not in value:
+        print(address)
+        sys.exit(0)
+sys.exit(1)
+' "$@"
+}
+
+issue_subscription_certificate() (
+    subscription_ip=$1
+    acme_home=/root/.acme.sh
+    acme_config="$APP_DIR/subscription-acme"
+    cert_dir="$APP_DIR/subscription-cert/$subscription_ip"
+    install_acme '' || return 1
+    acme_bin="$acme_home/acme.sh"
+    if ! grep -q -- '--certificate-profile' "$acme_bin"; then
+        warn '当前 acme.sh 不支持 IP 证书，请升级 acme.sh 后重试。'
+        return 1
+    fi
+    if ! command -v socat >/dev/null 2>&1; then
+        if [ "$OS_FAMILY" = alpine ]; then apk add --no-cache socat || return 1
+        else DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-install-recommends socat || return 1; fi
+    fi
+    install -d -m 0700 "$acme_config" "$cert_dir" || return 1
+    case "$subscription_ip" in *:*) listen_option=--listen-v6 ;; *) listen_option=--listen-v4 ;; esac
+    msg "正在为订阅 IP $subscription_ip 申请或复用 Let's Encrypt 证书……"
+    issue_status=0
+    run_with_timeout 300 "$acme_bin" --issue --home "$acme_home" --config-home "$acme_config" \
+        --server letsencrypt --certificate-profile shortlived --days 3 --standalone "$listen_option" \
+        --keylength ec-256 -d "$subscription_ip" || issue_status=$?
+    case "$issue_status" in
+        0|2) ;;
+        *) warn '订阅 IP 证书申请失败。请检查公网 TCP 80 是否转发到本机且未被占用。'; return 1 ;;
+    esac
+    case "$SERVICE_KIND" in
+        systemd) reload_cmd="if systemctl is-active --quiet $SUBSCRIPTION_SERVICE; then systemctl restart $SUBSCRIPTION_SERVICE; fi" ;;
+        openrc) reload_cmd="if rc-service $SUBSCRIPTION_SERVICE status >/dev/null 2>&1; then rc-service $SUBSCRIPTION_SERVICE restart; fi" ;;
+        *) return 1 ;;
+    esac
+    run_with_timeout 60 "$acme_bin" --install-cert --home "$acme_home" --config-home "$acme_config" \
+        -d "$subscription_ip" --ecc --key-file "$cert_dir/privkey.pem" \
+        --fullchain-file "$cert_dir/fullchain.pem" --reloadcmd "$reload_cmd" || return 1
+    chmod 0600 "$cert_dir/privkey.pem" || return 1
+    renewal_tmp=$(umask 077; mktemp "$SUBSCRIPTION_RENEWAL.XXXXXX") || return 1
+    if ! {
+        printf 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n'
+        printf '23 4,16 * * * root %s --cron --home %s --config-home %s\n' "$acme_bin" "$acme_home" "$acme_config"
+    } > "$renewal_tmp" || ! chmod 0644 "$renewal_tmp" || ! mv -f "$renewal_tmp" "$SUBSCRIPTION_RENEWAL"; then
+        rm -f "$renewal_tmp"
+        return 1
+    fi
+)
+
+setup_ip_subscriptions() (
+    if ! command -v python3 >/dev/null 2>&1; then
+        if [ "$OS_FAMILY" = alpine ]; then apk add --no-cache python3 || return 1
+        else DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-install-recommends python3 || return 1; fi
+    fi
+    subscription_tmp=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/sb-subscription.XXXXXX") || return 1
+    trap 'rm -f "$subscription_tmp/helper.py"; rmdir "$subscription_tmp"' 0
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    helper="$subscription_tmp/helper.py"
+    bundled="$(dirname "$0")/scripts/sb-subscription.py"
+    subscription_helper_matches() {
+        helper_hash=$(sha256sum "$1") || return 1
+        [ "${helper_hash%% *}" = "$SUBSCRIPTION_SHA256" ]
+    }
+    for source in "$SUBSCRIPTION_BIN" "$bundled"; do
+        if [ -s "$source" ] && subscription_helper_matches "$source"; then
+            cp "$source" "$helper" || return 1
+            break
+        fi
+    done
+    if [ ! -s "$helper" ]; then
+        curl -fsSL --retry 2 --connect-timeout 8 --max-time 60 \
+            "$MANAGER_RAW_BASE/scripts/sb-subscription.py?v=$SUBSCRIPTION_SHA256" -o "$helper" || return 1
+    fi
+    if ! subscription_helper_matches "$helper"; then
+        warn '订阅服务程序 SHA-256 校验失败。请发布与管理器配套的脚本后重试。'
+        return 1
+    fi
+
+    subscription_config="$APP_DIR/subscription.json"
+    if [ -f "$subscription_config" ]; then
+        if python3 "$helper" install --quiet; then return 0; fi
+        subscription_ip=$(first_public_subscription_ip "$(jq -er '.ip' "$subscription_config")") || return 1
+        [ "$(jq -er '.cert' "$subscription_config")" = "$APP_DIR/subscription-cert/$subscription_ip/fullchain.pem" ] || return 1
+        issue_subscription_certificate "$subscription_ip" || return 1
+        python3 "$helper" install --quiet
+        return $?
+    fi
+
+    if [ -n "${SB_SUBSCRIPTION_IP:-}" ]; then
+        subscription_ip=$(first_public_subscription_ip "$SB_SUBSCRIPTION_IP") || {
+            warn 'SB_SUBSCRIPTION_IP 必须是公网 IPv4 或 IPv6。'; return 1;
+        }
+    elif [ "${NODE_IP_MODE:-dual}" = ipv6 ]; then
+        subscription_ip=$(first_public_subscription_ip "${ORIGIN_IPV6:-}" ||
+            first_public_subscription_ip "$(detect_public_ip 6)") || {
+            warn '未找到可用于订阅的公网 IPv6，请设置 SB_SUBSCRIPTION_IP 后重试。'; return 1;
+        }
+    else
+        subscription_ip=$(first_public_subscription_ip "${ORIGIN_ADDR:-}" "${ORIGIN_IPV6:-}" ||
+            first_public_subscription_ip "$(detect_public_ip 4)" ||
+            first_public_subscription_ip "$(detect_public_ip 6)") || {
+            warn '未找到可用于订阅的公网 IP，请设置 SB_SUBSCRIPTION_IP 后重试。'; return 1;
+        }
+    fi
+    subscription_port=${SB_SUBSCRIPTION_PORT:-8443}
+    if ! valid_port "$subscription_port"; then
+        warn '订阅监听端口必须为 1024–65535。'; return 1
+    fi
+    if ! port_is_available "$subscription_port"; then
+        if [ -n "${SB_SUBSCRIPTION_PORT:-}" ]; then warn '指定的订阅监听端口已被占用。'; return 1; fi
+        subscription_port=$(pick_random_range_port 20000 39999) || return 1
+    fi
+    cert_dir="$APP_DIR/subscription-cert/$subscription_ip"
+    set -- install --quiet --ip "$subscription_ip" --port "$subscription_port" \
+        --cert "$cert_dir/fullchain.pem" --key "$cert_dir/privkey.pem"
+    if [ -n "${SB_SUBSCRIPTION_PUBLIC_PORT:-}" ]; then
+        valid_port "$SB_SUBSCRIPTION_PUBLIC_PORT" || { warn '订阅公网映射端口必须为 1024–65535。'; return 1; }
+        set -- "$@" --public-port "$SB_SUBSCRIPTION_PUBLIC_PORT"
+    fi
+    issue_subscription_certificate "$subscription_ip" || return 1
+    python3 "$helper" "$@"
+)
+
 show_subscription_links() {
     msg '============== HTTPS 订阅链接 =============='
     if [ ! -x "$SUBSCRIPTION_BIN" ]; then
-        printf '订阅服务尚未安装。请在 VPS 上运行 python3 sb-subscription.py install 并填写公网 IP 和对应的证书。\n'
+        printf '订阅服务尚未安装。修复公网 IP 或 TCP 80 的问题后执行 sb-manager subscription setup。\n'
         printf '安装说明：https://github.com/mxw1589/jiedian#vps-ip-订阅\n'
     elif subscription_urls=$("$SUBSCRIPTION_BIN" urls 2>/dev/null) && [ -n "$subscription_urls" ]; then
         printf '%s\n' "$subscription_urls"
@@ -3513,6 +3653,15 @@ show_nodes() {
     printf '===========================================\n'
 }
 
+show_install_results() {
+    if setup_ip_subscriptions; then
+        show_nodes with-subscriptions
+    else
+        warn '订阅未能启用，节点已安装。修复上方问题后执行 sb-manager subscription setup。'
+        show_nodes
+    fi
+}
+
 overlay_install() {
     need_root
     msg '========== sing-box 覆盖安装（保留所选协议和现有凭据） =========='
@@ -3548,7 +3697,7 @@ overlay_install() {
         argo_connection_info
     fi
     msg '覆盖升级完成：保留原有已选协议、UUID、密码、密钥、端口和节点路径。'
-    show_nodes
+    show_install_results
 }
 
 add_pick_port() {
@@ -4031,7 +4180,7 @@ add_missing_protocols() {
     fi
 
     msg '增量添加完成。旧节点参数保持不变；以下为当前全部已安装节点：'
-    show_nodes
+    show_install_results
     msg '新增协议需要在防火墙 / NAT 服务商开放或映射的 TCP 端口：'
     [ "$add_anytls" -eq 0 ] || printf '  AnyTLS：%s/tcp\n' "$ANYTLS_PORT"
     [ "$add_reality" -eq 0 ] || printf '  VLESS Reality：%s/tcp\n' "$REALITY_PORT"
@@ -4422,7 +4571,7 @@ install_from_config() {
     web_sync_modified=0
 
     msg '安装完成。仅显示已选择的协议节点：'
-    show_nodes
+    show_install_results
     msg '需要公网入站放行的 TCP 端口（Argo WS 不需要 NAT 入站端口）：'
     [ "$ENABLE_ANYTLS" = 0 ] || printf '  AnyTLS: %s/tcp\n' "$ANYTLS_PORT"
     [ "$ENABLE_VLESS_REALITY" = 0 ] || printf '  VLESS Reality: %s/tcp\n' "$REALITY_PORT"
@@ -5896,14 +6045,19 @@ uninstall_manager() {
     cf_managed=0; [ ! -f "$APP_DIR/cloudflared-managed" ] || cf_managed=1
     msg '正在停止 sing-box / Cloudflare Tunnel 服务……'
     if [ "$SERVICE_KIND" = systemd ]; then
+        systemctl disable --now "$SUBSCRIPTION_SERVICE" >/dev/null 2>&1 || true
         systemctl disable --now "$CLOUDFLARED_SERVICE" >/dev/null 2>&1 || true
         rm -f "/etc/systemd/system/$CLOUDFLARED_SERVICE.service"
         systemctl daemon-reload >/dev/null 2>&1 || true
     elif [ "$SERVICE_KIND" = openrc ]; then
+        rc-service "$SUBSCRIPTION_SERVICE" stop >/dev/null 2>&1 || true
+        rc-update del "$SUBSCRIPTION_SERVICE" default >/dev/null 2>&1 || true
         rc-service "$CLOUDFLARED_SERVICE" stop >/dev/null 2>&1 || true
         rc-update del "$CLOUDFLARED_SERVICE" default >/dev/null 2>&1 || true
         rm -f "/etc/init.d/$CLOUDFLARED_SERVICE"
     fi
+    rm -f "/etc/systemd/system/$SUBSCRIPTION_SERVICE.service" "/etc/init.d/$SUBSCRIPTION_SERVICE" "$SUBSCRIPTION_RENEWAL"
+    [ ! -f "$APP_DIR/subscription.json" ] || rm -f "$SUBSCRIPTION_BIN"
     rm -f "$CLOUDFLARED_RUN"
     if [ "$SERVICE_KIND" = systemd ]; then
         systemctl disable --now sing-box >/dev/null 2>&1 || true
@@ -7086,6 +7240,18 @@ main() {
     fi
     if [ "${1:-}" = nodes ]; then
         load_state
+        show_nodes with-subscriptions
+        return 0
+    fi
+    if [ "${1:-}" = subscription ]; then
+        [ "$#" -eq 2 ] && [ "$2" = setup ] || err '用法：sb-manager subscription setup'
+        [ -s "$STATE_FILE" ] || err '请先安装节点，再启用订阅。'
+        load_state
+        if [ -f /etc/alpine-release ]; then OS_FAMILY=alpine
+        elif [ -f /etc/debian_version ]; then OS_FAMILY=debian
+        else err '仅支持 Debian 和 Alpine Linux。'; fi
+        detect_service_manager || err '订阅需要运行中的 systemd 或 OpenRC。'
+        setup_ip_subscriptions || err '订阅未能启用，请检查上方原因及公网 TCP 80 后重试。'
         show_nodes with-subscriptions
         return 0
     fi

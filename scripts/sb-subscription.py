@@ -251,9 +251,9 @@ def sing_box_json(nodes):
 
 
 FORMATS = {
-    "clash.yaml": ("Clash/Mihomo", "application/yaml; charset=utf-8", clash_yaml),
-    "sing-box.json": ("sing-box", "application/json", sing_box_json),
     "v2rayn.txt": ("v2rayN", "text/plain; charset=utf-8", v2rayn_subscription),
+    "sing-box.json": ("sing-box", "application/json", sing_box_json),
+    "clash.yaml": ("Clash/Mihomo", "application/yaml; charset=utf-8", clash_yaml),
 }
 
 
@@ -538,9 +538,9 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(argv)
     try:
-        if args.action == "run-service" or (args.action == "urls" and args.ip is None):
+        if args.action == "run-service" or (args.action in ("urls", "install") and args.ip is None):
             if not SERVICE_CONFIG.is_file():
-                parser.error("尚未安装常驻订阅服务。请先运行 install；手动部署可用 urls --ip 查看链接。")
+                parser.error("尚未配置常驻订阅服务。首次安装需要 --ip；手动部署可用 urls --ip 查看链接。")
             args = parser.parse_args(configured_args(argv))
         if not args.ip or args.ip.is_unspecified or args.ip.is_multicast or "%" in str(args.ip):
             parser.error("--ip 必须是客户端可连接的 IP。")
@@ -554,7 +554,8 @@ def main(argv=None):
             parser.error(f"{args.action} 需要 --cert 和 --key。")
         if args.action == "install":
             token = install_service(args)
-            print_urls(args.ip, port, token)
+            if not args.quiet:
+                print_urls(args.ip, port, token)
             return
         read_state(args.state)
         context = tls_context(args.cert, args.key, args.ip)

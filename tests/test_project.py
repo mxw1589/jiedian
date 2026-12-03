@@ -27,13 +27,14 @@ for ref in re.findall(r'"([^"]+)"', ids_arr.group(1)):
     assert ref in ids, f"event binding references missing DOM id: {ref}"
 
 assert 'v1.5.4' in html
-assert '<meta name="application-version" content="1.5.7">' in html
-assert '<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.7</strong>' in html
+version = re.search(r'^# PROJECT_VERSION=(\S+)$', shell, re.M).group(1)
+assert f'<meta name="application-version" content="{version}">' in html
+assert f'<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v{version}</strong>' in html
 assert html.index('<div class="version-banner">') < html.index('<div class="wrap">')
 assert 'schema:11' in html
 assert 'WEB_CERT_ROLLBACK=1' in shell and 'WEB_SERVICE_MANAGER_DETECT=1' in shell and 'WEB_SECURE_TMPFILES=1' in shell
 assert "require_marker 'WEB_CERT_ROLLBACK=1'" in html
-assert 'EXPECTED_VERSION=\"1.5.7\"' in html
+assert f'EXPECTED_VERSION="{version}"' in html
 assert 'EXPECTED_SHA256=\"' in html
 assert 'sh -n \"$SH\"' in html and 'sha256sum \"$SH\"' in html
 assert 'MANAGER_BACKUP=\"$MANAGER_DIR/.sb-manager.backup.$$\"' in html

@@ -6,26 +6,16 @@ import re
 import shutil
 import subprocess
 import tempfile
-from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 html = (ROOT / "index.html").read_text(encoding="utf-8")
-script_name = "sb-manager-debian-alpine.sh"
-shell = (ROOT / script_name).read_bytes()
+shell = (ROOT / "sb-manager-debian-alpine.sh").read_bytes()
 expected_version = re.search(r'const EXPECTED_VERSION="(\d+\.\d+\.\d+)";', html)
 assert expected_version, "expected version pin missing or malformed"
-raw = re.search(
-    r'const RAW_URL="(https://raw\.githubusercontent\.com/mxw1589/jiedian/'
-    r'([0-9a-f]{40})/sb-manager-debian-alpine\.sh)";', html
-)
-assert raw, "installer download URL must pin a Git commit"
-if f'# PROJECT_VERSION={expected_version.group(1)}\n'.encode() not in shell:
-    # A CLI release can precede the publication of its pinned browser installer.
-    if (ROOT / ".git").exists() and shutil.which("git"):
-        shell = subprocess.check_output(["git", "show", f"{raw.group(2)}:{script_name}"], cwd=ROOT)
-    else:
-        with urlopen(raw.group(1), timeout=15) as published:
-            shell = published.read()
+assert (
+    'const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh'
+    f'?v={expected_version.group(1)}";'
+) in html, "installer must download from the fixed repository with the expected version as a cache key"
 expected = re.search(r'const EXPECTED_SHA256="([0-9a-f]{64})";', html)
 assert expected, "expected SHA-256 pin missing or malformed"
 actual = hashlib.sha256(shell).hexdigest()
@@ -41,6 +31,7 @@ assert 'mv -f "$MANAGER_TMP" "$MANAGER_PATH"' in html
 assert 'mv -f "$MANAGER_BACKUP" "$MANAGER_PATH"' in html
 assert 'WEB_INSTALL_INTEGRITY=1' in html and 'WEB_MANAGER_LOCK=1' in html
 assert 'CF_DIAGNOSTICS=1' in html and 'WARP_BACKEND_SELECTION=1' in html
+assert "require_marker 'WEB_IP_SUBSCRIPTIONS=1'" in html
 assert 'NAIVE_CLIENT_IP_TARGET=1' in html
 assert 'NAIVE_ORIGIN_IP_ONLY=1' in html
 assert '版本不匹配' in html and 'SHA-256 不匹配' in html
