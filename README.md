@@ -1,4 +1,15 @@
-# Jiedian 管理器 1.5.11
+# Jiedian 管理器 1.5.13
+
+## 1.5.13 更新内容
+
+- 修复 sing-box 订阅导入后默认无法联网的问题：默认选择第一个实际节点，不再依赖外部测速 URL；多节点仍保留 `auto` 选项供手动切换。
+- 新增 `sb-manager subscription rotate` 和主菜单 26：重新生成订阅访问令牌，验证服务重启成功后使旧的三个订阅地址立即失效；失败时恢复旧令牌。
+- 主菜单新增 25：更新管理脚本，沿用 `release.json` 的 SHA-256 校验、备份和原子替换，不重建节点配置。
+
+## 1.5.12 更新内容
+
+- sing-box 启动时请求将系统代理指向 `127.0.0.1:2080`。遵循系统代理的应用可直接使用，其他应用可手动填写该 HTTP/SOCKS 代理。使用前请停止占用该端口或同时管理系统代理的其他客户端。
+- 多节点订阅提供 `auto` 测速选择；1.5.13 起默认改为首个实际节点，避免测速地址不可达影响初始联网。
 
 ## 1.5.11 更新内容
 
@@ -153,6 +164,14 @@ python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
 
 订阅链接含随机访问令牌，响应含节点凭据。仅在自己的客户端使用链接。令牌保存于权限为 `0600` 的 `/etc/sing-box/subscription.token`，重复安装会沿用已有令牌。
 
+如需废弃所有旧订阅链接并重新生成，在 VPS 上执行：
+
+```sh
+sb-manager subscription rotate
+```
+
+该命令会先更新订阅服务脚本，再生成新令牌并重启服务；只有新令牌通过 HTTPS 健康检查后才显示新链接。成功后，旧的 v2rayN、sing-box 和 Clash / Mihomo 地址全部返回 404。若重启或健康检查失败，会尝试恢复旧令牌和原服务状态。
+
 手动管理的证书续期后执行 `systemctl restart sb-manager-subscription`（systemd）或 `rc-service sb-manager-subscription restart`（OpenRC）。
 
 手动部署仍可用 `python3 scripts/sb-subscription.py serve` 加同样的 IP、端口与证书参数启动，或用 `urls --ip` 加相同的 IP 和端口参数查看链接。服务管理器调用手动模式时，在 `serve` 后加 `--quiet`，避免写入带令牌的链接。
@@ -161,7 +180,8 @@ python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
 
 - `sb-manager warp wireproxy-install` 使用 WGCF + WireProxy 为 Linux VPS 建立用户态 WARP WireGuard/SOCKS5 后端，不创建 wg0、不替换系统默认路由。
 - `sb-manager warp diagnose [domain]` 检查后端健康、SOCKS5 出站、sing-box route/sniff、域名后缀匹配和服务状态。
-- `sb-manager version` 显示管理器版本；`sb-manager update --check` 检查更新；`sb-manager update` 校验 `release.json` 的 SHA-256 后备份并原子更新管理器。
+- `sb-manager version` 显示管理器版本；`sb-manager update --check` 检查更新；`sb-manager update` 校验 `release.json` 的 SHA-256 后备份并原子更新管理器。主菜单 25 可执行同一更新。
+- `sb-manager subscription setup` 部署 / 更新订阅服务；`sb-manager subscription rotate` 轮换访问令牌并废弃全部旧订阅地址。主菜单 26 提供相同操作。
 - WARP 域名分流仍为 TCP-only；UDP/QUIC、DNS、裸 IP、ECH 隐藏 SNI 不保证按域名后缀匹配。
 
 ## 1.4.9 更新内容

@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.11
+# PROJECT_VERSION=1.5.13
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -47,7 +47,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='919adc7223270d4be62f2523a64d889b7c952de4aa278774a1a34236ce2ccf56'
+SUBSCRIPTION_SHA256='2b29123d32588c557805905dba38d4cd75344af67b0741abd415146fb3473dc6'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_PROXY_PORT=40000
 MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
@@ -3483,6 +3483,15 @@ setup_ip_subscriptions() (
     fi
     issue_subscription_certificate "$subscription_ip" || return 1
     python3 "$helper" "$@"
+)
+
+rotate_ip_subscriptions() (
+    if [ ! -f "$APP_DIR/subscription.json" ]; then
+        warn '尚未配置 IP 订阅。请先执行 sb-manager subscription setup。'
+        return 1
+    fi
+    setup_ip_subscriptions || return 1
+    "$SUBSCRIPTION_BIN" rotate --quiet
 )
 
 show_subscription_links() {
@@ -7131,6 +7140,8 @@ menu() {
         printf '22. 自定义域名后缀分流管理\n'
         printf '23. TCP BBR 智能网络调优\n'
         printf '24. Cloudflare IP / Turnstile / WARP 验证诊断\n'
+        printf '25. 更新管理脚本（保留节点与现有配置）\n'
+        printf '26. 重新生成订阅地址（立即废弃旧地址）\n'
         printf '0. 退出\n'
         printf '请选择：'
         IFS= read -r choice || choice=0
@@ -7162,6 +7173,15 @@ menu() {
                 printf '输入需要检测的域名（留空仅检测出口与 Turnstile）：'
                 IFS= read -r cf_domain || cf_domain=
                 cf_diagnose "$cf_domain"
+                ;;
+            25) manager_update; exit 0 ;;
+            26)
+                if rotate_ip_subscriptions; then
+                    msg '订阅地址已重新生成；之前的三个订阅地址均已失效。'
+                    show_nodes with-subscriptions
+                else
+                    warn '订阅地址轮换失败；请检查订阅服务状态和日志。'
+                fi
                 ;;
             0) exit 0 ;;
             *) warn '无效选项。' ;;
@@ -7244,14 +7264,21 @@ main() {
         return 0
     fi
     if [ "${1:-}" = subscription ]; then
-        [ "$#" -eq 2 ] && [ "$2" = setup ] || err '用法：sb-manager subscription setup'
+        [ "$#" -eq 2 ] || err '用法：sb-manager subscription {setup|rotate}'
+        case "$2" in setup|rotate) ;; *) err '用法：sb-manager subscription {setup|rotate}' ;; esac
         [ -s "$STATE_FILE" ] || err '请先安装节点，再启用订阅。'
         load_state
         if [ -f /etc/alpine-release ]; then OS_FAMILY=alpine
         elif [ -f /etc/debian_version ]; then OS_FAMILY=debian
         else err '仅支持 Debian 和 Alpine Linux。'; fi
         detect_service_manager || err '订阅需要运行中的 systemd 或 OpenRC。'
-        setup_ip_subscriptions || err '订阅未能启用，请检查上方原因及公网 TCP 80 后重试。'
+        if [ "$2" = setup ]; then
+            setup_ip_subscriptions || err '订阅未能启用，请检查上方原因及公网 TCP 80 后重试。'
+        else
+            [ -f "$APP_DIR/subscription.json" ] || err '尚未配置 IP 订阅；请先执行 sb-manager subscription setup。'
+            rotate_ip_subscriptions || err '订阅地址轮换失败；旧地址保留或请检查服务状态后重试。'
+            msg '订阅地址已重新生成；之前的三个订阅地址均已失效。'
+        fi
         show_nodes with-subscriptions
         return 0
     fi

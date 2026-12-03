@@ -163,14 +163,23 @@ def installed_nodes(state):
 def sing_box_config(nodes):
     if not nodes:
         return None
+    tags = [node["tag"] for node in nodes]
+    # Never make a network probe the default route: the probe endpoint may be
+    # blocked even when the proxy nodes themselves are healthy.
+    selector = {"type": "selector", "tag": "proxy", "outbounds": tags, "default": tags[0]}
+    groups = [selector]
+    if len(tags) > 1:
+        selector["outbounds"] = ["auto", *tags]
+        groups.append({"type": "urltest", "tag": "auto", "outbounds": tags,
+                       "url": "https://www.gstatic.com/generate_204", "interval": "3m"})
     return {
         "log": {"level": "warn"},
         "dns": {"servers": [{"type": "local", "tag": "local"}], "final": "local"},
         "inbounds": [
-            {"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080},
+            {"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080,
+             "set_system_proxy": True},
         ],
-        "outbounds": [{"type": "selector", "tag": "proxy", "outbounds": [node["tag"] for node in nodes]},
-                      *nodes, {"type": "direct", "tag": "direct"}],
+        "outbounds": [*groups, *nodes, {"type": "direct", "tag": "direct"}],
         "route": {"rules": [{"action": "sniff"}, {"protocol": "dns", "action": "hijack-dns"}],
                   "default_domain_resolver": "local", "auto_detect_interface": True, "final": "proxy"},
     }
@@ -447,6 +456,63 @@ def wait_for_https(args, token):
             sleep(0.2)
 
 
+def rotate_service(args):
+    """Rotate the bearer token and verify the restarted service before success."""
+    if os.name != "posix" or os.geteuid() != 0:
+        raise ValueError("请在 VPS 上以 root 运行 rotate。")
+    import fcntl
+
+    lock_path = APP_DIR / "subscription.install.lock"
+    with lock_path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        read_state(args.state)
+        tls_context(args.cert, args.key, args.ip)
+        read_token(args.token_file)
+        old_data = args.token_file.read_bytes()
+        old_mode = S_IMODE(args.token_file.stat().st_mode)
+        new_token = secrets.token_urlsafe(32)
+        if not TOKEN_PATTERN.fullmatch(new_token):
+            raise ValueError("无法生成有效的订阅令牌。")
+
+        _, _, _, manager, _ = service_files()
+        systemd = manager == ["systemctl"]
+
+        def service(action, check=True):
+            command = manager + ([action, SERVICE_NAME] if systemd else [SERVICE_NAME, action])
+            return subprocess.run(command, check=check, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL)
+
+        status_command = manager + (["is-active", SERVICE_NAME] if systemd else [SERVICE_NAME, "status"])
+        was_active = subprocess.run(status_command, check=False, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL).returncode == 0
+        start_attempted = False
+        try:
+            replace_file(args.token_file, f"{new_token}\n".encode("ascii"), 0o600)
+            start_attempted = True
+            service("restart" if was_active else "start")
+            wait_for_https(args, new_token)
+        except BaseException as error:
+            # Restore the previous credential and service state if rotation
+            # or the post-restart health check fails.
+            rollback_errors = []
+            try:
+                replace_file(args.token_file, old_data, old_mode)
+            except OSError as rollback_error:
+                rollback_errors.append(f"恢复旧令牌失败：{rollback_error}")
+            if start_attempted:
+                try:
+                    if was_active:
+                        service("restart", check=False)
+                    else:
+                        service("stop", check=False)
+                except (OSError, subprocess.CalledProcessError) as rollback_error:
+                    rollback_errors.append(f"恢复订阅服务状态失败：{rollback_error}")
+            if rollback_errors:
+                raise RuntimeError("订阅地址轮换失败；" + "；".join(rollback_errors)) from error
+            raise
+    return new_token
+
+
 def install_service(args):
     if os.name != "posix" or os.geteuid() != 0:
         raise ValueError("请在 VPS 上以 root 运行 install。")
@@ -522,7 +588,7 @@ def configured_args(arguments):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="通过 VPS IP 提供 Clash/Mihomo、sing-box 和 v2rayN 订阅。")
-    parser.add_argument("action", choices=("install", "serve", "urls", "run-service"))
+    parser.add_argument("action", choices=("install", "serve", "urls", "rotate", "run-service"))
     parser.add_argument("--ip", type=ip_address, help="客户端访问的 VPS IPv4 或 IPv6")
     parser.add_argument("--port", type=listen_port, default=8443, help="HTTPS 监听端口")
     parser.add_argument("--public-port", type=listen_port, help="NAT 公网端口，与监听端口相同时可省略")
@@ -531,12 +597,14 @@ def main(argv=None):
     parser.add_argument("--token-file", type=Path, default=APP_DIR / "subscription.token")
     parser.add_argument("--cert", type=Path, help="包含该 IP 的证书链 PEM")
     parser.add_argument("--key", type=Path, help="证书私钥 PEM")
-    parser.add_argument("--quiet", action="store_true", help="启动时不打印带令牌的订阅链接")
+    parser.add_argument("--quiet", action="store_true", help="不打印包含访问令牌的订阅链接")
     argv = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(argv)
     try:
-        if args.action == "run-service" or (args.action in ("urls", "install") and args.ip is None):
+        if args.action == "run-service" or (args.action in ("urls", "install", "rotate") and args.ip is None):
             if not SERVICE_CONFIG.is_file():
+                if args.action == "rotate":
+                    parser.error("尚未配置常驻订阅服务；请先执行 sb-manager subscription setup。")
                 parser.error("尚未配置常驻订阅服务。首次安装需要 --ip；手动部署可用 urls --ip 查看链接。")
             args = parser.parse_args(configured_args(argv))
         if not args.ip or args.ip.is_unspecified or args.ip.is_multicast or "%" in str(args.ip):
@@ -551,6 +619,11 @@ def main(argv=None):
             parser.error(f"{args.action} 需要 --cert 和 --key。")
         if args.action == "install":
             token = install_service(args)
+            if not args.quiet:
+                print_urls(args.ip, port, token)
+            return
+        if args.action == "rotate":
+            token = rotate_service(args)
             if not args.quiet:
                 print_urls(args.ip, port, token)
             return

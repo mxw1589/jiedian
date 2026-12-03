@@ -114,10 +114,15 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 assert b"private-reality-key" not in data and b"private-cloudflare-token" not in data
                 config = json.loads(data)
                 selectable = config["outbounds"][0]["outbounds"]
-                assert len(set(selectable)) == 14
-                assert selectable == [node["tag"] for node in config["outbounds"][1:-1]]
+                auto = config["outbounds"][1]
+                assert config["outbounds"][0]["default"] == auto["outbounds"][0]
+                assert config["outbounds"][0]["default"] != "auto"
+                assert auto["type"] == "urltest" and auto["tag"] == "auto"
+                assert len(set(auto["outbounds"])) == 14
+                assert auto["outbounds"] == [node["tag"] for node in config["outbounds"][2:-1]]
+                assert selectable == ["auto", *auto["outbounds"]]
                 assert {node["server"] for node in config["outbounds"] if node["type"] == "naive"} == {STATE["origin_addr"], STATE["origin_ipv6"]}
-                assert config["inbounds"] == [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}]
+                assert config["inbounds"] == [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080, "set_system_proxy": True}]
                 assert next(n for n in config["outbounds"] if n["type"] == "naive")["tls"]["server_name"] == "tls.example.com"
                 snell = [n for n in config["outbounds"] if n["type"] == "snell"]
                 assert len(snell) == 2 and all(n["version"] == 6 and n["mode"] == "unshaped" for n in snell)
@@ -148,7 +153,7 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             state_file.write_text(json.dumps(snell_only), encoding="utf-8")
             assert_status(opener, f"{origin}/clash.yaml", 503)
             with opener.open(f"{origin}/sing-box.json", timeout=5) as response:
-                assert {node["type"] for node in json.load(response)["outbounds"]} == {"selector", "snell", "direct"}
+                assert {node["type"] for node in json.load(response)["outbounds"]} == {"selector", "urltest", "snell", "direct"}
         finally:
             server.shutdown()
             thread.join(timeout=5)
@@ -167,6 +172,8 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
          lambda action: ["rc-service", "sb-manager-subscription", action]),
     ):
         commands = []
+        token_file.write_text(f"{token}\n", encoding="ascii")
+        token_file.chmod(0o600)
         unit = work / service_id
         installed_script = work / f"installed {manager}"
         config = work / f"{manager}.json"
@@ -228,10 +235,45 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             assert service_command("restart") in commands and service_command("stop") in commands
             assert commands[-1] == service_command("start") and enable not in commands
 
-print("PASS: authenticated HTTPS IP subscriptions, client formats, live state refresh, service install and rollback")
+            # A successful rotation changes the token, restarts the service,
+            # and only then reports success to the caller.
+            health.side_effect = None
+            old_token = SUB["read_token"](token_file)
+            commands.clear()
+            with redirect_stdout(StringIO()) as rotated:
+                SUB["main"](["rotate", "--quiet"])
+            new_token = SUB["read_token"](token_file)
+            assert new_token != old_token and len(new_token) == 43
+            assert service_command("restart") in commands
+            assert health.call_args[0][1] == new_token
+            with redirect_stdout(StringIO()) as new_urls:
+                SUB["main"](["urls"])
+            assert new_token in new_urls.getvalue() and old_token not in new_urls.getvalue()
+            assert not rotated.getvalue()
+
+            # A failed health check rolls the token file and active service back.
+            commands.clear()
+            health.side_effect = OSError("simulated new-token health failure")
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()) as diagnostics:
+                try:
+                    SUB["main"](["rotate", "--quiet"])
+                except SystemExit as error:
+                    assert error.code == 1
+                else:
+                    raise AssertionError("Expected failed token rotation")
+            assert SUB["read_token"](token_file) == new_token
+            assert commands.count(service_command("restart")) >= 2
+            assert "simulated new-token health failure" in diagnostics.getvalue()
+
+print("PASS: authenticated HTTPS subscriptions, client formats, safe token rotation and rollback")
 
 manager = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
 assert "1) show_nodes with-subscriptions ;;" in manager
+assert "25. 更新管理脚本（保留节点与现有配置）" in manager
+assert "26. 重新生成订阅地址（立即废弃旧地址）" in manager
+assert '25) manager_update; exit 0 ;;' in manager
+assert '26)' in manager and 'rotate_ip_subscriptions' in manager
+assert '用法：sb-manager subscription {setup|rotate}' in manager
 assert 'if [ "${1:-}" = nodes ]; then\n        load_state\n        show_nodes with-subscriptions' in manager
 display = manager[manager.index("show_subscription_links() {"):manager.index("\noverlay_install() {")]
 with TemporaryDirectory(prefix="jiedian-node-subscriptions-") as work:
@@ -350,7 +392,6 @@ if [ "$1" = nt ]; then
     chmod() { :; }
 fi
 grep() { :; }
-apt-get() { :; }
 install_acme() { :; }
 msg() { :; }
 run_with_timeout() {
@@ -363,7 +404,13 @@ run_with_timeout() {
 """
     issue = shell_function("issue_subscription_certificate", "setup_ip_subscriptions")
     harness.write_bytes((test_setup + issue + '\nissue_subscription_certificate 1.1.1.1\n').encode())
-    subprocess.run(["sh", harness.name, os.name], cwd=work, check=True)
+    stub_bin = work / "bin"
+    stub_bin.mkdir()
+    apt_stub = stub_bin / "apt-get"
+    apt_stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    apt_stub.chmod(0o755)
+    test_env = dict(os.environ, PATH=f"{stub_bin}:{os.environ.get('PATH', '')}")
+    subprocess.run(["sh", harness.name, os.name], cwd=work, check=True, env=test_env)
     args = (work / "acme-args").read_text(encoding="utf-8").splitlines()
     assert args[args.index("--certificate-profile") + 1] == "shortlived"
     assert args[args.index("--days") + 1] == "3" and "--listen-v4" in args
