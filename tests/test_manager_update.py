@@ -19,5 +19,11 @@ assert 'sb-manager subscription rotate' in (ROOT/'README.md').read_text(encoding
 assert "25) manager_update install && subscription_update ;;" in shell
 assert "26) rotate_subscription_address ;;" in shell
 assert 'subscription_update() (' in shell and 'rotate_subscription_address() {' in shell
+push_script = (ROOT/'一键push到github.bat').read_text(encoding='utf-8')
+assert 'git merge --no-edit --no-overwrite-ignore FETCH_HEAD' in push_script
+assert 'git merge --no-edit --no-overwrite-ignore -X ours FETCH_HEAD' in push_script
+assert 'git merge --abort' in push_script
+assert 'no force push was attempted' in push_script
+assert 'Non-conflicting GitHub changes were retained' in push_script
 subprocess.run(['sh','-n',str(ROOT/'sb-manager-debian-alpine.sh')],check=True)
 print('PASS: CLI version/update command, release manifest version and SHA-256, and shell syntax')

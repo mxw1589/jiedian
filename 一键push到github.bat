@@ -54,30 +54,50 @@ if "%PUSH_URL%"=="%REPO_URL%" set "GIT_NETWORK_OPTIONS=-c http.version=HTTP/1.1 
 git %GIT_NETWORK_OPTIONS% fetch --no-tags "%PUSH_URL%" refs/heads/main || goto :fetch_failed
 
 :merge_fetched
-set "PUSH_OK="
-(
-    git merge --no-edit --no-overwrite-ignore FETCH_HEAD
-    if errorlevel 1 (
-        git rev-parse --verify --quiet MERGE_HEAD >nul && (
-            git merge --abort || echo [ERROR] Could not abort the merge. Check git status.
-        )
-        echo [ERROR] Could not merge GitHub main. Local commits are kept. Resolve the Git error and retry.
-    ) else (
-        echo [4/4] Pushing main to GitHub...
-        git %GIT_NETWORK_OPTIONS% push -u origin refs/heads/main:refs/heads/main
-        if errorlevel 1 (
-            echo [ERROR] Push failed. Local commits are kept; no force push was attempted.
-            echo Check the Git output above. If GitHub main changed during the push, run this file again.
-        ) else (
-            echo [SUCCESS] GitHub main is up to date.
-            set "PUSH_OK=1"
-        )
-    )
-    popd
-    if /i not "%~1"=="--no-pause" pause
-    if defined PUSH_OK exit /b 0
-    exit /b 1
-)
+echo [INFO] Attempting a normal three-way merge...
+git merge --no-edit --no-overwrite-ignore FETCH_HEAD
+if errorlevel 1 goto :merge_conflict
+goto :push_main
+
+:merge_conflict
+git rev-parse --verify --quiet MERGE_HEAD >nul
+if errorlevel 1 goto :merge_failed
+echo [WARN] Overlapping changes detected. Keeping local changes only for conflicting hunks...
+git merge --abort || goto :merge_abort_failed
+git merge --no-edit --no-overwrite-ignore -X ours FETCH_HEAD
+if errorlevel 1 goto :merge_retry_failed
+echo [INFO] Conflict-aware merge succeeded. Non-conflicting GitHub changes were retained; overlapping hunks use local main.
+goto :push_main
+
+:push_main
+echo [4/4] Pushing main to GitHub...
+git %GIT_NETWORK_OPTIONS% push -u origin refs/heads/main:refs/heads/main
+if errorlevel 1 goto :push_failed
+echo [SUCCESS] GitHub main is up to date.
+goto :success
+
+:merge_failed
+echo [ERROR] Git could not merge FETCH_HEAD. No push was attempted; local commits are kept.
+goto :finish
+
+:merge_abort_failed
+echo [ERROR] Git could not abort the failed merge. Do not edit files until the repository status is checked.
+goto :finish
+
+:merge_retry_failed
+git rev-parse --verify --quiet MERGE_HEAD >nul && git merge --abort
+echo [ERROR] Conflict-aware merge also failed. No force push was attempted; local commits are kept.
+goto :finish
+
+:push_failed
+echo [ERROR] Push failed. Local commits are kept; no force push was attempted.
+echo Check the Git output above. If GitHub main changed during the push, run this file again.
+goto :finish
+
+:success
+popd
+if /i not "%~1"=="--no-pause" pause
+exit /b 0
 
 :wrong_repo
 echo [ERROR] Run this batch file from the root of the Git checkout.
