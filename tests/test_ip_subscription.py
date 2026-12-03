@@ -2,7 +2,8 @@
 """Exercise real HTTPS requests and all three wire formats with synthetic nodes."""
 
 import base64
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 from io import StringIO
 from ipaddress import ip_address
 import json
@@ -11,8 +12,11 @@ import os
 import runpy
 import ssl
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, unquote, urlsplit
 from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
@@ -98,6 +102,8 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
         origin = f"{base}/sub/{token}"
         opener = build_opener(ProxyHandler({}), HTTPSHandler(context=ssl.create_default_context(cafile=str(cert))))
         try:
+            SUB["wait_for_https"](SimpleNamespace(cert=cert, ip=ip_address("127.0.0.1"),
+                                                  listen=None, port=server.server_port), token)
             assert_status(opener, f"{base}/sub/{'X' * 43}/v2rayn.txt", 404)
             assert_status(opener, f"{origin}/manager.json", 404)
             with opener.open(Request(f"{origin}/sing-box.json", method="HEAD"), timeout=5) as head:
@@ -107,11 +113,25 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 data = response.read()
                 assert b"private-reality-key" not in data and b"private-cloudflare-token" not in data
                 config = json.loads(data)
-                assert len(config["outbounds"][0]["outbounds"]) == 13
+                selectable = config["outbounds"][0]["outbounds"]
+                auto = config["outbounds"][1]
+                assert config["outbounds"][0]["default"] == auto["outbounds"][0]
+                assert config["outbounds"][0]["default"] != "auto"
+                assert auto["type"] == "urltest" and auto["tag"] == "auto"
+                assert len(set(auto["outbounds"])) == 14
+                assert auto["outbounds"] == [node["tag"] for node in config["outbounds"][2:-1]]
+                assert selectable == ["auto", *auto["outbounds"]]
+                assert {node["server"] for node in config["outbounds"] if node["type"] == "naive"} == {STATE["origin_addr"], STATE["origin_ipv6"]}
+                assert config["inbounds"] == [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080, "set_system_proxy": True}]
                 assert next(n for n in config["outbounds"] if n["type"] == "naive")["tls"]["server_name"] == "tls.example.com"
+                snell = [n for n in config["outbounds"] if n["type"] == "snell"]
+                assert len(snell) == 2 and all(n["version"] == 6 and n["mode"] == "unshaped" for n in snell)
             with opener.open(f"{origin}/clash.yaml", timeout=5) as response:
                 yaml = response.read().decode("utf-8")
-                assert '"type": "snell"' in yaml and '"mode": "unshaped"' in yaml
+                records = [json.loads(line[4:]) for line in yaml.splitlines() if line.startswith("  - {")]
+                assert {proxy["type"] for proxy in records[:-1]} == {"ss", "anytls", "vless"}
+                assert records[-1]["proxies"] == [proxy["name"] for proxy in records[:-1]]
+                assert STATE["snell_v6_psk"] not in yaml
                 assert "naive-pass" not in yaml and "reality-pass" not in yaml
             with opener.open(f"{origin}/v2rayn.txt?refresh=1", timeout=5) as response:
                 links = [urlsplit(link) for link in base64.b64decode(response.read()).decode("utf-8").splitlines()]
@@ -128,10 +148,275 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             with opener.open(f"{origin}/sing-box.json", timeout=5) as response:
                 profile = json.load(response)
                 assert any(node.get("server_port") == 35555 for node in profile["outbounds"])
-            state_file.write_text("{}", encoding="utf-8")
+            disabled = {key: False for key in STATE if key.startswith("enabled_") and key != "enabled_snell_v6"}
+            snell_only = dict(STATE, **disabled)
+            state_file.write_text(json.dumps(snell_only), encoding="utf-8")
             assert_status(opener, f"{origin}/clash.yaml", 503)
+            with opener.open(f"{origin}/sing-box.json", timeout=5) as response:
+                assert {node["type"] for node in json.load(response)["outbounds"]} == {"selector", "urltest", "snell", "direct"}
         finally:
             server.shutdown()
             thread.join(timeout=5)
 
-print("PASS: authenticated HTTPS IP subscriptions, client formats, TLS IP SAN, and live state refresh")
+    state_file.write_text(json.dumps(STATE), encoding="utf-8")
+    scope = SUB["main"].__globals__
+    real_run = subprocess.run
+    simulated_os = Mock(wraps=os, name="simulated-linux")
+    simulated_os.name = "posix"
+    simulated_os.geteuid = lambda: 0
+    fcntl = SimpleNamespace(flock=Mock(), LOCK_EX=2)
+    for manager, service_id, enable, service_command in (
+        ("systemctl", "sb-manager-subscription.service", ["systemctl", "enable", "sb-manager-subscription"],
+         lambda action: ["systemctl", action, "sb-manager-subscription"]),
+        ("rc-service", "sb-manager-subscription", ["rc-update", "add", "sb-manager-subscription", "default"],
+         lambda action: ["rc-service", "sb-manager-subscription", action]),
+    ):
+        commands = []
+        token_file.write_text(f"{token}\n", encoding="ascii")
+        token_file.chmod(0o600)
+        unit = work / service_id
+        installed_script = work / f"installed {manager}"
+        config = work / f"{manager}.json"
+        active = False
+
+        def fake_run(command, **kwargs):
+            if command[0] == "openssl":
+                return real_run(command, **kwargs)
+            commands.append(command)
+            if command == service_command("is-active" if manager == "systemctl" else "status"):
+                return subprocess.CompletedProcess(command, 0 if active else 3)
+            return subprocess.CompletedProcess(command, 0)
+
+        backend = (unit, 0o755, "test unit\n", [manager], enable)
+        health = Mock()
+        with patch.dict(scope, {"APP_DIR": work, "SERVICE_CONFIG": config, "SERVICE_EXEC": installed_script,
+                                "os": simulated_os, "service_files": lambda: backend, "wait_for_https": health,
+                                "create_token": lambda _: token}), \
+             patch.dict(sys.modules, {"fcntl": fcntl}), patch.object(subprocess, "run", side_effect=fake_run):
+            args = ["install", "--ip", "127.0.0.1", "--public-port", "18443", "--cert", str(cert),
+                    "--key", str(key), "--state", str(state_file), "--token-file", str(token_file)]
+            with redirect_stdout(StringIO()) as installed:
+                SUB["main"](args)
+            with patch.dict(scope, {"os": os}), redirect_stdout(StringIO()) as displayed:
+                SUB["main"](["urls"])
+            assert installed.getvalue() == displayed.getvalue()
+            assert len(displayed.getvalue().splitlines()) == 3
+            assert [urlsplit(line.split()[-1]).path.rsplit("/", 1)[-1]
+                    for line in displayed.getvalue().splitlines()] == ["v2rayn.txt", "sing-box.json", "clash.yaml"]
+            assert all(urlsplit(line.split()[-1]).netloc == "127.0.0.1:18443"
+                       for line in displayed.getvalue().splitlines())
+            source = (ROOT / "scripts/sb-subscription.py").read_bytes()
+            assert installed_script.read_bytes() == source.replace(b"\r\n", b"\n")
+            assert unit.read_text(encoding="utf-8") == "test unit\n"
+            assert service_command("start") in commands and commands[-1] == enable
+            health.assert_called_once()
+            assert health.call_args[0][1] == token
+
+            with patch.dict(scope, {"SubscriptionServer": MagicMock()}), redirect_stdout(StringIO()) as log:
+                SUB["main"](["run-service"])
+            assert not log.getvalue()
+
+            active = True
+            with redirect_stdout(StringIO()) as quiet:
+                SUB["main"](["install", "--quiet"])
+            assert not quiet.getvalue() and service_command("restart") in commands
+            original = config.read_bytes()
+            health.side_effect = OSError("simulated bind failure")
+            commands.clear()
+            with redirect_stdout(StringIO()) as failed, redirect_stderr(StringIO()) as diagnostics:
+                try:
+                    SUB["main"](args + ["--port", "19443"])
+                except SystemExit as error:
+                    assert error.code == 1
+                else:
+                    raise AssertionError("Expected failed managed reconfiguration")
+            assert not failed.getvalue() and config.read_bytes() == original
+            assert "simulated bind failure" in diagnostics.getvalue()
+            assert service_command("restart") in commands and service_command("stop") in commands
+            assert commands[-1] == service_command("start") and enable not in commands
+
+            # A successful rotation changes the token, restarts the service,
+            # and only then reports success to the caller.
+            health.side_effect = None
+            old_token = SUB["read_token"](token_file)
+            commands.clear()
+            with redirect_stdout(StringIO()) as rotated:
+                SUB["main"](["rotate", "--quiet"])
+            new_token = SUB["read_token"](token_file)
+            assert new_token != old_token and len(new_token) == 43
+            assert service_command("restart") in commands
+            assert health.call_args[0][1] == new_token
+            with redirect_stdout(StringIO()) as new_urls:
+                SUB["main"](["urls"])
+            assert new_token in new_urls.getvalue() and old_token not in new_urls.getvalue()
+            assert not rotated.getvalue()
+
+            # A failed health check rolls the token file and active service back.
+            commands.clear()
+            health.side_effect = OSError("simulated new-token health failure")
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()) as diagnostics:
+                try:
+                    SUB["main"](["rotate", "--quiet"])
+                except SystemExit as error:
+                    assert error.code == 1
+                else:
+                    raise AssertionError("Expected failed token rotation")
+            assert SUB["read_token"](token_file) == new_token
+            assert commands.count(service_command("restart")) >= 2
+            assert "simulated new-token health failure" in diagnostics.getvalue()
+
+print("PASS: authenticated HTTPS subscriptions, client formats, safe token rotation and rollback")
+
+manager = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
+assert "1) show_nodes with-subscriptions ;;" in manager
+assert "25. 更新管理脚本（保留节点与现有配置）" in manager
+assert "26. 重新生成订阅地址（立即废弃旧地址）" in manager
+assert '25) manager_update; exit 0 ;;' in manager
+assert '26)' in manager and 'rotate_ip_subscriptions' in manager
+assert '用法：sb-manager subscription {setup|rotate}' in manager
+assert 'if [ "${1:-}" = nodes ]; then\n        load_state\n        show_nodes with-subscriptions' in manager
+display = manager[manager.index("show_subscription_links() {"):manager.index("\noverlay_install() {")]
+with TemporaryDirectory(prefix="jiedian-node-subscriptions-") as work:
+    work = Path(work)
+    harness = work / "nodes.sh"
+    setup = """
+set -eu
+APP_DIR=.
+SUBSCRIPTION_BIN=./sb-subscription
+ORIGIN_ADDR= ORIGIN_IPV6= WS_PATH= WS_SERVER=
+ENABLE_SS2022=0 ENABLE_ANYTLS=0 ENABLE_ANYTLS_REALITY=0 ENABLE_VLESS_REALITY=0
+ENABLE_WS_TLS=0 ENABLE_WS_ARGO=0 ENABLE_NAIVE=0 ENABLE_SNELL_V6=0
+msg() { printf '\\n%s\\n' "$*"; }
+node_ip_mode_label() { printf 'dual'; }
+write_naive_client_json() { :; }
+write_snell_v6_client_json() { :; }
+"""
+    harness.write_bytes((setup + display + '\nshow_nodes "$@"\n').encode())
+
+    def show(*args):
+        return subprocess.run(["sh", harness.name, *args], cwd=work, check=True, encoding="utf-8", capture_output=True).stdout
+
+    missing = show("with-subscriptions")
+    assert missing.index("订阅服务尚未安装") < missing.index("sing-box 节点信息")
+    helper = work / "sb-subscription"
+    urls = [f"https://192.0.2.20:8443/sub/{'X' * 43}/{filename}" for filename in SUB["FORMATS"]]
+    helper.write_bytes(('#!/bin/sh\ntest "$1" = urls || exit 2\nprintf "%s\\n" ' + " ".join(urls) + "\n").encode())
+    helper.chmod(0o700)
+    output = show("with-subscriptions")
+    for url in urls:
+        assert output.index("HTTPS 订阅链接") < output.index(url) < output.index("sing-box 节点信息")
+        assert url not in (work / "nodes.txt").read_text(encoding="utf-8")
+    assert "HTTPS 订阅链接" not in show()
+    helper.write_bytes(f"#!/bin/sh\nprintf '%s\\n' {urls[0]}\nexit 1\n".encode())
+    failed = show("with-subscriptions")
+    assert "无法读取订阅链接" in failed and "sing-box 节点信息" in failed and urls[0] not in failed
+
+print("PASS: menu and CLI subscriptions precede node output, including when setup is missing or broken")
+
+def shell_function(name, next_name):
+    start = manager.index(f"\n{name}()")
+    return manager[start:manager.index(f"\n{next_name}()", start)]
+
+
+assert manager.count("\n    show_install_results\n") == 3
+assert 'if [ "${1:-}" = subscription ]; then' in manager
+payload = (ROOT / "scripts/sb-subscription.py").read_bytes()
+helper_hash = hashlib.sha256(payload).hexdigest()
+assert f"SUBSCRIPTION_SHA256='{helper_hash}'" in manager
+with TemporaryDirectory(prefix="jiedian-auto-subscriptions-") as work:
+    work = Path(work)
+    (work / "helper.py").write_bytes(payload)
+    harness = work / "setup.sh"
+    test_setup = f"""
+set -eu
+APP_DIR=.
+SUBSCRIPTION_BIN=./helper.py
+SUBSCRIPTION_SHA256='{helper_hash}'
+MANAGER_RAW_BASE=https://example.invalid
+warn() {{ printf '%s\\n' "$*" >&2; }}
+detect_public_ip() {{ if [ "$1" = 6 ]; then printf '2606:4700:4700::1111'; else printf '1.1.1.1'; fi; }}
+valid_port() {{ [ "$1" -ge 1024 ] && [ "$1" -le 65535 ]; }}
+port_is_available() {{ [ "$1" != 8443 ]; }}
+pick_random_range_port() {{ printf '24443'; }}
+curl() {{ while [ "$1" != -o ]; do shift; done; printf 'bad helper' > "$2"; }}
+python3() {{
+    if [ "$1" = -c ]; then "$JIEDIAN_TEST_PYTHON" "$@"; return; fi
+    shift
+    printf '%s\\n' "$@"
+}}
+"""
+    imports = shell_function("first_public_subscription_ip", "issue_subscription_certificate")
+    imports += shell_function("setup_ip_subscriptions", "show_subscription_links")
+    body = """
+issue_subscription_certificate() { printf 'cert %s\\n' "$1"; return "${SIMULATE_ACME_FAILURE:-0}"; }
+setup_ip_subscriptions
+"""
+    harness.write_bytes((test_setup + imports + body).encode())
+
+    def auto_setup(**settings):
+        env = dict(os.environ, JIEDIAN_TEST_PYTHON=sys.executable.replace("\\", "/"), **settings)
+        return subprocess.run(["sh", harness.name], cwd=work, encoding="utf-8", capture_output=True, env=env)
+
+    auto = auto_setup(ORIGIN_ADDR="172.26.8.101", NODE_IP_MODE="ipv6", SB_SUBSCRIPTION_PUBLIC_PORT="34443")
+    assert auto.returncode == 0, auto.stderr
+    assert auto.stdout.splitlines() == [
+        "cert 2606:4700:4700::1111", "install", "--quiet", "--ip", "2606:4700:4700::1111", "--port", "24443",
+        "--cert", "./subscription-cert/2606:4700:4700::1111/fullchain.pem", "--key",
+        "./subscription-cert/2606:4700:4700::1111/privkey.pem", "--public-port", "34443",
+    ]
+    private = auto_setup(SB_SUBSCRIPTION_IP="172.26.8.101")
+    assert private.returncode == 1 and not private.stdout
+    failure = auto_setup(SIMULATE_ACME_FAILURE="1")
+    assert failure.returncode == 1 and failure.stdout.splitlines() == ["cert 1.1.1.1"]
+    (work / "subscription.json").write_text("{}", encoding="utf-8")
+    reuse = auto_setup()
+    assert reuse.returncode == 0 and reuse.stdout.splitlines() == ["install", "--quiet"]
+    (work / "helper.py").write_bytes(b"bad helper")
+    tampered = auto_setup()
+    assert tampered.returncode == 1 and "SHA-256" in tampered.stderr and not tampered.stdout
+
+print("PASS: automatic subscription installation, IPv6 and NAT port selection, saved configuration, and failure handling")
+
+with TemporaryDirectory(prefix="jiedian-subscription-renewal-") as work:
+    work = Path(work)
+    harness = work / "renew.sh"
+    test_setup = """
+set -eu
+APP_DIR=.
+OS_FAMILY=debian
+SERVICE_KIND=systemd
+SUBSCRIPTION_SERVICE=sb-manager-subscription
+SUBSCRIPTION_RENEWAL=./subscription-cron
+if [ "$1" = nt ]; then
+    install() { shift 3; mkdir -p "$@"; }
+    chmod() { :; }
+fi
+grep() { :; }
+install_acme() { :; }
+msg() { :; }
+run_with_timeout() {
+    printf '%s\\n' "$@" >> acme-args
+    if [ "$3" = --issue ]; then return 2; fi
+    while [ "$1" != --key-file ]; do shift; done
+    printf 'key' > "$2"
+    printf 'cert' > "$4"
+}
+"""
+    issue = shell_function("issue_subscription_certificate", "setup_ip_subscriptions")
+    harness.write_bytes((test_setup + issue + '\nissue_subscription_certificate 1.1.1.1\n').encode())
+    stub_bin = work / "bin"
+    stub_bin.mkdir()
+    apt_stub = stub_bin / "apt-get"
+    apt_stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    apt_stub.chmod(0o755)
+    test_env = dict(os.environ, PATH=f"{stub_bin}:{os.environ.get('PATH', '')}")
+    subprocess.run(["sh", harness.name, os.name], cwd=work, check=True, env=test_env)
+    args = (work / "acme-args").read_text(encoding="utf-8").splitlines()
+    assert args[args.index("--certificate-profile") + 1] == "shortlived"
+    assert args[args.index("--days") + 1] == "3" and "--listen-v4" in args
+    assert args[args.index("--config-home") + 1] == "./subscription-acme"
+    assert "systemctl restart sb-manager-subscription" in args[args.index("--reloadcmd") + 1]
+    assert "23 4,16 * * * root" in (work / "subscription-cron").read_text(encoding="utf-8")
+    assert not list(work.glob("subscription-cron.*"))
+
+print("PASS: short-lived IP certificate reuse and dedicated automatic renewal")

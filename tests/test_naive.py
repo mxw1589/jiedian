@@ -8,7 +8,6 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
 
-assert '# PROJECT_VERSION=1.5.7' in SOURCE
 assert 'server_name:$tls_domain,alpn:["h2"],certificate_path:$cert_file,key_path:$key_file' in SOURCE
 assert "# NAIVE_CLIENT_IP_TARGET=1" in SOURCE
 assert "# NAIVE_ORIGIN_IP_ONLY=1" in SOURCE

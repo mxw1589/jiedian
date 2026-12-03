@@ -1,4 +1,33 @@
-# Jiedian 管理器 1.5.7
+# Jiedian 管理器 1.5.13
+
+## 1.5.13 更新内容
+
+- 修复 sing-box 订阅导入后默认无法联网的问题：默认选择第一个实际节点，不再依赖外部测速 URL；多节点仍保留 `auto` 选项供手动切换。
+- 新增 `sb-manager subscription rotate` 和主菜单 26：重新生成订阅访问令牌，验证服务重启成功后使旧的三个订阅地址立即失效；失败时恢复旧令牌。
+- 主菜单新增 25：更新管理脚本，沿用 `release.json` 的 SHA-256 校验、备份和原子替换，不重建节点配置。
+
+## 1.5.12 更新内容
+
+- sing-box 启动时请求将系统代理指向 `127.0.0.1:2080`。遵循系统代理的应用可直接使用，其他应用可手动填写该 HTTP/SOCKS 代理。使用前请停止占用该端口或同时管理系统代理的其他客户端。
+- 多节点订阅提供 `auto` 测速选择；1.5.13 起默认改为首个实际节点，避免测速地址不可达影响初始联网。
+
+## 1.5.11 更新内容
+
+- sing-box 订阅使用本地 HTTP/SOCKS 代理 `127.0.0.1:2080`，避免创建 TUN 时与 Windows 已有 IPv6 地址冲突。需要全局 TUN 时，请在客户端单独配置。
+- sing-box 选择器列出所选地址族下全部可用节点，双栈 NaiveProxy 分别列出 IPv4 和 IPv6。v2rayN 和 Clash 的协议兼容范围见下方订阅表。
+
+## 1.5.10 更新内容
+
+- Clash / Mihomo 订阅筛除 Snell v6，避免 Clash Verge 因 `snell version error: 6` 拒绝加载整份配置。Snell v6 可通过 sing-box 订阅导入。
+- 现有 VPS 更新管理器后，执行 `sb-manager subscription setup` 更新订阅服务，再在客户端刷新原订阅。
+
+## 1.5.9 更新内容
+
+- 首次安装、覆盖安装和增量添加节点完成后自动部署或复用 IP 订阅，先显示 v2rayN、sing-box、Clash / Mihomo 的订阅链接，再显示各协议节点。
+
+## 1.5.8 更新内容
+
+- 主菜单 `1` 和 `sb-manager nodes` 先显示 HTTPS 订阅链接，再显示各协议节点。已有 VPS 可在新版发布到 GitHub 后运行 `sb-manager update` 升级。
 
 ## Argo 隧道
 
@@ -63,16 +92,16 @@ GitHub：<https://github.com/mxw1589/jiedian/>
 - SHA-256 校验失败时，旧命令在 `set -u` 模式下读取未初始化的 Shell 变量 `EXPECTED_SHA256`，导致真实的“网页期望值 / 实际下载值”没有显示。本版会先将网页固定值写入 Shell 变量，再显示两边的完整哈希；仍然严格校验，不会绕过校验。
 - 安装任务改为 `nohup` 后台运行，日志保存在 `/var/log/sb-manager-installer/`。SSH 窗口关闭或网络短暂中断，不会仅因 SIGHUP 终止安装任务。可通过生成命令输出的日志路径查看进度；状态文件内容 `0` 表示成功，非 `0` 表示失败。
 - 旧管理器只有在新管理器已替换后才会进入回滚流程。若恢复旧管理器失败，会保留备份文件，不再出现“提示备份已保留、随后又删除备份”的问题。
-- 从 1.5.6 起，网页安装器按 Git 提交下载管理脚本。每次更新网页安装器时，先发布脚本，再将 `index.html` 内的 `RAW_URL`、`EXPECTED_VERSION` 和 `EXPECTED_SHA256` 更新为该脚本的提交地址、版本和 SHA-256。
+- 网页安装器从固定仓库的 `main` 下载管理脚本，按 `index.html` 中固定的版本、功能标记和 SHA-256 校验下载结果。
 
 ### 发布与部署顺序
 
-1. 确认 `index.html` 指向的脚本提交已发布，再将更新后的网页提交到 `mxw1589/jiedian` 的 `main` 分支。
+1. 将相互匹配的管理脚本、订阅脚本、`release.json` 和网页提交到 `mxw1589/jiedian` 的 `main` 分支。
 2. 等 GitHub 同步后，刷新 <https://mxw1589.github.io/jiedian/>（建议 Ctrl+F5）。
 3. 重新生成安装命令并在 VPS 执行。命令会立即返回后台任务 PID、日志路径和状态文件路径；不需要保持 SSH 窗口一直打开。
 4. 查看实时日志：`tail -f /var/log/sb-manager-installer/install-时间戳.log`。安装结束后查看同名 `.exit` 文件，内容 `0` 表示成功。
 
-如果日志再次报告 SHA-256 不匹配，请刷新网页、重新生成命令，并核对 `RAW_URL` 所指提交的脚本与网页中的固定 SHA-256。校验失败时，安装器会在替换旧管理器之前退出。
+如果日志再次报告 SHA-256 不匹配，请刷新网页、重新生成命令，并核对 `RAW_URL` 返回的脚本与网页中的固定 SHA-256。校验失败时，安装器会在替换旧管理器之前退出。
 
 可以在仓库目录检查 `sb-manager-debian-alpine.sh` 的 SHA-256。发布时以 `index.html` 和 `release.json` 中对应的值为准。
 
@@ -109,34 +138,50 @@ NaiveProxy 使用源站数值型 IP 作为 `server`，并将证书域名保留�
 
 订阅服务从 VPS 的 `/etc/sing-box/manager.json` 读取已安装节点。三个客户端使用同一个 VPS IP 和不同的订阅路径。每次拉取都会读取当前状态，包括端口、凭据和协议开关。节点的连接地址、证书 SNI 和 WebSocket Host 沿用管理器设置。
 
-在已部署节点的 VPS 上准备 Python 3、OpenSSL 和包含对外 IPv4 或 IPv6 的可信 IP 证书。把仓库里的 [sb-subscription.py](scripts/sb-subscription.py) 放到 VPS，以下示例在项目目录以 root 运行。把示例 IP 和 PEM 路径替换成实际值。
+安装完成时先显示订阅链接，再显示节点。主菜单 `1` 或 `sb-manager nodes` 可再次查看。链接格式为 `https://公网IP:端口/sub/随机令牌/客户端配置`，IPv6 地址自动加方括号。
+
+自动安装优先使用节点配置中的公网 IP，必要时检测 VPS 公网地址。默认使用 TCP 8443，若已占用则选一个其他空闲端口。请按安装输出放行或映射实际订阅端口。首次签发和续期 Let's Encrypt IP 证书时，公网 TCP 80 必须能到达本机且未被占用。证书通过独立的定时任务自动续期。[Let's Encrypt IP 证书说明](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)
+
+如果公网 IP 或证书验证失败，安装仍会保留并显示节点。修复后执行 `sb-manager subscription setup` 重新启用订阅。NAT VPS 可在首次启用前设置 `SB_SUBSCRIPTION_IP`、`SB_SUBSCRIPTION_PORT` 和 `SB_SUBSCRIPTION_PUBLIC_PORT`，依次指定对外 IP、本机订阅监听端口和公网映射端口。
+
+已有可信 IP 证书时，也可手动安装。把 [sb-subscription.py](scripts/sb-subscription.py) 放到 VPS，用 root 执行以下命令，并换成实际 IP 和 PEM 路径。
 
 ```sh
-install -m 0755 scripts/sb-subscription.py /usr/local/sbin/sb-subscription
-sb-subscription serve --ip 203.0.113.10 --port 8443 \
+python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
   --cert /etc/letsencrypt/live/203.0.113.10/fullchain.pem \
   --key /etc/letsencrypt/live/203.0.113.10/privkey.pem
 ```
 
-服务启动后会打印三条 URL，并显示对应的客户端。请让客户端能访问该 TCP 端口。NAT VPS 可用 `--public-port` 指定公网映射端口。IPv6 链接会自动带上方括号。
+手动安装通过 systemd 或 OpenRC 启动订阅服务并设为开机启动。NAT VPS 可加 `--public-port` 指定公网映射端口。后续节点安装会复用已有订阅配置和访问令牌。
 
 | 客户端 | 订阅内容 |
 | --- | --- |
-| Clash / Mihomo | 导入远程 YAML。包含 VLESS、AnyTLS、Shadowsocks 2022 和受内核支持的 Snell v6。 |
+| Clash / Mihomo | 导入远程 YAML。包含 VLESS、AnyTLS TLS 和 Shadowsocks 2022。 |
 | sing-box | 添加远程 JSON 配置。包含已安装的八种协议，NaiveProxy 和 Snell v6 需要支持相应协议的客户端内核。 |
 | v2rayN | 添加订阅并更新。包含 VLESS、AnyTLS 和 Shadowsocks 2022 分享链接。AnyTLS 需使用支持它的客户端和内核。 |
 
 当 VPS 没有安装某个客户端兼容的协议时，对应订阅会返回错误。
 
-订阅链接含随机访问令牌，响应含节点凭据。仅在自己的客户端使用链接。服务启动时创建权限为 `0600` 的 `/etc/sing-box/subscription.token`。可用相同的 IP 和端口参数运行 `sb-subscription urls --ip 203.0.113.10 --port 8443` 重新查看链接。
+订阅链接含随机访问令牌，响应含节点凭据。仅在自己的客户端使用链接。令牌保存于权限为 `0600` 的 `/etc/sing-box/subscription.token`，重复安装会沿用已有令牌。
 
-服务可由 systemd 或 OpenRC 托管。托管时在 `serve` 后加 `--quiet`，避免把链接写入服务日志。证书续期后重启订阅服务以加载新证书。可以用 Certbot 申请和续期 Let's Encrypt 的短期 IP 证书。[Let's Encrypt IP 证书说明](https://letsencrypt.org/2026/03/11/shorter-certs-certbot)
+如需废弃所有旧订阅链接并重新生成，在 VPS 上执行：
+
+```sh
+sb-manager subscription rotate
+```
+
+该命令会先更新订阅服务脚本，再生成新令牌并重启服务；只有新令牌通过 HTTPS 健康检查后才显示新链接。成功后，旧的 v2rayN、sing-box 和 Clash / Mihomo 地址全部返回 404。若重启或健康检查失败，会尝试恢复旧令牌和原服务状态。
+
+手动管理的证书续期后执行 `systemctl restart sb-manager-subscription`（systemd）或 `rc-service sb-manager-subscription restart`（OpenRC）。
+
+手动部署仍可用 `python3 scripts/sb-subscription.py serve` 加同样的 IP、端口与证书参数启动，或用 `urls --ip` 加相同的 IP 和端口参数查看链接。服务管理器调用手动模式时，在 `serve` 后加 `--quiet`，避免写入带令牌的链接。
 
 ### WARP 域名分流与 CLI 更新
 
 - `sb-manager warp wireproxy-install` 使用 WGCF + WireProxy 为 Linux VPS 建立用户态 WARP WireGuard/SOCKS5 后端，不创建 wg0、不替换系统默认路由。
 - `sb-manager warp diagnose [domain]` 检查后端健康、SOCKS5 出站、sing-box route/sniff、域名后缀匹配和服务状态。
-- `sb-manager version` 显示管理器版本；`sb-manager update --check` 检查更新；`sb-manager update` 校验 `release.json` 的 SHA-256 后备份并原子更新管理器。
+- `sb-manager version` 显示管理器版本；`sb-manager update --check` 检查更新；`sb-manager update` 校验 `release.json` 的 SHA-256 后备份并原子更新管理器。主菜单 25 可执行同一更新。
+- `sb-manager subscription setup` 部署 / 更新订阅服务；`sb-manager subscription rotate` 轮换访问令牌并废弃全部旧订阅地址。主菜单 26 提供相同操作。
 - WARP 域名分流仍为 TCP-only；UDP/QUIC、DNS、裸 IP、ECH 隐藏 SNI 不保证按域名后缀匹配。
 
 ## 1.4.9 更新内容
@@ -266,11 +311,11 @@ cd /opt/jiedian/jiedian-main
 sh tests/run-tests.sh
 ```
 
-当前网页固定校验的管理脚本 SHA-256 以本版本 `index.html`、`release.json` 和 `scripts/update-domain-split-hotfix.sh` 中同步的值为准。若修改 `sb-manager-debian-alpine.sh`，必须同步更新这三个位置，否则网页会安全拒绝安装。
+`release.json` 和网页安装器的 SHA-256 对应同一版本的管理脚本。域名分流恢复脚本继续校验其固定提交中的历史版本。
 
 ## 发布到 GitHub Pages
 
-在 GitHub 仓库确认 Pages 的发布源为 `main` 分支根目录。将管理脚本及对应的网页提交发布到 `mxw1589/jiedian` 的 `main` 分支。网页的 `RAW_URL` 应指向管理脚本的 Git 提交，且脚本内容应与网页、`release.json` 和恢复脚本的 SHA-256 一致。
+在 GitHub 仓库确认 Pages 的发布源为 `main` 分支根目录。发布新版时，将管理脚本、订阅脚本、网页和发布清单放在同一次提交中。更新网页的 `RAW_URL` 版本参数、`EXPECTED_VERSION` 和 `EXPECTED_SHA256`，以及 `release.json` 的校验值。
 
 ## 回归测试
 
