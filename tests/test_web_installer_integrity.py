@@ -32,6 +32,9 @@ assert 'mv -f "$MANAGER_BACKUP" "$MANAGER_PATH"' in html
 assert 'WEB_INSTALL_INTEGRITY=1' in html and 'WEB_MANAGER_LOCK=1' in html
 assert 'CF_DIAGNOSTICS=1' in html and 'WARP_BACKEND_SELECTION=1' in html
 assert "require_marker 'WEB_IP_SUBSCRIPTIONS=1'" in html
+assert "require_marker 'SUBSCRIPTION_DEFAULT_NODE=1'" in html
+assert "require_marker 'SUBSCRIPTION_TOKEN_ROTATION=1'" in html
+assert "require_marker 'SUBSCRIPTION_FORMAT_UPDATER=1'" in html
 assert 'NAIVE_CLIENT_IP_TARGET=1' in html
 assert 'NAIVE_ORIGIN_IP_ONLY=1' in html
 assert '版本不匹配' in html and 'SHA-256 不匹配' in html

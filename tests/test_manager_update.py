@@ -14,5 +14,10 @@ assert 'manager_update()' in shell
 assert 'if [ "${1:-}" = update ]; then' in shell
 assert 'if [ "${1:-}" = version ]' in shell
 assert 'sb-manager update --check' in (ROOT/'README.md').read_text(encoding='utf-8')
+assert 'sb-manager subscription update' in (ROOT/'README.md').read_text(encoding='utf-8')
+assert 'sb-manager subscription rotate' in (ROOT/'README.md').read_text(encoding='utf-8')
+assert "25) manager_update install && subscription_update ;;" in shell
+assert "26) rotate_subscription_address ;;" in shell
+assert 'subscription_update() (' in shell and 'rotate_subscription_address() {' in shell
 subprocess.run(['sh','-n',str(ROOT/'sb-manager-debian-alpine.sh')],check=True)
 print('PASS: CLI version/update command, release manifest version and SHA-256, and shell syntax')

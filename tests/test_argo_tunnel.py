@@ -66,7 +66,11 @@ with tempfile.TemporaryDirectory(prefix="jiedian-argo-tunnel-") as tmp:
 err() { printf '%s\n' "$*" >&2; exit 1; }
 chown() { :; }
 systemctl() { :; }
-rc-update() { :; }
+mkdir -p bin
+printf '#!/bin/sh\nexit 0\n' > bin/rc-update
+chmod 0700 bin/rc-update
+PATH="$PWD/bin:$PATH"
+export PATH
 argo_quick_process_matches_port() { [ "$ARGO_PORT" = 24800 ]; }
 CLOUDFLARED_BIN=/usr/bin/cloudflared
 CLOUDFLARED_RUN=./connector

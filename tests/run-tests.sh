@@ -62,6 +62,7 @@ python3 "$ROOT/tests/test_service_manager.py"
 python3 "$ROOT/tests/test_web_installer_integrity.py"
 python3 "$ROOT/tests/test_argo_tunnel.py"
 python3 "$ROOT/tests/test_ip_subscription.py"
+python3 "$ROOT/tests/test_subscription_update.py"
 
 python3 "$ROOT/tests/test_warp_routing.py"
 python3 "$ROOT/tests/test_domain_suffix_batch.py"

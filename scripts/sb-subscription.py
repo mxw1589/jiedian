@@ -163,14 +163,19 @@ def installed_nodes(state):
 def sing_box_config(nodes):
     if not nodes:
         return None
+    tags = [node["tag"] for node in nodes]
+    # Do not make an external URL-test group the default route. A probe target
+    # can be blocked or unreachable even while the proxy node itself works.
+    # Explicitly select a real node so a fresh import has a usable default.
+    selector = {"type": "selector", "tag": "proxy", "outbounds": tags, "default": tags[0]}
     return {
         "log": {"level": "warn"},
         "dns": {"servers": [{"type": "local", "tag": "local"}], "final": "local"},
         "inbounds": [
-            {"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080},
+            {"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080,
+             "set_system_proxy": True},
         ],
-        "outbounds": [{"type": "selector", "tag": "proxy", "outbounds": [node["tag"] for node in nodes]},
-                      *nodes, {"type": "direct", "tag": "direct"}],
+        "outbounds": [selector, *nodes, {"type": "direct", "tag": "direct"}],
         "route": {"rules": [{"action": "sniff"}, {"protocol": "dns", "action": "hijack-dns"}],
                   "default_domain_resolver": "local", "auto_detect_interface": True, "final": "proxy"},
     }
@@ -364,7 +369,9 @@ def tls_context(cert, key, ip):
 
 def print_urls(ip, port, token):
     for filename, (client, _, _) in FORMATS.items():
-        print(f"{client}\t https://{uri_host(str(ip))}:{port}/sub/{token}/{filename}", flush=True)
+        path = f"/sub/{token}/{filename}"
+        url = f"https://{uri_host(str(ip))}:{port}{path}"
+        print(f"{client} | 公网 IP：{ip} | 端口：{port} | 安全路径：{path} | 订阅地址： {url}", flush=True)
 
 
 def listen_port(value):
@@ -414,8 +421,11 @@ def replace_file(path, data, mode):
     with NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
         candidate = Path(temporary.name)
     try:
-        candidate.chmod(mode)
-        candidate.write_bytes(data)
+        with candidate.open("wb") as file:
+            os.fchmod(file.fileno(), mode)
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
         candidate.replace(path)
     finally:
         candidate.unlink(missing_ok=True)
@@ -445,6 +455,65 @@ def wait_for_https(args, token):
             if monotonic() >= deadline:
                 raise OSError(f"订阅服务未在 {uri_host(host)}:{args.port} 就绪。") from error
             sleep(0.2)
+
+
+def subscription_service_manager():
+    _, _, _, manager, _ = service_files()
+    return manager
+
+
+def subscription_service_action(manager, action, check=True):
+    if manager == ["systemctl"]:
+        command = ["systemctl", action, SERVICE_NAME]
+    else:
+        command = [*manager, SERVICE_NAME, action]
+    return subprocess.run(command, check=check, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def subscription_service_active(manager):
+    action = "is-active" if manager == ["systemctl"] else "status"
+    return subscription_service_action(manager, action, check=False).returncode == 0
+
+
+def rotate_service_token(args):
+    if os.name != "posix" or os.geteuid() != 0:
+        raise ValueError("请在 VPS 上以 root 运行订阅地址轮换。")
+    read_state(args.state)
+    tls_context(args.cert, args.key, args.ip)
+    old_token = read_token(args.token_file)
+    new_token = secrets.token_urlsafe(32)
+    while secrets.compare_digest(new_token, old_token):
+        new_token = secrets.token_urlsafe(32)
+
+    manager = subscription_service_manager()
+    was_active = subscription_service_active(manager)
+    if was_active:
+        subscription_service_action(manager, "stop")
+
+    try:
+        replace_file(args.token_file, f"{new_token}\n".encode("ascii"), 0o600)
+        subscription_service_action(manager, "start")
+        wait_for_https(args, new_token)
+    except (OSError, ValueError, subprocess.CalledProcessError, KeyboardInterrupt):
+        # Restore the previous secret before bringing the previous endpoint
+        # back. This keeps a failed rotation from locking the owner out.
+        subscription_service_action(manager, "stop", check=False)
+        replace_file(args.token_file, f"{old_token}\n".encode("ascii"), 0o600)
+        if was_active:
+            subscription_service_action(manager, "start", check=False)
+            try:
+                wait_for_https(args, old_token)
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                pass
+        raise
+    return new_token
+
+
+def check_service(args):
+    read_state(args.state)
+    tls_context(args.cert, args.key, args.ip)
+    token = read_token(args.token_file)
+    wait_for_https(args, token)
 
 
 def install_service(args):
@@ -522,7 +591,7 @@ def configured_args(arguments):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="通过 VPS IP 提供 Clash/Mihomo、sing-box 和 v2rayN 订阅。")
-    parser.add_argument("action", choices=("install", "serve", "urls", "run-service"))
+    parser.add_argument("action", choices=("install", "serve", "urls", "rotate", "check", "run-service"))
     parser.add_argument("--ip", type=ip_address, help="客户端访问的 VPS IPv4 或 IPv6")
     parser.add_argument("--port", type=listen_port, default=8443, help="HTTPS 监听端口")
     parser.add_argument("--public-port", type=listen_port, help="NAT 公网端口，与监听端口相同时可省略")
@@ -535,7 +604,7 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(argv)
     try:
-        if args.action == "run-service" or (args.action in ("urls", "install") and args.ip is None):
+        if args.action == "run-service" or (args.action in ("urls", "install", "rotate", "check") and args.ip is None):
             if not SERVICE_CONFIG.is_file():
                 parser.error("尚未配置常驻订阅服务。首次安装需要 --ip；手动部署可用 urls --ip 查看链接。")
             args = parser.parse_args(configured_args(argv))
@@ -553,6 +622,16 @@ def main(argv=None):
             token = install_service(args)
             if not args.quiet:
                 print_urls(args.ip, port, token)
+            return
+        if args.action == "rotate":
+            token = rotate_service_token(args)
+            if not args.quiet:
+                print_urls(args.ip, port, token)
+            return
+        if args.action == "check":
+            check_service(args)
+            if not args.quiet:
+                print("订阅服务 HTTPS 健康检查通过。", flush=True)
             return
         read_state(args.state)
         context = tls_context(args.cert, args.key, args.ip)

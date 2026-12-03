@@ -1,4 +1,17 @@
-# Jiedian 管理器 1.5.11
+# Jiedian 管理器 1.5.13
+
+## 1.5.13 更新内容
+
+- 修复 sing-box 订阅默认出口：选择器默认直接使用第一个实际节点，不再把依赖外部测速 URL 的 `urltest` 设为默认；所有节点仍可在客户端手动切换。
+- 主菜单 `25` 更新管理器和三种订阅格式生成程序（sing-box、v2rayN、Clash / Mihomo），下载后校验 SHA-256、Python 语法和三种格式，并在更新后重启订阅服务、执行 HTTPS 健康检查；失败时恢复旧程序。
+- 主菜单 `26` 重新生成订阅地址。新令牌写入后重启服务并验证新地址，旧令牌立即失效；验证失败则恢复旧令牌和原服务。
+- 新增 `sb-manager subscription update` 与 `sb-manager subscription rotate` 命令。
+- 节点列表之前逐条显示三种订阅的公网 IP、端口、安全路径和完整 HTTPS 地址；IPv6 地址自动加方括号。
+
+## 1.5.12 更新内容
+
+- sing-box 启动时请求将系统代理指向 `127.0.0.1:2080`。遵循系统代理的应用可直接使用，其他应用可手动填写该 HTTP/SOCKS 代理。使用前请停止占用该端口或同时管理系统代理的其他客户端。
+- 多节点订阅曾增加自动测速组；1.5.13 已将默认出口调整为真实节点，避免首次连接依赖外部测速站点。
 
 ## 1.5.11 更新内容
 
@@ -127,7 +140,7 @@ NaiveProxy 使用源站数值型 IP 作为 `server`，并将证书域名保留�
 
 订阅服务从 VPS 的 `/etc/sing-box/manager.json` 读取已安装节点。三个客户端使用同一个 VPS IP 和不同的订阅路径。每次拉取都会读取当前状态，包括端口、凭据和协议开关。节点的连接地址、证书 SNI 和 WebSocket Host 沿用管理器设置。
 
-安装完成时先显示订阅链接，再显示节点。主菜单 `1` 或 `sb-manager nodes` 可再次查看。链接格式为 `https://公网IP:端口/sub/随机令牌/客户端配置`，IPv6 地址自动加方括号。
+安装完成时先显示订阅链接，再显示节点。主菜单 `1` 或 `sb-manager nodes` 可再次查看。每条链接会分别显示公网 IP、端口、安全路径和完整地址，格式为 `https://公网IP:端口/sub/随机令牌/客户端配置`，IPv6 地址自动加方括号。
 
 自动安装优先使用节点配置中的公网 IP，必要时检测 VPS 公网地址。默认使用 TCP 8443，若已占用则选一个其他空闲端口。请按安装输出放行或映射实际订阅端口。首次签发和续期 Let's Encrypt IP 证书时，公网 TCP 80 必须能到达本机且未被占用。证书通过独立的定时任务自动续期。[Let's Encrypt IP 证书说明](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)
 
@@ -151,7 +164,9 @@ python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
 
 当 VPS 没有安装某个客户端兼容的协议时，对应订阅会返回错误。
 
-订阅链接含随机访问令牌，响应含节点凭据。仅在自己的客户端使用链接。令牌保存于权限为 `0600` 的 `/etc/sing-box/subscription.token`，重复安装会沿用已有令牌。
+订阅链接含随机访问令牌，响应含节点凭据。仅在自己的客户端使用链接。令牌保存于权限为 `0600` 的 `/etc/sing-box/subscription.token`，重复安装会沿用已有令牌。主菜单 `26` 或 `sb-manager subscription rotate` 会生成新令牌并撤销旧地址；轮换后必须在所有客户端重新导入新链接。
+
+主菜单 `25` 或 `sb-manager subscription update` 会更新 sing-box、v2rayN、Clash / Mihomo 共用的订阅生成程序。更新会验证 SHA-256、Python 语法和三种格式，并在服务重启后进行 HTTPS 健康检查；不会改变现有节点端口、凭据或订阅安全路径。
 
 手动管理的证书续期后执行 `systemctl restart sb-manager-subscription`（systemd）或 `rc-service sb-manager-subscription restart`（OpenRC）。
 
@@ -162,6 +177,7 @@ python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
 - `sb-manager warp wireproxy-install` 使用 WGCF + WireProxy 为 Linux VPS 建立用户态 WARP WireGuard/SOCKS5 后端，不创建 wg0、不替换系统默认路由。
 - `sb-manager warp diagnose [domain]` 检查后端健康、SOCKS5 出站、sing-box route/sniff、域名后缀匹配和服务状态。
 - `sb-manager version` 显示管理器版本；`sb-manager update --check` 检查更新；`sb-manager update` 校验 `release.json` 的 SHA-256 后备份并原子更新管理器。
+- `sb-manager subscription update` 更新三种客户端订阅生成程序；`sb-manager subscription rotate` 撤销旧订阅地址并生成新地址。
 - WARP 域名分流仍为 TCP-only；UDP/QUIC、DNS、裸 IP、ECH 隐藏 SNI 不保证按域名后缀匹配。
 
 ## 1.4.9 更新内容

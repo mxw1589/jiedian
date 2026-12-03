@@ -78,6 +78,8 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
     with redirect_stdout(StringIO()) as output:
         SUB["print_urls"](ip_address("2001:db8::20"), 18443, token)
     assert {urlsplit(line.split()[-1]).netloc for line in output.getvalue().splitlines()} == {"[2001:db8::20]:18443"}
+    assert all("公网 IP：2001:db8::20" in line and "端口：18443" in line and
+               f"安全路径：/sub/{token}/" in line for line in output.getvalue().splitlines())
     if os.name == "posix":
         assert token_file.stat().st_mode & 0o777 == 0o600
     cert, key = work / "cert.pem", work / "key.pem"
@@ -114,10 +116,13 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 assert b"private-reality-key" not in data and b"private-cloudflare-token" not in data
                 config = json.loads(data)
                 selectable = config["outbounds"][0]["outbounds"]
+                assert config["outbounds"][0]["default"] == selectable[0]
                 assert len(set(selectable)) == 14
                 assert selectable == [node["tag"] for node in config["outbounds"][1:-1]]
+                assert not any(node["type"] == "urltest" for node in config["outbounds"])
+                assert "gstatic.com/generate_204" not in json.dumps(config)
                 assert {node["server"] for node in config["outbounds"] if node["type"] == "naive"} == {STATE["origin_addr"], STATE["origin_ipv6"]}
-                assert config["inbounds"] == [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080}]
+                assert config["inbounds"] == [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080, "set_system_proxy": True}]
                 assert next(n for n in config["outbounds"] if n["type"] == "naive")["tls"]["server_name"] == "tls.example.com"
                 snell = [n for n in config["outbounds"] if n["type"] == "snell"]
                 assert len(snell) == 2 and all(n["version"] == 6 and n["mode"] == "unshaped" for n in snell)
@@ -208,6 +213,13 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             with patch.dict(scope, {"SubscriptionServer": MagicMock()}), redirect_stdout(StringIO()) as log:
                 SUB["main"](["run-service"])
             assert not log.getvalue()
+            with patch.dict(scope, {"tls_context": Mock(), "wait_for_https": Mock(),
+                                    "read_token": lambda _path: token}), redirect_stdout(StringIO()) as checked:
+                SUB["main"](["check", "--quiet"])
+            assert not checked.getvalue()
+            with patch.dict(scope, {"rotate_service_token": Mock(return_value=token)}), redirect_stdout(StringIO()) as rotated_output:
+                SUB["main"](["rotate", "--quiet"])
+            assert not rotated_output.getvalue()
 
             active = True
             with redirect_stdout(StringIO()) as quiet:
@@ -228,10 +240,66 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             assert service_command("restart") in commands and service_command("stop") in commands
             assert commands[-1] == service_command("start") and enable not in commands
 
+    old_token = SUB["read_token"](token_file)
+    rotate_args = SimpleNamespace(state=state_file, cert=cert, key=key, ip=ip_address("127.0.0.1"),
+                                  token_file=token_file, listen=None, port=18443)
+    with patch.dict(scope, {"os": simulated_os,
+                            "subscription_service_manager": lambda: ["systemctl"],
+                            "subscription_service_active": lambda _manager: True,
+                            "subscription_service_action": Mock(),
+                            "wait_for_https": lambda _args, candidate: (_ for _ in ()).throw(
+                                AssertionError("health check did not see the new token"))
+                            if SUB["read_token"](token_file) != candidate else None}):
+        rotated = SUB["rotate_service_token"](rotate_args)
+    assert rotated != old_token and SUB["read_token"](token_file) == rotated
+    if os.name == "posix":
+        assert token_file.stat().st_mode & 0o777 == 0o600
+    with SUB["SubscriptionServer"](("127.0.0.1", 0), state_file, rotated, context) as rotated_server:
+        rotated_thread = Thread(target=rotated_server.serve_forever, daemon=True)
+        rotated_thread.start()
+        rotated_base = f"https://127.0.0.1:{rotated_server.server_port}"
+        rotated_opener = build_opener(ProxyHandler({}), HTTPSHandler(context=ssl.create_default_context(cafile=str(cert))))
+        try:
+            assert_status(rotated_opener, f"{rotated_base}/sub/{old_token}/sing-box.json", 404)
+            with rotated_opener.open(f"{rotated_base}/sub/{rotated}/sing-box.json", timeout=5) as response:
+                assert response.status == 200
+        finally:
+            rotated_server.shutdown()
+            rotated_thread.join(timeout=5)
+
+    restored_token = rotated
+    health_calls = []
+    def fail_new_token_then_accept_old(_args, candidate):
+        health_calls.append(candidate)
+        if candidate != restored_token:
+            raise OSError("simulated new endpoint health failure")
+
+    with patch.dict(scope, {"os": simulated_os,
+                            "subscription_service_manager": lambda: ["systemctl"],
+                            "subscription_service_active": lambda _manager: True,
+                            "subscription_service_action": Mock(),
+                            "wait_for_https": fail_new_token_then_accept_old}):
+        try:
+            SUB["rotate_service_token"](rotate_args)
+        except OSError as error:
+            assert "simulated new endpoint health failure" in str(error)
+        else:
+            raise AssertionError("Expected a failed rotation to roll back")
+    assert SUB["read_token"](token_file) == restored_token
+    assert len(health_calls) == 2 and health_calls[0] != restored_token and health_calls[1] == restored_token
+    print("PASS: subscription token rotation revokes the old token and restores it on health-check failure")
+
 print("PASS: authenticated HTTPS IP subscriptions, client formats, live state refresh, service install and rollback")
 
 manager = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
 assert "1) show_nodes with-subscriptions ;;" in manager
+assert "25) manager_update install && subscription_update ;;" in manager
+assert "26) rotate_subscription_address ;;" in manager
+assert 'sb-manager subscription {setup|update|rotate}' in manager
+assert "SUBSCRIPTION_DEFAULT_NODE=1" in manager
+assert "SUBSCRIPTION_TOKEN_ROTATION=1" in manager
+assert "SUBSCRIPTION_FORMAT_UPDATER=1" in manager
+assert "ensure_subscription_rotation_support" in manager
 assert 'if [ "${1:-}" = nodes ]; then\n        load_state\n        show_nodes with-subscriptions' in manager
 display = manager[manager.index("show_subscription_links() {"):manager.index("\noverlay_install() {")]
 with TemporaryDirectory(prefix="jiedian-node-subscriptions-") as work:
@@ -350,7 +418,11 @@ if [ "$1" = nt ]; then
     chmod() { :; }
 fi
 grep() { :; }
-apt-get() { :; }
+mkdir -p bin
+printf '#!/bin/sh\nexit 0\n' > bin/apt-get
+chmod 0700 bin/apt-get
+PATH="$PWD/bin:$PATH"
+export PATH
 install_acme() { :; }
 msg() { :; }
 run_with_timeout() {

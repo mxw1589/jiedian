@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.11
+# PROJECT_VERSION=1.5.13
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -17,6 +17,9 @@
 # NAIVE_ORIGIN_IP_ONLY=1; never resolve TLS / CDN domains as Naive server endpoints
 # WEB_ARGO_QUICK_TUNNEL=1; fixed token or temporary Quick Tunnel
 # WEB_IP_SUBSCRIPTIONS=1; install and display three private IP subscriptions
+# SUBSCRIPTION_DEFAULT_NODE=1; sing-box starts with a real node, not an external urltest probe
+# SUBSCRIPTION_TOKEN_ROTATION=1; atomically rotate the private subscription path and revoke the old token
+# SUBSCRIPTION_FORMAT_UPDATER=1; verified updater for sing-box, v2rayN and Clash/Mihomo feeds
 # WEB_PORT_REUSE=1
 # WEB_CERT_ROLLBACK=1; WEB_SERVICE_MANAGER_DETECT=1; WEB_SECURE_TMPFILES=1
 # WEB_INSTALL_INTEGRITY=1; WEB_CRON_OWNERSHIP=1; WEB_ACME_CREDENTIAL_ROLLBACK=1; WEB_MANAGER_LOCK=1; WEB_OPENRC_RUNTIME_CHECK=1; WEB_ACME_BOOTSTRAP_FALLBACK=1; WEB_INSTALL_DIAGNOSTICS=1; WEB_NAT64_DIAGNOSTICS=1; WEB_HTTP01_521_DIAGNOSTICS=1
@@ -47,7 +50,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='919adc7223270d4be62f2523a64d889b7c952de4aa278774a1a34236ce2ccf56'
+SUBSCRIPTION_SHA256='373ed05ee258e7d319628d58b3f9ec7abeb9caa9416928cc82ac432d63009d72'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_PROXY_PORT=40000
 MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
@@ -1067,7 +1070,11 @@ manager_update() {
     fi
     [ -s "$candidate" ] || err '下载的新管理器文件为空。'
     [ "$(head -n 1 "$candidate")" = '#!/bin/sh' ] || err '下载内容不是预期的 Shell 脚本。'
-    actual_hash=$(sha256sum "$candidate" 2>/dev/null | awk '{print $1}' || busybox sha256sum "$candidate" | awk '{print $1}')
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual_hash=$(sha256sum "$candidate" | awk '{print $1}')
+    else
+        actual_hash=$(busybox sha256sum "$candidate" | awk '{print $1}')
+    fi
     [ "$actual_hash" = "$expected_hash" ] || err "SHA-256 校验失败。期望：$expected_hash；实际：$actual_hash"
     sh -n "$candidate" || err '新版管理器 Shell 语法检查失败。'
     candidate_version=$(sed -n 's/^# PROJECT_VERSION=//p' "$candidate" | head -n 1)
@@ -3484,6 +3491,109 @@ setup_ip_subscriptions() (
     issue_subscription_certificate "$subscription_ip" || return 1
     python3 "$helper" "$@"
 )
+
+subscription_service_active() {
+    case "$SERVICE_KIND" in
+        systemd) systemctl is-active --quiet "$SUBSCRIPTION_SERVICE" ;;
+        openrc) rc-service "$SUBSCRIPTION_SERVICE" status >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+
+subscription_service_action() {
+    subscription_action=$1
+    case "$SERVICE_KIND" in
+        systemd) systemctl "$subscription_action" "$SUBSCRIPTION_SERVICE" ;;
+        openrc) rc-service "$SUBSCRIPTION_SERVICE" "$subscription_action" ;;
+        *) warn '未检测到 systemd 或 OpenRC，无法管理订阅服务。'; return 1 ;;
+    esac
+}
+
+subscription_update() (
+    need_root
+    [ -s "$APP_DIR/subscription.json" ] || err '订阅服务尚未安装；请先执行 sb-manager subscription setup。'
+    [ -x "$SUBSCRIPTION_BIN" ] || err "订阅程序不存在：$SUBSCRIPTION_BIN；请先执行 sb-manager subscription setup。"
+    command -v python3 >/dev/null 2>&1 || err '缺少 Python 3，无法更新订阅程序。'
+    if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+        err '缺少 curl 或 wget，无法下载订阅程序。'
+    fi
+    if ! command -v sha256sum >/dev/null 2>&1 && ! command -v busybox >/dev/null 2>&1; then
+        err '缺少 SHA-256 校验工具；拒绝更新订阅程序。'
+    fi
+
+    manager_source=${SB_MANAGER_PATH:-/usr/local/sbin/sb-manager}
+    [ -f "$manager_source" ] || manager_source=$0
+    expected_hash=$(sed -n "s/^SUBSCRIPTION_SHA256='\([0-9a-f]*\)'$/\1/p" "$manager_source" | head -n 1)
+    case "$expected_hash" in *[!0-9a-f]*|'') err '无法从当前管理脚本读取有效的订阅程序 SHA-256。' ;; esac
+    [ "${#expected_hash}" -eq 64 ] || err '订阅程序 SHA-256 长度无效。'
+
+    update_dir=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/sb-subscription-update.XXXXXX") || err '无法创建订阅更新临时目录。'
+    trap 'rm -rf "$update_dir"' 0
+    candidate="$update_dir/sb-subscription.py"
+    help_file="$update_dir/help.txt"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 120 \
+            "$MANAGER_RAW_BASE/scripts/sb-subscription.py?v=$expected_hash" -o "$candidate" || err '下载订阅程序失败。'
+    else
+        wget -q -T 120 -O "$candidate" "$MANAGER_RAW_BASE/scripts/sb-subscription.py?v=$expected_hash" || err '下载订阅程序失败。'
+    fi
+    [ -s "$candidate" ] || err '下载的订阅程序为空。'
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual_hash=$(sha256sum "$candidate" | awk '{print $1}')
+    else
+        actual_hash=$(busybox sha256sum "$candidate" | awk '{print $1}')
+    fi
+    [ "$actual_hash" = "$expected_hash" ] || err "订阅程序 SHA-256 校验失败。期望：$expected_hash；实际：$actual_hash"
+    python3 -m py_compile "$candidate" || err '订阅程序 Python 语法检查失败。'
+    python3 "$candidate" --help > "$help_file" || err '订阅程序命令检查失败。'
+    grep -q 'rotate' "$help_file" || err '订阅程序缺少地址轮换功能，拒绝安装。'
+    grep -q 'check' "$help_file" || err '订阅程序缺少 HTTPS 健康检查功能，拒绝安装。'
+    for format in 'sing-box.json' 'v2rayn.txt' 'clash.yaml'; do
+        grep -Fq "$format" "$candidate" || err "订阅程序缺少客户端格式：$format"
+    done
+
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+    backup="$SUBSCRIPTION_BIN.backup.$stamp"
+    new_file="$SUBSCRIPTION_BIN.new.$$"
+    cp -p "$SUBSCRIPTION_BIN" "$backup" || err '无法备份当前订阅程序。'
+    if ! install -m 0700 "$candidate" "$new_file" || ! mv -f "$new_file" "$SUBSCRIPTION_BIN"; then
+        rm -f "$new_file"
+        cp -p "$backup" "$SUBSCRIPTION_BIN" || warn "严重：订阅程序自动回滚失败，备份位于 $backup"
+        err '订阅程序替换失败，已尝试恢复旧版本。'
+    fi
+
+    update_active=0
+    subscription_service_active && update_active=1
+    if [ "$update_active" -eq 1 ]; then update_action=restart; else update_action=start; fi
+    if ! subscription_service_action "$update_action" || ! python3 "$SUBSCRIPTION_BIN" check --quiet; then
+        subscription_service_action stop >/dev/null 2>&1 || true
+        cp -p "$backup" "$SUBSCRIPTION_BIN" || warn "严重：订阅程序回滚失败，备份位于 $backup"
+        if [ "$update_active" -eq 1 ]; then subscription_service_action start >/dev/null 2>&1 || true; fi
+        err '更新后的订阅服务未通过 HTTPS 健康检查，已尝试回滚旧程序。'
+    fi
+    msg '订阅程序更新成功：sing-box、v2rayN、Clash / Mihomo 三种格式已更新并通过 HTTPS 健康检查。'
+    printf 'SHA-256：%s\n旧版备份：%s\n' "$actual_hash" "$backup"
+)
+
+ensure_subscription_rotation_support() {
+    subscription_help=$("$SUBSCRIPTION_BIN" --help 2>&1 || true)
+    case "$subscription_help" in
+        *rotate*check*) return 0 ;;
+    esac
+    msg '检测到旧版订阅程序；先更新 sing-box / v2rayN / Clash 订阅生成程序。'
+    subscription_update
+}
+
+rotate_subscription_address() {
+    [ -x "$SUBSCRIPTION_BIN" ] || err '订阅服务尚未安装；请先执行 sb-manager subscription setup。'
+    printf '重新生成订阅地址会立即销毁旧安全路径，所有客户端都必须重新导入。\n输入 yes 确认：'
+    IFS= read -r rotate_confirm || rotate_confirm=
+    [ "$rotate_confirm" = yes ] || { msg '已取消订阅地址轮换。'; return 0; }
+    ensure_subscription_rotation_support
+    "$SUBSCRIPTION_BIN" rotate --quiet || err '订阅地址轮换失败；请检查订阅服务状态。'
+    msg '订阅地址已重新生成，旧地址已撤销。以下是新地址：'
+    show_nodes with-subscriptions
+}
 
 show_subscription_links() {
     msg '============== HTTPS 订阅链接 =============='
@@ -7131,6 +7241,8 @@ menu() {
         printf '22. 自定义域名后缀分流管理\n'
         printf '23. TCP BBR 智能网络调优\n'
         printf '24. Cloudflare IP / Turnstile / WARP 验证诊断\n'
+        printf '25. 更新管理脚本及订阅脚本（sing-box / v2rayN / Clash）\n'
+        printf '26. 重新生成订阅地址（立即撤销旧地址）\n'
         printf '0. 退出\n'
         printf '请选择：'
         IFS= read -r choice || choice=0
@@ -7163,6 +7275,8 @@ menu() {
                 IFS= read -r cf_domain || cf_domain=
                 cf_diagnose "$cf_domain"
                 ;;
+            25) manager_update install && subscription_update ;;
+            26) rotate_subscription_address ;;
             0) exit 0 ;;
             *) warn '无效选项。' ;;
         esac
@@ -7244,14 +7358,24 @@ main() {
         return 0
     fi
     if [ "${1:-}" = subscription ]; then
-        [ "$#" -eq 2 ] && [ "$2" = setup ] || err '用法：sb-manager subscription setup'
+        [ "$#" -eq 2 ] || err '用法：sb-manager subscription {setup|update|rotate}'
+        case "$2" in setup|update|rotate) ;; *) err '用法：sb-manager subscription {setup|update|rotate}' ;; esac
         [ -s "$STATE_FILE" ] || err '请先安装节点，再启用订阅。'
         load_state
         if [ -f /etc/alpine-release ]; then OS_FAMILY=alpine
         elif [ -f /etc/debian_version ]; then OS_FAMILY=debian
         else err '仅支持 Debian 和 Alpine Linux。'; fi
         detect_service_manager || err '订阅需要运行中的 systemd 或 OpenRC。'
-        setup_ip_subscriptions || err '订阅未能启用，请检查上方原因及公网 TCP 80 后重试。'
+        case "$2" in
+            setup) setup_ip_subscriptions || err '订阅未能启用，请检查上方原因及公网 TCP 80 后重试。' ;;
+            update) subscription_update ;;
+            rotate)
+                [ -x "$SUBSCRIPTION_BIN" ] || err '订阅服务尚未安装；请先执行 sb-manager subscription setup。'
+                ensure_subscription_rotation_support
+                "$SUBSCRIPTION_BIN" rotate --quiet || err '订阅地址轮换失败；请检查订阅服务状态。'
+                msg '订阅地址已重新生成，旧地址已撤销。'
+                ;;
+        esac
         show_nodes with-subscriptions
         return 0
     fi
