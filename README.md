@@ -1,4 +1,6 @@
-# Jiedian 管理器 1.5.13
+# Jiedian 管理器 1.5.14
+
+新版优先覆盖 PATH 中已有的 sb-manager，Argo 默认使用临时隧道。卸载会清理本管理器的端口记录、安装日志和更新备份。
 
 ## 1.5.13 更新内容
 
@@ -143,7 +145,7 @@ NaiveProxy 使用源站数值型 IP 作为 `server`，并将证书域名保留�
 
 安装完成时先显示订阅链接，再显示节点。主菜单 `1` 或 `sb-manager nodes` 可再次查看。每条链接会分别显示公网 IP、端口、安全路径和完整地址，格式为 `https://公网IP:端口/sub/随机令牌/客户端配置`，IPv6 地址自动加方括号。
 
-自动安装优先使用节点配置中的公网 IP，必要时检测 VPS 公网地址。默认使用 TCP 8443，若已占用则选一个其他空闲端口。请按安装输出放行或映射实际订阅端口。首次签发和续期 Let's Encrypt IP 证书时，公网 TCP 80 必须能到达本机且未被占用。证书通过独立的定时任务自动续期。[Let's Encrypt IP 证书说明](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)
+自动安装优先使用节点配置中的公网 IP，必要时检测 VPS 公网地址。默认使用 TCP 8443，若已占用则选一个其他空闲端口。请按安装输出放行或映射实际订阅端口。首次签发和续期 Let's Encrypt IP 证书时，公网 TCP 443 必须能到达本机且未被占用。证书通过独立的定时任务自动续期。[Let's Encrypt IP 证书说明](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)
 
 如果公网 IP 或证书验证失败，安装仍会保留并显示节点。修复后执行 `sb-manager subscription setup` 重新启用订阅。NAT VPS 可在首次启用前设置 `SB_SUBSCRIPTION_IP`、`SB_SUBSCRIPTION_PORT` 和 `SB_SUBSCRIPTION_PUBLIC_PORT`，依次指定对外 IP、本机订阅监听端口和公网映射端口。
 

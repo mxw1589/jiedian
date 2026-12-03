@@ -153,7 +153,7 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             state_file.write_text(json.dumps(snell_only), encoding="utf-8")
             assert_status(opener, f"{origin}/clash.yaml", 503)
             with opener.open(f"{origin}/sing-box.json", timeout=5) as response:
-                assert {node["type"] for node in json.load(response)["outbounds"]} == {"selector", "urltest", "snell", "direct"}
+                assert {node["type"] for node in json.load(response)["outbounds"]} == {"selector", "snell", "direct"}
         finally:
             server.shutdown()
             thread.join(timeout=5)
@@ -164,6 +164,8 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
     simulated_os = Mock(wraps=os, name="simulated-linux")
     simulated_os.name = "posix"
     simulated_os.geteuid = lambda: 0
+    if not hasattr(os, "fchmod"):
+        simulated_os.fchmod = Mock()
     fcntl = SimpleNamespace(flock=Mock(), LOCK_EX=2)
     for manager, service_id, enable, service_command in (
         ("systemctl", "sb-manager-subscription.service", ["systemctl", "enable", "sb-manager-subscription"],
@@ -242,6 +244,11 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             assert service_command("restart") in commands and service_command("stop") in commands
             assert commands[-1] == service_command("start") and enable not in commands
 
+    if os.name == "nt":
+        class PrivateTokenPath(type(token_file)):
+            def stat(self):
+                return SimpleNamespace(st_mode=0o100600)
+        token_file = PrivateTokenPath(token_file)
     old_token = SUB["read_token"](token_file)
     rotate_args = SimpleNamespace(state=state_file, cert=cert, key=key, ip=ip_address("127.0.0.1"),
                                   token_file=token_file, listen=None, port=18443)
@@ -442,10 +449,11 @@ run_with_timeout() {
     apt_stub = stub_bin / "apt-get"
     apt_stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     apt_stub.chmod(0o755)
-    test_env = dict(os.environ, PATH=f"{stub_bin}:{os.environ.get('PATH', '')}")
+    test_env = dict(os.environ, PATH=f"{stub_bin}{os.pathsep}{os.environ.get('PATH', '')}")
     subprocess.run(["sh", harness.name, os.name], cwd=work, check=True, env=test_env)
     args = (work / "acme-args").read_text(encoding="utf-8").splitlines()
     assert args[args.index("--certificate-profile") + 1] == "shortlived"
+    assert "--alpn" in args and "--standalone" not in args
     assert args[args.index("--days") + 1] == "3" and "--listen-v4" in args
     assert args[args.index("--config-home") + 1] == "./subscription-acme"
     assert "systemctl restart sb-manager-subscription" in args[args.index("--reloadcmd") + 1]

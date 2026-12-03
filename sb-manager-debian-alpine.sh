@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.13
+# PROJECT_VERSION=1.5.14
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -50,7 +50,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='373ed05ee258e7d319628d58b3f9ec7abeb9caa9416928cc82ac432d63009d72'
+SUBSCRIPTION_SHA256='5a1d05c4d749dbb1bfac5f5e2fd966d4910bb86fcc5be1ebb15fb267fd6729a2'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_PROXY_PORT=40000
 MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
@@ -88,7 +88,7 @@ ENABLE_VLESS_REALITY=1
 ENABLE_NAIVE=1
 ENABLE_ANYTLS_REALITY=1
 ENABLE_WS_ARGO=0
-ARGO_MODE=fixed
+ARGO_MODE=quick
 ARGO_PORT=""
 ARGO_SERVER=""
 ARGO_UUID=""
@@ -197,7 +197,7 @@ show_manager_lock_status() {
             if manager_lock_owner_alive "$status_pid"; then
                 printf '状态：管理器进程仍然存在；不要删除锁或终止进程。\n'
                 if [ -r "/proc/$status_pid/cmdline" ]; then
-                    printf '命令：'
+                    printf '命令：\n'
                     tr '\000' ' ' < "/proc/$status_pid/cmdline" 2>/dev/null || true
                     printf '\n'
                 fi
@@ -633,7 +633,8 @@ tcp_tune_build_desired() {
     tune_bandwidth=$2
     tune_region=${3:-asia}
     tune_buffer_mb=$(tcp_tune_buffer_for_bandwidth "$tune_bandwidth" "$tune_region") ||
-        err '带宽或地区参数无效。用法：sb-manager tcp-tune apply <Mbps> <asia|overseas>'
+        err '带宽或地区参数无效。用法：
+sb-manager tcp-tune apply <Mbps> <asia|overseas>'
     tune_meminfo=${TCP_TUNE_MEMINFO_FILE:-/proc/meminfo}
     tune_mem_kb=$(awk '/^MemTotal:/ {print $2; exit}' "$tune_meminfo" 2>/dev/null || true)
     case "$tune_mem_kb" in ''|*[!0-9]*) err '无法读取物理内存；未修改任何 TCP 参数。' ;; esac
@@ -974,7 +975,8 @@ tcp_tune_command() {
 EOF
             ;;
         *)
-            err '未知 TCP 调优命令。执行 sb-manager tcp-tune help 查看用法。'
+            err '未知 TCP 调优命令。执行
+sb-manager tcp-tune help'
             ;;
     esac
 }
@@ -1011,8 +1013,10 @@ manager_show_version() {
 manager_update() {
     need_root
     update_mode=${1:-install}
-    case "$update_mode" in install|--check) ;; *) err '用法：sb-manager update [--check]' ;; esac
-    command -v jq >/dev/null 2>&1 || err '缺少 jq；请先执行 apt-get update && apt-get install -y jq。'
+    case "$update_mode" in install|--check) ;; *) err '用法：
+sb-manager update [--check]' ;; esac
+    command -v jq >/dev/null 2>&1 || err '缺少 jq；请先执行：
+apt-get update && apt-get install -y jq'
     if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
         err '缺少 curl 或 wget；请先安装其中一个。'
     fi
@@ -1080,7 +1084,7 @@ manager_update() {
     candidate_version=$(sed -n 's/^# PROJECT_VERSION=//p' "$candidate" | head -n 1)
     [ "$candidate_version" = "$remote_version" ] || err 'release.json 版本与下载脚本版本不一致。'
 
-    manager_path=/usr/local/sbin/sb-manager
+    manager_path=$(manager_command_path)
     [ -f "$manager_path" ] || err "当前安装路径不存在：$manager_path"
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
     backup="$manager_path.backup.$stamp"
@@ -1100,7 +1104,8 @@ manager_update() {
     msg "更新成功：$current_version -> $remote_version"
     printf '旧版备份：%s\n' "$backup"
     printf '%s\n' 'sing-box 配置、节点端口、UUID、证书、WARP 状态和域名列表未被更新命令重建。'
-    printf '%s\n' '如需检查 WARP：sb-manager warp diagnose'
+    printf '%s\n' '如需检查 WARP：
+sb-manager warp diagnose'
 }
 
 valid_domain() {
@@ -1696,7 +1701,8 @@ core_verify_running_proxy() {
 
 core_update() (
     core_update_mode=${1:-install}
-    case "$core_update_mode" in install|--check) ;; *) err '用法：sb-manager core update [--check]' ;; esac
+    case "$core_update_mode" in install|--check) ;; *) err '用法：
+sb-manager core update [--check]' ;; esac
     [ -s "$CONFIG_FILE" ] && [ -s "$STATE_FILE" ] || err '请先完成 sing-box 安装。'
     manager_state_is_valid || err '当前管理状态无效，无法核对所需协议。'
     load_state
@@ -1889,8 +1895,10 @@ require_core_features() {
 }
 
 ensure_service_account() {
+    install -d -m 0750 "$APP_DIR"
     if ! grep -q '^sing-box:' /etc/group 2>/dev/null; then
         if [ "$OS_FAMILY" = alpine ]; then addgroup -S sing-box; else addgroup --system sing-box; fi
+        touch "$APP_DIR/managed-group"
     fi
     if ! grep -q '^sing-box:' /etc/passwd 2>/dev/null; then
         if [ "$OS_FAMILY" = alpine ]; then
@@ -1898,6 +1906,7 @@ ensure_service_account() {
         else
             useradd --system --no-create-home --shell /usr/sbin/nologin --gid sing-box sing-box
         fi
+        touch "$APP_DIR/managed-user"
     fi
     install -d -o root -g sing-box -m 0750 "$APP_DIR" "$CERT_DIR"
 }
@@ -2060,6 +2069,10 @@ acme_install_from_source_dir() {
     [ -s "$acme_bootstrap_source_dir/acme.sh" ] || return 1
     [ -d "$acme_bootstrap_source_dir/dnsapi" ] || return 1
 
+    if [ ! -e /root/.acme.sh ]; then
+        install -d -m 0750 "$APP_DIR" || return 1
+        touch "$APP_DIR/managed-acme-home" || return 1
+    fi
     install -d -m 0700 /root/.acme.sh || return 1
     set -- --install --home /root/.acme.sh --nocron
     if [ -n "$acme_bootstrap_email" ]; then
@@ -2281,6 +2294,9 @@ issue_cloudflare_cert() {
     msg "通过 Cloudflare DNS-01 为 $domain 申请/检查证书……"
 
     acme_internal_dir="/root/.acme.sh/${domain}_ecc"
+    if [ -n "${APP_DIR:-}" ] && [ -d "$APP_DIR" ] && [ ! -e "$acme_internal_dir" ]; then
+        printf '%s\n' "$domain" >> "$APP_DIR/managed-acme-domains"
+    fi
     acme_domain_conf="$acme_internal_dir/${domain}.conf"
     acme_conf_backup=""
     acme_conf_existed=0
@@ -2297,7 +2313,10 @@ issue_cloudflare_cert() {
     case "$acme_issue_status" in
         0|2)
             if [ "$acme_issue_status" -eq 2 ]; then
-                acme_internal_cert="$acme_internal_dir/fullchain.cer"
+                if [ -n "${APP_DIR:-}" ] && [ -d "$APP_DIR" ] && [ ! -e "$acme_internal_dir" ]; then
+        printf '%s\n' "$domain" >> "$APP_DIR/managed-acme-domains"
+    fi
+    acme_internal_cert="$acme_internal_dir/fullchain.cer"
                 acme_internal_key="$acme_internal_dir/${domain}.key"
                 if [ ! -s "$acme_internal_cert" ] || [ ! -s "$acme_internal_key" ]; then
                     warn 'acme.sh 表示证书无需续期，但找不到完整的现有 ECC 证书/私钥文件。'
@@ -2757,7 +2776,8 @@ cloudflared_status() {
 
 argo_connection_info() {
     if [ "$ARGO_MODE" = quick ]; then
-        msg '临时隧道使用 Cloudflare 分配的域名。cloudflared 重启后请执行 sb-manager nodes 获取当前节点。'
+        msg '临时隧道使用 Cloudflare 分配的域名。cloudflared 重启后请执行
+sb-manager nodes'
     else
         msg "请在 Cloudflare Zero Trust 确认 Connector 已连接，并设置 Public Hostname：$ARGO_HOST → http://127.0.0.1:$ARGO_PORT"
     fi
@@ -3392,11 +3412,11 @@ issue_subscription_certificate() (
     msg "正在为订阅 IP $subscription_ip 申请或复用 Let's Encrypt 证书……"
     issue_status=0
     run_with_timeout 300 "$acme_bin" --issue --home "$acme_home" --config-home "$acme_config" \
-        --server letsencrypt --certificate-profile shortlived --days 3 --standalone "$listen_option" \
+        --server letsencrypt --certificate-profile shortlived --days 3 --alpn "$listen_option" \
         --keylength ec-256 -d "$subscription_ip" || issue_status=$?
     case "$issue_status" in
         0|2) ;;
-        *) warn '订阅 IP 证书申请失败。请检查公网 TCP 80 是否转发到本机且未被占用。'; return 1 ;;
+        *) warn '订阅 IP 证书申请失败。请检查公网 TCP 443 是否转发到本机且未被占用。'; return 1 ;;
     esac
     case "$SERVICE_KIND" in
         systemd) reload_cmd="if systemctl is-active --quiet $SUBSCRIPTION_SERVICE; then systemctl restart $SUBSCRIPTION_SERVICE; fi" ;;
@@ -3511,8 +3531,10 @@ subscription_service_action() {
 
 subscription_update() (
     need_root
-    [ -s "$APP_DIR/subscription.json" ] || err '订阅服务尚未安装；请先执行 sb-manager subscription setup。'
-    [ -x "$SUBSCRIPTION_BIN" ] || err "订阅程序不存在：$SUBSCRIPTION_BIN；请先执行 sb-manager subscription setup。"
+    [ -s "$APP_DIR/subscription.json" ] || err '订阅服务尚未安装；请先执行
+sb-manager subscription setup'
+    [ -x "$SUBSCRIPTION_BIN" ] || err "订阅程序不存在：$SUBSCRIPTION_BIN；请先执行
+sb-manager subscription setup"
     command -v python3 >/dev/null 2>&1 || err '缺少 Python 3，无法更新订阅程序。'
     if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
         err '缺少 curl 或 wget，无法下载订阅程序。'
@@ -3521,7 +3543,7 @@ subscription_update() (
         err '缺少 SHA-256 校验工具；拒绝更新订阅程序。'
     fi
 
-    manager_source=${SB_MANAGER_PATH:-/usr/local/sbin/sb-manager}
+    manager_source=${SB_MANAGER_PATH:-$(manager_command_path)}
     [ -f "$manager_source" ] || manager_source=$0
     expected_hash=$(sed -n "s/^SUBSCRIPTION_SHA256='\([0-9a-f]*\)'$/\1/p" "$manager_source" | head -n 1)
     case "$expected_hash" in *[!0-9a-f]*|'') err '无法从当前管理脚本读取有效的订阅程序 SHA-256。' ;; esac
@@ -3585,7 +3607,8 @@ ensure_subscription_rotation_support() {
 }
 
 rotate_subscription_address() {
-    [ -x "$SUBSCRIPTION_BIN" ] || err '订阅服务尚未安装；请先执行 sb-manager subscription setup。'
+    [ -x "$SUBSCRIPTION_BIN" ] || err '订阅服务尚未安装；请先执行
+sb-manager subscription setup'
     printf '重新生成订阅地址会立即销毁旧安全路径，所有客户端都必须重新导入。\n输入 yes 确认：'
     IFS= read -r rotate_confirm || rotate_confirm=
     [ "$rotate_confirm" = yes ] || { msg '已取消订阅地址轮换。'; return 0; }
@@ -3598,12 +3621,13 @@ rotate_subscription_address() {
 show_subscription_links() {
     msg '============== HTTPS 订阅链接 =============='
     if [ ! -x "$SUBSCRIPTION_BIN" ]; then
-        printf '订阅服务尚未安装。修复公网 IP 或 TCP 80 的问题后执行 sb-manager subscription setup。\n'
+        printf '订阅服务尚未安装。修复公网 IP 或 TCP 443 的问题后执行
+sb-manager subscription setup\n'
         printf '安装说明：https://github.com/mxw1589/jiedian#vps-ip-订阅\n'
     elif subscription_urls=$("$SUBSCRIPTION_BIN" urls 2>/dev/null) && [ -n "$subscription_urls" ]; then
         printf '%s\n' "$subscription_urls"
     else
-        printf '无法读取订阅链接。请退出菜单后运行 sb-subscription urls 查看详细提示。\n'
+        printf '无法读取订阅链接。请退出菜单后运行：\nsb-subscription urls\n'
     fi
 }
 
@@ -3659,7 +3683,8 @@ show_nodes() {
         fi
         if [ "$ENABLE_WS_ARGO" = 1 ]; then
             if [ -z "$argo_node_host" ]; then
-                printf 'Argo 临时隧道尚无可用域名。注册完成后执行 sb-manager nodes。\n\n'
+                printf 'Argo 临时隧道尚无可用域名。注册完成后执行
+sb-manager nodes\n\n'
             elif node_address_allowed "$argo_node_server"; then
                 argo_server_uri=$(uri_host "$argo_node_server")
                 argo_path_enc=$(jq -nr --arg path "$ARGO_PATH" '$path | @uri')
@@ -3767,7 +3792,8 @@ show_install_results() {
     if setup_ip_subscriptions; then
         show_nodes with-subscriptions
     else
-        warn '订阅未能启用，节点已安装。修复上方问题后执行 sb-manager subscription setup。'
+        warn '订阅未能启用，节点已安装。修复上方问题后执行
+sb-manager subscription setup'
         show_nodes
     fi
 }
@@ -4303,7 +4329,7 @@ add_missing_protocols() {
 }
 
 ask_argo_install_fields() {
-    ask_value 'Argo 隧道类型（1 固定，2 临时）' '1'
+    ask_value 'Argo 隧道类型（1 固定，2 临时）' '2'
     case "$REPLY" in
         1) ARGO_MODE=fixed ;;
         2) ARGO_MODE=quick; ARGO_HOST=""; ARGO_SERVER=""; ARGO_TUNNEL_NAME=""; ARGO_TOKEN=""; return 0 ;;
@@ -4691,7 +4717,7 @@ install_from_config() {
     [ "$ENABLE_SNELL_V6" = 0 ] || printf '  Snell v6: %s/tcp\n' "$SNELL_V6_PORT"
     [ "$ENABLE_WS_TLS" = 0 ] || printf '  VLESS WS TLS: %s/tcp\n' "$WS_PORT"
     [ "$ENABLE_WS_ARGO" = 0 ] || msg '  VLESS WS Argo: 无需公网入站端口（cloudflared 主动出站连接）'
-    msg '管理命令：/usr/local/sbin/sb-manager'
+    printf '%s\n' '管理命令：' 'sb-manager'
 }
 
 web_string() {
@@ -5347,7 +5373,8 @@ change_preferred_ip() {
 }
 
 change_argo_address() {
-    [ "$ARGO_MODE" = fixed ] || { warn '临时隧道使用当前分配的域名。执行 sb-manager nodes 查看。'; return 0; }
+    [ "$ARGO_MODE" = fixed ] || { warn '临时隧道使用当前分配的域名。执行
+sb-manager nodes'; return 0; }
     ask_value '新的 Argo 连接地址（IPv4 / IPv6 / 域名；输入 - 恢复 Public Hostname）' "$ARGO_SERVER"
     new_argo_server=$(trim_value "$REPLY")
     [ "$new_argo_server" != '-' ] || new_argo_server=$ARGO_HOST
@@ -5992,7 +6019,8 @@ remove_protocol() {
     if [ "$remaining_protocols" -eq 0 ]; then
         load_state
         derive_runtime_needs
-        warn '不能删除最后一个协议。若要移除整个 sing-box 安装，请使用菜单 11 或执行 sb-manager uninstall。'
+        warn '不能删除最后一个协议。若要移除整个 sing-box 安装，请使用菜单 11 或执行
+sb-manager uninstall'
         return 0
     fi
     if [ "$ENABLE_VLESS_REALITY" = 0 ] && [ "$ENABLE_ANYTLS_REALITY" = 0 ]; then REALITY_SNI=www.bing.com; fi
@@ -6137,7 +6165,7 @@ save_uninstall_port_history() (
 confirm_uninstall() {
     msg '========== 确认卸载 sing-box 管理器 =========='
     printf '%s\n' '将删除：/etc/sing-box、/usr/local/sbin/sb-manager、sing-box 服务文件、Argo 专用 cloudflared 服务及本脚本安装的软件包/二进制。'
-    printf '%s\n' '会保留：用于重装的协议端口记录、预装的 sing-box、/root/.acme.sh、系统依赖包、防火墙和其他 cron 任务。'
+    printf '%s\n' '会保留：预装的 sing-box、共用的 ACME 目录、系统依赖包、防火墙和其他 cron 任务。'
     ask_value '确认在当前 VPS 上卸载？(y/N)' 'n'
     case "$(trim_value "$REPLY")" in
         y|Y) return 0 ;;
@@ -6151,7 +6179,7 @@ uninstall_manager() {
     elif [ -f /etc/debian_version ]; then OS_FAMILY=debian
     else err '仅支持 Debian 和 Alpine Linux。'; fi
     detect_service_manager || warn '未检测到活动的 systemd / OpenRC；将继续清理服务文件。'
-    save_uninstall_port_history || warn '无法保存重装用的协议端口记录；不会影响卸载。'
+    manager_path=$(manager_command_path)
     cf_managed=0; [ ! -f "$APP_DIR/cloudflared-managed" ] || cf_managed=1
     msg '正在停止 sing-box / Cloudflare Tunnel 服务……'
     if [ "$SERVICE_KIND" = systemd ]; then
@@ -6167,7 +6195,7 @@ uninstall_manager() {
         rm -f "/etc/init.d/$CLOUDFLARED_SERVICE"
     fi
     rm -f "/etc/systemd/system/$SUBSCRIPTION_SERVICE.service" "/etc/init.d/$SUBSCRIPTION_SERVICE" "$SUBSCRIPTION_RENEWAL"
-    [ ! -f "$APP_DIR/subscription.json" ] || rm -f "$SUBSCRIPTION_BIN"
+    rm -f "$SUBSCRIPTION_BIN" "$SUBSCRIPTION_BIN".backup.[0-9]*T[0-9]*Z
     rm -f "$CLOUDFLARED_RUN"
     if [ "$SERVICE_KIND" = systemd ]; then
         systemctl disable --now sing-box >/dev/null 2>&1 || true
@@ -6187,7 +6215,14 @@ uninstall_manager() {
     msg '正在删除 sing-box 配置、证书副本和管理脚本……'
     rm -f "$RELOAD_HOOK"
     [ "$cf_managed" -eq 0 ] || rm -f "$CLOUDFLARED_BIN"
-    rm -f /usr/local/sbin/sb-manager
+    rm -rf /var/backups/sb-manager /var/log/sb-manager-installer "$CLOUDFLARED_RUNTIME"
+    if [ -f "/etc/systemd/system/$WARP_WIREPROXY_SERVICE" ]; then
+        systemctl disable --now "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || true
+        rm -f "/etc/systemd/system/$WARP_WIREPROXY_SERVICE"
+    fi
+    for binary in "$WARP_WGCF_BIN" "$WARP_WIREPROXY_BIN"; do
+        [ ! -f "$APP_DIR/managed-${binary##*/}" ] || rm -f "$binary"
+    done
 
     if [ -f /etc/alpine-release ]; then
         if [ -f "$APP_DIR/managed-apk-core" ] && command -v apk >/dev/null 2>&1 && apk info -e sing-box >/dev/null 2>&1; then
@@ -6196,7 +6231,8 @@ uninstall_manager() {
         rm -f /etc/init.d/sing-box "/etc/init.d/$CLOUDFLARED_SERVICE"
     elif [ -f /etc/debian_version ]; then
         if [ -f "$APP_DIR/managed-apt-core" ] && debian_core_is_installed; then
-            DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get purge -y sing-box || warn 'sing-box apt 软件包卸载失败，请手动执行 apt-get purge sing-box。'
+            DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get purge -y sing-box || warn 'sing-box apt 软件包卸载失败，请手动执行：
+apt-get purge sing-box'
         fi
         rm -f /etc/systemd/system/sing-box.service "/etc/systemd/system/$CLOUDFLARED_SERVICE.service"
         rm -f /etc/init.d/sing-box "/etc/init.d/$CLOUDFLARED_SERVICE"
@@ -6205,10 +6241,36 @@ uninstall_manager() {
         if [ "$SERVICE_KIND" = systemd ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
     fi
     [ ! -f "$APP_DIR/managed-release-core" ] || rm -f "$MANAGED_SB_BIN"
+    if [ -f "$APP_DIR/managed-user" ] && id sing-box >/dev/null 2>&1; then
+        if [ "$OS_FAMILY" = alpine ]; then deluser sing-box; else userdel sing-box; fi
+    fi
+    if [ -f "$APP_DIR/managed-group" ] && grep -q '^sing-box:' /etc/group; then
+        if [ "$OS_FAMILY" = alpine ]; then delgroup sing-box; else groupdel sing-box; fi
+    fi
+    if [ -f "$APP_DIR/managed-warp-package" ]; then
+        DEBIAN_FRONTEND=noninteractive apt-get purge -y cloudflare-warp || return 1
+    fi
+    [ ! -f "$APP_DIR/managed-warp-key" ] || rm -f /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg
+    [ ! -f "$APP_DIR/managed-warp-source" ] || rm -f /etc/apt/sources.list.d/cloudflare-client.list
+    if [ -f "$APP_DIR/managed-acme-domains" ]; then
+        while IFS= read -r owned_domain; do
+            valid_cert_domain "$owned_domain" || continue
+            rm -rf "/root/.acme.sh/${owned_domain}_ecc"
+        done < "$APP_DIR/managed-acme-domains"
+    fi
+    if [ -f "$APP_DIR/managed-acme-home" ] && [ -d /root/.acme.sh ]; then
+        # Independently issued certificates still need the shared ACME client.
+        other_cert=$(find /root/.acme.sh -name '*.cer' -print | head -n 1)
+        [ -n "$other_cert" ] || rm -rf /root/.acme.sh
+    fi
+    rmdir /usr/local/libexec/sb-manager 2>/dev/null || true
     rm -rf "$APP_DIR"
 
+    command_entry=$(command -v sb-manager 2>/dev/null || true)
+    if [ -L "$command_entry" ] && [ "$(readlink -f "$command_entry")" = "$manager_path" ]; then rm -f "$command_entry"; fi
+    rm -f "$manager_path" "$manager_path".backup.[0-9]*T[0-9]*Z
     msg '卸载流程已完成。'
-    printf '%s\n' '保留说明：未删除 /root/.acme.sh、系统依赖包、sing-box 系统用户/组、系统防火墙规则或云厂商安全组。'
+    printf '%s\n' '保留说明：保留共享的 ACME 目录、系统依赖包和预先存在的用户/组、系统防火墙规则或云厂商安全组。'
     printf '%s\n' '如需恢复服务，需要重新运行安装命令。'
 }
 
@@ -6408,7 +6470,8 @@ warp_connect_and_verify() {
     # an unknown listener. Never kill an unrelated process to free this port.
     if warp_wireproxy_configured; then
         if warp_proxy_port_listening; then
-            warn "127.0.0.1:$WARP_PROXY_PORT 已被未知进程占用；拒绝启动 WireProxy。请运行：sb-manager cf diagnose"
+            warn "127.0.0.1:$WARP_PROXY_PORT 已被未知进程占用；拒绝启动 WireProxy。请运行：
+sb-manager cf diagnose"
             return 1
         fi
         warp_wireproxy_start_and_verify && return 0
@@ -6417,7 +6480,8 @@ warp_connect_and_verify() {
     warn '没有可用且健康的 WARP SOCKS5 后端。不会启用 sing-box WARP 分流。'
     if [ -s "$WARP_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null)" = true ]; then
         warn '检测到已有 WARP 分流处于启用状态；正在关闭分流并恢复 direct 出站。'
-        warp_disable_routing || warn '自动关闭分流失败，请执行：sb-manager warp recover'
+        warp_disable_routing || warn '自动关闭分流失败，请执行：
+sb-manager warp recover'
     fi
     return 1
 }
@@ -6447,7 +6511,8 @@ warp_status() {
     case "$selected_backend" in
         official) msg "当前实际可用后端：Cloudflare 官方 WARP Local Proxy（127.0.0.1:$WARP_PROXY_PORT）。WireProxy 不会被启动。" ;;
         wireproxy) msg "当前实际可用后端：Linux WireProxy/WARP（127.0.0.1:$WARP_PROXY_PORT）。" ;;
-        *) warn "没有检测到健康的 WARP SOCKS5 后端（端口 $WARP_PROXY_PORT）。请执行：sb-manager cf diagnose" ;;
+        *) warn "没有检测到健康的 WARP SOCKS5 后端（端口 $WARP_PROXY_PORT）。请执行：
+sb-manager cf diagnose" ;;
     esac
 
     if [ -s "$WARP_STATE_FILE" ]; then
@@ -6588,6 +6653,9 @@ warp_wireproxy_install() {
     tar -xzf "$download_dir/$wireproxy_asset" -C "$download_dir/wireproxy" || { download_cleanup; warn 'WireProxy 压缩包解压失败。'; return 1; }
     wireproxy_candidate=$(find "$download_dir/wireproxy" -type f -name wireproxy -print | head -n 1)
     [ -n "$wireproxy_candidate" ] || { download_cleanup; warn '压缩包中没有 wireproxy 可执行文件。'; return 1; }
+    for binary in "$WARP_WGCF_BIN" "$WARP_WIREPROXY_BIN"; do
+        [ -e "$binary" ] || touch "$APP_DIR/managed-${binary##*/}"
+    done
     install -m 0755 "$download_dir/$wgcf_asset" "$WARP_WGCF_BIN.new.$$"
     install -m 0755 "$wireproxy_candidate" "$WARP_WIREPROXY_BIN.new.$$"
     mv -f "$WARP_WGCF_BIN.new.$$" "$WARP_WGCF_BIN"
@@ -6680,6 +6748,12 @@ warp_install() {
     command -v curl >/dev/null 2>&1 || { apt-get update && apt-get install -y curl; }
     command -v gpg >/dev/null 2>&1 || { apt-get update && apt-get install -y gpg; }
     install -d -m 0755 /usr/share/keyrings
+    install -d -m 0750 "$APP_DIR"
+    [ -e /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg ] || touch "$APP_DIR/managed-warp-key"
+    [ -e /etc/apt/sources.list.d/cloudflare-client.list ] || touch "$APP_DIR/managed-warp-source"
+    if ! dpkg-query -W -f='${Status}' cloudflare-warp 2>/dev/null | grep -qx 'install ok installed'; then
+        touch "$APP_DIR/managed-warp-package"
+    fi
     curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --dearmor --yes -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg || return 1
     printf '%s\n' "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(. /etc/os-release && printf '%s' "$VERSION_CODENAME") main" > /etc/apt/sources.list.d/cloudflare-client.list
     apt-get update || return 1
@@ -6709,10 +6783,15 @@ warp_install() {
 
 warp_enable_routing() {
     need_root
-    (command -v warp-cli >/dev/null 2>&1 || warp_wireproxy_configured) || { warn '请先运行 sb-manager warp install 或 sb-manager warp wireproxy-install。'; return 1; }
-    [ -s "$WARP_STATE_FILE" ] || { warn '请先添加一个或多个域名后缀，例如：sb-manager domain add example.com google.com'; return 1; }
+    (command -v warp-cli >/dev/null 2>&1 || warp_wireproxy_configured) || { warn '请先运行
+sb-manager warp install
+或执行
+sb-manager warp wireproxy-install'; return 1; }
+    [ -s "$WARP_STATE_FILE" ] || { warn '请先添加一个或多个域名后缀，例如：
+sb-manager domain add example.com google.com'; return 1; }
     jq -e '(.domain_suffixes // []) | type == "array" and length > 0 and all(.[]; type == "string")' "$WARP_STATE_FILE" >/dev/null 2>&1 ||
-        { warn '没有可用的域名后缀规则。请先执行 sb-manager domain add example.com google.com。'; return 1; }
+        { warn '没有可用的域名后缀规则。请先执行
+sb-manager domain add example.com google.com'; return 1; }
 
     # Verify the actual SOCKS5 proxy before writing an enabled route.
     warp_connect_and_verify || { warn 'WARP 代理不可用，未启用域名分流；原 sing-box 配置保持不变。'; return 1; }
@@ -6776,7 +6855,8 @@ domain_suffix_command() {
 
     case "$action" in
         add|remove|del|delete)
-            [ "$#" -gt 0 ] || err "用法：sb-manager domain $action example.com another.example"
+            [ "$#" -gt 0 ] || err "用法：
+sb-manager domain $action example.com another.example"
             # Accept multiple argv values, or one value containing commas,
             # semicolons, spaces, tabs, or newlines. Also accept *.example.com
             # and .example.com as user-friendly suffix notation.
@@ -6805,7 +6885,8 @@ domain_suffix_command() {
         clear)
             ;;
         *)
-            err '用法：sb-manager domain {list|add|remove|clear} [suffix1 suffix2 ...]'
+            err '用法：
+sb-manager domain {list|add|remove|clear} [suffix1 suffix2 ...]'
             ;;
     esac
 
@@ -7051,7 +7132,8 @@ cf_diagnose() {
     command -v curl >/dev/null 2>&1 || { warn '缺少 curl；请先安装 curl。'; return 1; }
     cf_domain=${1:-}
     if [ -n "$cf_domain" ]; then
-        valid_domain "$cf_domain" || { warn '域名格式无效。用法：sb-manager cf diagnose example.com'; return 1; }
+        valid_domain "$cf_domain" || { warn '域名格式无效。用法：
+sb-manager cf diagnose example.com'; return 1; }
         cf_domain=$(printf '%s' "$cf_domain" | tr '[:upper:]' '[:lower:]')
     fi
 
@@ -7127,7 +7209,8 @@ cf_diagnose() {
             msg '原始出口没有检测到明确的 cf-mitigated: challenge 响应；这不等于所有 Cloudflare 站点都不会拦截该 IP。'
         fi
     else
-        printf '\n未提供目标域名；如需比较具体网站，请运行：sb-manager cf diagnose example.com\n'
+        printf '\n未提供目标域名；如需比较具体网站，请运行：
+sb-manager cf diagnose example.com\n'
     fi
 
     printf '\n诊断说明：Cloudflare challenge / 403 不是“IP 永久废弃”的充分证据；不同站点、路径、浏览器和访问频率可能得到不同结果。\n'
@@ -7139,7 +7222,8 @@ cf_diagnose() {
 cf_command() {
     case "${1:-diagnose}" in
         diagnose|diag) shift || true; cf_diagnose "$@" ;;
-        *) err '用法：sb-manager cf diagnose [domain]' ;;
+        *) err '用法：
+sb-manager cf diagnose [domain]' ;;
     esac
 }
 
@@ -7188,7 +7272,8 @@ warp_command() {
             ;;
         status) warp_status ;;
         diagnose|diag) shift || true; warp_diagnose "$@" ;;
-        *) err '用法：sb-manager warp {install|wireproxy-install|enable|disable|connect|disconnect|recover|status|diagnose [domain]}' ;;
+        *) err '用法：
+sb-manager warp {install|wireproxy-install|enable|disable|connect|disconnect|recover|status|diagnose [domain]}' ;;
     esac
 }
 
@@ -7283,6 +7368,14 @@ menu() {
     done
 }
 
+manager_command_path() {
+    existing=$(command -v sb-manager 2>/dev/null || true)
+    case "$existing" in
+        /*) readlink -f "$existing" ;;
+        *) printf '%s\n' /usr/local/sbin/sb-manager ;;
+    esac
+}
+
 install_manager_command() {
     case "$0" in
         /dev/*|/proc/*|sh|/bin/sh|/usr/bin/sh) return 0 ;;
@@ -7292,8 +7385,9 @@ install_manager_command() {
         sb-manager|sb-manager-debian-alpine.sh) ;;
         *) return 0 ;;
     esac
-    if [ "$0" != /usr/local/sbin/sb-manager ] && [ -f "$0" ]; then
-        install -m 0700 "$0" /usr/local/sbin/sb-manager
+    manager_path=$(manager_command_path)
+    if [ "$(readlink -f "$0")" != "$manager_path" ] && [ -f "$0" ]; then
+        install -m 0700 "$0" "$manager_path.new.$$" && mv -f "$manager_path.new.$$" "$manager_path"
     fi
 }
 
@@ -7314,7 +7408,8 @@ main() {
         return 0
     fi
     if [ "${1:-}" = core ]; then
-        [ "${2:-}" = update ] && [ "$#" -le 3 ] || err '用法：sb-manager core update [--check]'
+        [ "${2:-}" = update ] && [ "$#" -le 3 ] || err '用法：
+sb-manager core update [--check]'
         core_update "${3:-}"
         return 0
     fi
@@ -7348,7 +7443,8 @@ main() {
         return 0
     fi
     if [ "${1:-}" = install-web-config ]; then
-        [ "$#" -eq 2 ] || err '用法：sb-manager install-web-config /path/to/config.json'
+        [ "$#" -eq 2 ] || err '用法：
+sb-manager install-web-config /path/to/config.json'
         install_web_config "$2"
         return 0
     fi
@@ -7358,8 +7454,10 @@ main() {
         return 0
     fi
     if [ "${1:-}" = subscription ]; then
-        [ "$#" -eq 2 ] || err '用法：sb-manager subscription {setup|update|rotate}'
-        case "$2" in setup|update|rotate) ;; *) err '用法：sb-manager subscription {setup|update|rotate}' ;; esac
+        [ "$#" -eq 2 ] || err '用法：
+sb-manager subscription {setup|update|rotate}'
+        case "$2" in setup|update|rotate) ;; *) err '用法：
+sb-manager subscription {setup|update|rotate}' ;; esac
         [ -s "$STATE_FILE" ] || err '请先安装节点，再启用订阅。'
         load_state
         if [ -f /etc/alpine-release ]; then OS_FAMILY=alpine
@@ -7367,10 +7465,11 @@ main() {
         else err '仅支持 Debian 和 Alpine Linux。'; fi
         detect_service_manager || err '订阅需要运行中的 systemd 或 OpenRC。'
         case "$2" in
-            setup) setup_ip_subscriptions || err '订阅未能启用，请检查上方原因及公网 TCP 80 后重试。' ;;
+            setup) setup_ip_subscriptions || err '订阅未能启用，请检查上方原因及公网 TCP 443 后重试。' ;;
             update) subscription_update ;;
             rotate)
-                [ -x "$SUBSCRIPTION_BIN" ] || err '订阅服务尚未安装；请先执行 sb-manager subscription setup。'
+                [ -x "$SUBSCRIPTION_BIN" ] || err '订阅服务尚未安装；请先执行
+sb-manager subscription setup'
                 ensure_subscription_rotation_support
                 "$SUBSCRIPTION_BIN" rotate --quiet || err '订阅地址轮换失败；请检查订阅服务状态。'
                 msg '订阅地址已重新生成，旧地址已撤销。'

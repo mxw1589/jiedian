@@ -376,8 +376,8 @@ def print_urls(ip, port, token):
 
 def listen_port(value):
     port = int(value)
-    if not 1 <= port <= 65535:
-        raise argparse.ArgumentTypeError("端口必须是 1–65535 的整数。")
+    if not 1024 <= port <= 65535:
+        raise argparse.ArgumentTypeError("端口必须是 1024–65535 的整数。")
     return port
 
 
@@ -607,7 +607,7 @@ def main(argv=None):
         if args.action == "run-service" or (args.action in ("urls", "install", "rotate", "check") and args.ip is None):
             if not SERVICE_CONFIG.is_file():
                 if args.action == "rotate":
-                    parser.error("尚未配置常驻订阅服务；请先执行 sb-manager subscription setup。")
+                    parser.error("尚未配置常驻订阅服务；请先执行\nsb-manager subscription setup")
                 parser.error("尚未配置常驻订阅服务。首次安装需要 --ip；手动部署可用 urls --ip 查看链接。")
             args = parser.parse_args(configured_args(argv))
         if not args.ip or args.ip.is_unspecified or args.ip.is_multicast or "%" in str(args.ip):

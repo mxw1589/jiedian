@@ -5,6 +5,7 @@ import hashlib
 import os
 import subprocess
 import tempfile
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 manager = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
@@ -35,14 +36,14 @@ with tempfile.TemporaryDirectory(prefix="jiedian-subscription-update-") as tempo
     harness = work / "update.sh"
     setup = f'''#!/bin/sh
 set -eu
-APP_DIR={work}
-SUBSCRIPTION_BIN={target}
+APP_DIR='{work.as_posix()}'
+SUBSCRIPTION_BIN='{target.as_posix()}'
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SERVICE_KIND=systemd
-SB_MANAGER_PATH={manager_file}
+SB_MANAGER_PATH='{manager_file.as_posix()}'
 MANAGER_RAW_BASE=https://example.invalid
-FIXTURE={fixture}
-SERVICE_LOG={log}
+FIXTURE='{fixture.as_posix()}'
+SERVICE_LOG='{log.as_posix()}'
 SERVICE_ACTIVE=1
 need_root() {{ :; }}
 err() {{ printf '%s\\n' "$*" >&2; exit 1; }}
@@ -60,12 +61,12 @@ python3() {{
         [ "${{CHECK_FAIL:-0}}" -eq 0 ]
         return $?
     fi
-    command python3 "$@"
+    "{sys.executable.replace(chr(92), chr(47))}" "$@"
 }}
 subscription_service_active() {{ [ "$SERVICE_ACTIVE" -eq 1 ]; }}
 subscription_service_action() {{ printf '%s\\n' "$1" >> "$SERVICE_LOG"; }}
 '''
-    harness.write_text(setup + function + "\nsubscription_update\n", encoding="utf-8")
+    harness.write_bytes((setup + function + "\nsubscription_update\n").encode("utf-8"))
     success = subprocess.run(["sh", str(harness)], text=True, capture_output=True)
     assert success.returncode == 0, success.stderr
     assert target.read_bytes() == helper_bytes
