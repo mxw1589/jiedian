@@ -115,9 +115,14 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 config = json.loads(data)
                 assert len(config["outbounds"][0]["outbounds"]) == 13
                 assert next(n for n in config["outbounds"] if n["type"] == "naive")["tls"]["server_name"] == "tls.example.com"
+                snell = [n for n in config["outbounds"] if n["type"] == "snell"]
+                assert len(snell) == 2 and all(n["version"] == 6 and n["mode"] == "unshaped" for n in snell)
             with opener.open(f"{origin}/clash.yaml", timeout=5) as response:
                 yaml = response.read().decode("utf-8")
-                assert '"type": "snell"' in yaml and '"mode": "unshaped"' in yaml
+                records = [json.loads(line[4:]) for line in yaml.splitlines() if line.startswith("  - {")]
+                assert {proxy["type"] for proxy in records[:-1]} == {"ss", "anytls", "vless"}
+                assert records[-1]["proxies"] == [proxy["name"] for proxy in records[:-1]]
+                assert STATE["snell_v6_psk"] not in yaml
                 assert "naive-pass" not in yaml and "reality-pass" not in yaml
             with opener.open(f"{origin}/v2rayn.txt?refresh=1", timeout=5) as response:
                 links = [urlsplit(link) for link in base64.b64decode(response.read()).decode("utf-8").splitlines()]
@@ -134,8 +139,12 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             with opener.open(f"{origin}/sing-box.json", timeout=5) as response:
                 profile = json.load(response)
                 assert any(node.get("server_port") == 35555 for node in profile["outbounds"])
-            state_file.write_text("{}", encoding="utf-8")
+            disabled = {key: False for key in STATE if key.startswith("enabled_") and key != "enabled_snell_v6"}
+            snell_only = dict(STATE, **disabled)
+            state_file.write_text(json.dumps(snell_only), encoding="utf-8")
             assert_status(opener, f"{origin}/clash.yaml", 503)
+            with opener.open(f"{origin}/sing-box.json", timeout=5) as response:
+                assert {node["type"] for node in json.load(response)["outbounds"]} == {"selector", "snell", "direct"}
         finally:
             server.shutdown()
             thread.join(timeout=5)

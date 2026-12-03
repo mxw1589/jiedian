@@ -1,4 +1,9 @@
-# Jiedian 管理器 1.5.9
+# Jiedian 管理器 1.5.10
+
+## 1.5.10 更新内容
+
+- Clash / Mihomo 订阅筛除 Snell v6，避免 Clash Verge 因 `snell version error: 6` 拒绝加载整份配置。Snell v6 可通过 sing-box 订阅导入。
+- 现有 VPS 更新管理器后，执行 `sb-manager subscription setup` 更新订阅服务，再在客户端刷新原订阅。
 
 ## 1.5.9 更新内容
 
@@ -135,7 +140,7 @@ python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
 
 | 客户端 | 订阅内容 |
 | --- | --- |
-| Clash / Mihomo | 导入远程 YAML。包含 VLESS、AnyTLS、Shadowsocks 2022 和受内核支持的 Snell v6。 |
+| Clash / Mihomo | 导入远程 YAML。包含 VLESS、AnyTLS TLS 和 Shadowsocks 2022。 |
 | sing-box | 添加远程 JSON 配置。包含已安装的八种协议，NaiveProxy 和 Snell v6 需要支持相应协议的客户端内核。 |
 | v2rayN | 添加订阅并更新。包含 VLESS、AnyTLS 和 Shadowsocks 2022 分享链接。AnyTLS 需使用支持它的客户端和内核。 |
 

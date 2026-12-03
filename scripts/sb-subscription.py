@@ -181,14 +181,12 @@ def mihomo_proxy(node):
     protocol = node["type"]
     tls = node.get("tls", {})
     reality = tls.get("reality")
-    if protocol == "naive" or (protocol == "anytls" and reality):
+    if protocol not in ("shadowsocks", "anytls", "vless") or (protocol == "anytls" and reality):
         return None
     proxy = {"name": node["tag"], "type": protocol, "server": node["server"], "port": node["server_port"],
              "udp": True}
     if protocol == "shadowsocks":
         proxy.update(type="ss", cipher=node["method"], password=node["password"])
-    elif protocol == "snell":
-        proxy.update(version=node["version"], psk=node["psk"], mode=node["mode"])
     elif protocol == "anytls":
         proxy.update(password=node["password"], sni=tls["server_name"])
     elif protocol == "vless":
