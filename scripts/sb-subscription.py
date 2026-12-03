@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+from contextlib import contextmanager
 from http.client import HTTPException, HTTPResponse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
@@ -100,6 +101,8 @@ def installed_nodes(state):
     origin6 = state.get("origin_ipv6")
     origins = [host for host in dict.fromkeys((origin, origin6)) if allowed_host(host, ip_mode)]
     snell_origins = {"ipv4": [origin], "ipv6": [origin6]}.get(ip_mode, origins)
+    snell_psk = state.get("snell_v6_psk")
+    snell_mode = state.get("snell_v6_mode") or "default"
     tls_domain = state.get("tls_domain")
     reality_sni = state.get("reality_sni") or "www.bing.com"
     nodes = []
@@ -132,9 +135,11 @@ def installed_nodes(state):
             add("anytls+reality", "anytls", host, state.get("anyreality_port"),
                 password=state["anyreality_password"],
                 tls=tls_settings(reality_sni, state["anyreality_public"], state.get("anyreality_sid") or ""))
-        if host in snell_origins and state.get("enabled_snell_v6") and state.get("snell_v6_psk"):
+        if (host in snell_origins and state.get("enabled_snell_v6") is True
+                and isinstance(snell_psk, str) and 12 <= len(snell_psk.encode("utf-8")) <= 255
+                and snell_mode in ("default", "unshaped")):
             add("snell-v6", "snell", host, state.get("snell_v6_port"),
-                version=6, psk=state["snell_v6_psk"], mode=state.get("snell_v6_mode") or "default")
+                version=6, psk=snell_psk, mode=snell_mode)
 
     if state.get("enabled_naive", True) and state.get("naive_username") and state.get("naive_password") and tls_domain:
         for host in origins:
@@ -181,15 +186,20 @@ def sing_box_config(nodes):
     }
 
 
-def mihomo_proxy(node):
+def mihomo_proxy(node, *, snell_v6=False):
     protocol = node["type"]
     tls = node.get("tls", {})
     reality = tls.get("reality")
-    if protocol not in ("shadowsocks", "anytls", "vless") or (protocol == "anytls" and reality):
+    if protocol == "snell":
+        if not snell_v6:
+            return None
+    elif protocol not in ("shadowsocks", "anytls", "vless") or (protocol == "anytls" and reality):
         return None
     proxy = {"name": node["tag"], "type": protocol, "server": node["server"], "port": node["server_port"],
              "udp": True}
-    if protocol == "shadowsocks":
+    if protocol == "snell":
+        proxy.update(version=node["version"], psk=node["psk"], mode=node["mode"])
+    elif protocol == "shadowsocks":
         proxy.update(type="ss", cipher=node["method"], password=node["password"])
     elif protocol == "anytls":
         proxy.update(password=node["password"], sni=tls["server_name"])
@@ -205,8 +215,8 @@ def mihomo_proxy(node):
     return proxy
 
 
-def clash_yaml(nodes):
-    proxies = [proxy for proxy in map(mihomo_proxy, nodes) if proxy]
+def clash_yaml(nodes, *, snell_v6=False):
+    proxies = [proxy for node in nodes if (proxy := mihomo_proxy(node, snell_v6=snell_v6))]
     if not proxies:
         return None
     group = {"name": "PROXY", "type": "select", "proxies": [proxy["name"] for proxy in proxies]}
@@ -215,6 +225,10 @@ def clash_yaml(nodes):
     lines.extend(f"  - {json.dumps(proxy, ensure_ascii=False)}" for proxy in proxies)
     lines.extend(("proxy-groups:", f"  - {json.dumps(group, ensure_ascii=False)}", "rules:", "  - MATCH,PROXY"))
     return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def mihomo_yaml(nodes):
+    return clash_yaml(nodes, snell_v6=True)
 
 
 def v2rayn_uri(node):
@@ -255,7 +269,8 @@ def sing_box_json(nodes):
 FORMATS = {
     "v2rayn.txt": ("v2rayN", "text/plain; charset=utf-8", v2rayn_subscription),
     "sing-box.json": ("sing-box", "application/json", sing_box_json),
-    "clash.yaml": ("Clash/Mihomo", "application/yaml; charset=utf-8", clash_yaml),
+    "clash.yaml": ("Clash/Mihomo（兼容旧内核）", "application/yaml; charset=utf-8", clash_yaml),
+    "mihomo.yaml": ("Mihomo 1.19.34+（含 Snell v6）", "application/yaml; charset=utf-8", mihomo_yaml),
 }
 
 
@@ -432,29 +447,41 @@ def replace_file(path, data, mode):
 
 
 def wait_for_https(args, token):
+    try:
+        nodes = installed_nodes(read_state(args.state))
+        expected = {filename: 200 if renderer(nodes) else 503
+                    for filename, (_, _, renderer) in FORMATS.items()}
+    except (TypeError, KeyError) as error:
+        raise ValueError("无法从当前节点配置生成订阅。") from error
     context = ssl.create_default_context()
     context.load_verify_locations(cafile=str(args.cert))
     address = listen_address(args)
     host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(address, address)
-    request = (f"HEAD /sub/{token}/sing-box.json HTTP/1.1\r\n"
-               f"Host: {uri_host(str(args.ip))}\r\nConnection: close\r\n\r\n").encode("ascii")
+
+    def check_format(filename, status):
+        request = (f"HEAD /sub/{token}/{filename} HTTP/1.1\r\n"
+                   f"Host: {uri_host(str(args.ip))}\r\nConnection: close\r\n\r\n").encode("ascii")
+        with socket.create_connection((host, args.port), timeout=1) as connection:
+            with context.wrap_socket(connection, server_hostname=str(args.ip)) as secure:
+                secure.sendall(request)
+                with HTTPResponse(secure, method="HEAD") as response:
+                    response.begin()
+                    if response.status == status and (status == 200 or response.reason == NO_COMPATIBLE_NODES):
+                        return
+                    raise OSError(f"{filename} 返回 HTTP {response.status}，预期 HTTP {status}。")
+
     deadline = monotonic() + 10
-    while True:
-        try:
-            with socket.create_connection((host, args.port), timeout=1) as connection:
-                with context.wrap_socket(connection, server_hostname=str(args.ip)) as secure:
-                    secure.sendall(request)
-                    with HTTPResponse(secure, method="HEAD") as response:
-                        response.begin()
-                        if response.status == 200 or (response.status, response.reason) == (503, NO_COMPATIBLE_NODES):
-                            return
-                        raise OSError(f"服务返回 HTTP {response.status}。")
-        except ssl.SSLCertVerificationError:
-            raise
-        except (OSError, HTTPException) as error:
-            if monotonic() >= deadline:
-                raise OSError(f"订阅服务未在 {uri_host(host)}:{args.port} 就绪。") from error
-            sleep(0.2)
+    for filename, status in expected.items():
+        while True:
+            try:
+                check_format(filename, status)
+                break
+            except ssl.SSLCertVerificationError:
+                raise
+            except (OSError, HTTPException) as error:
+                if monotonic() >= deadline:
+                    raise OSError(f"{uri_host(host)}:{args.port} 的 {filename} 订阅未就绪：{error}") from error
+                sleep(0.2)
 
 
 def subscription_service_manager():
@@ -475,37 +502,45 @@ def subscription_service_active(manager):
     return subscription_service_action(manager, action, check=False).returncode == 0
 
 
+@contextmanager
+def subscription_lock():
+    import fcntl
+
+    with (APP_DIR / "subscription.install.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def rotate_service_token(args):
     if os.name != "posix" or os.geteuid() != 0:
         raise ValueError("请在 VPS 上以 root 运行订阅地址轮换。")
-    read_state(args.state)
-    tls_context(args.cert, args.key, args.ip)
-    old_token = read_token(args.token_file)
-    new_token = secrets.token_urlsafe(32)
-    while secrets.compare_digest(new_token, old_token):
+    with subscription_lock():
+        read_state(args.state)
+        tls_context(args.cert, args.key, args.ip)
+        old_token = read_token(args.token_file)
         new_token = secrets.token_urlsafe(32)
+        while secrets.compare_digest(new_token, old_token):
+            new_token = secrets.token_urlsafe(32)
 
-    manager = subscription_service_manager()
-    was_active = subscription_service_active(manager)
-    if was_active:
-        subscription_service_action(manager, "stop")
-
-    try:
-        replace_file(args.token_file, f"{new_token}\n".encode("ascii"), 0o600)
-        subscription_service_action(manager, "start")
-        wait_for_https(args, new_token)
-    except (OSError, ValueError, subprocess.CalledProcessError, KeyboardInterrupt):
-        # Restore the previous secret before bringing the previous endpoint
-        # back. This keeps a failed rotation from locking the owner out.
-        subscription_service_action(manager, "stop", check=False)
-        replace_file(args.token_file, f"{old_token}\n".encode("ascii"), 0o600)
-        if was_active:
-            subscription_service_action(manager, "start", check=False)
-            try:
-                wait_for_https(args, old_token)
-            except (OSError, ValueError, subprocess.CalledProcessError):
-                pass
-        raise
+        manager = subscription_service_manager()
+        was_active = subscription_service_active(manager)
+        changed = False
+        try:
+            replace_file(args.token_file, f"{new_token}\n".encode("ascii"), 0o600)
+            changed = True
+            subscription_service_action(manager, "restart" if was_active else "start")
+            wait_for_https(args, new_token)
+        except (OSError, ValueError, subprocess.CalledProcessError, KeyboardInterrupt):
+            if changed:
+                subscription_service_action(manager, "stop", check=False)
+                replace_file(args.token_file, f"{old_token}\n".encode("ascii"), 0o600)
+                if was_active:
+                    subscription_service_action(manager, "start", check=False)
+                    try:
+                        wait_for_https(args, old_token)
+                    except (OSError, ValueError):
+                        pass
+            raise
     return new_token
 
 
@@ -519,8 +554,6 @@ def check_service(args):
 def install_service(args):
     if os.name != "posix" or os.geteuid() != 0:
         raise ValueError("请在 VPS 上以 root 运行 install。")
-    import fcntl
-
     unit, unit_mode, contents, manager, enable = service_files()
     systemd = manager == ["systemctl"]
 
@@ -541,8 +574,7 @@ def install_service(args):
         if value is not None:
             config[field] = str(value)
 
-    with (APP_DIR / "subscription.install.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with subscription_lock():
         read_state(args.state)
         tls_context(args.cert, args.key, args.ip)
         token = create_token(args.token_file)
@@ -568,7 +600,7 @@ def install_service(args):
             service("restart" if active else "start")
             wait_for_https(args, token)
             subprocess.run(enable, check=True)
-        except (OSError, subprocess.CalledProcessError, KeyboardInterrupt):
+        except (OSError, ValueError, subprocess.CalledProcessError, KeyboardInterrupt):
             if start_attempted:
                 service("stop", check=False, quiet=True)
             for path, previous, mode in reversed(originals):
@@ -643,9 +675,9 @@ def main(argv=None):
                 print_urls(args.ip, port, token)
             server.serve_forever()
     except KeyboardInterrupt:
-        if args.action == "install":
-            parser.exit(130, "订阅服务安装已中断。\n")
-        return
+        if args.action in ("serve", "run-service"):
+            return
+        parser.exit(130, "订阅操作已中断。\n")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"订阅服务错误：{error}\n")
 

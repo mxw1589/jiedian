@@ -37,8 +37,8 @@ assert "require_marker 'WEB_CERT_ROLLBACK=1'" in html
 assert f'EXPECTED_VERSION="{version}"' in html
 assert 'EXPECTED_SHA256=\"' in html
 assert 'sh -n \"$SH\"' in html and 'sha256sum \"$SH\"' in html
-assert 'MANAGER_BACKUP=\"$MANAGER_DIR/.sb-manager.backup.$$\"' in html
-assert 'mv -f \"$MANAGER_TMP\" \"$MANAGER_PATH\"' in html
+assert 'sh "$SH" install-web-config "$CFG"' in html
+assert 'run_manager_install install_web_config "$2"' in shell
 assert '--retry 2 --retry-delay 2 --connect-timeout 10 --max-time 180 "$RAW_URL"' in html and 'wget -q -T 180' in html
 assert 'nohup sh "$RUNNER"' in html and "trap '' HUP" in html
 assert "EXPECTED_SHA256='${EXPECTED_SHA256}'" in html

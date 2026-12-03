@@ -10,6 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 html = (ROOT / "index.html").read_text(encoding="utf-8")
 shell = (ROOT / "sb-manager-debian-alpine.sh").read_bytes()
+manager = shell.decode("utf-8")
 expected_version = re.search(r'const EXPECTED_VERSION="(\d+\.\d+\.\d+)";', html)
 assert expected_version, "expected version pin missing or malformed"
 assert (
@@ -26,9 +27,9 @@ assert f'const EXPECTED_VERSION="{version.group(1).decode()}";' in html
 assert "ACTUAL_VERSION=$(sed -n" in html
 assert 'sh -n "$SH"' in html
 assert 'sha256sum "$SH"' in html and 'busybox sha256sum "$SH"' in html
-assert 'install -m 0700 "$SH" "$MANAGER_TMP"' in html
-assert 'mv -f "$MANAGER_TMP" "$MANAGER_PATH"' in html
-assert 'mv -f "$MANAGER_BACKUP" "$MANAGER_PATH"' in html
+assert 'sh "$SH" install-web-config "$CFG"' in html
+assert 'mv -f "$manager_stage" "$manager_target"' in manager
+assert 'mv -f "$manager_backup" "$manager_target"' in manager
 assert 'WEB_INSTALL_INTEGRITY=1' in html and 'WEB_MANAGER_LOCK=1' in html
 assert 'CF_DIAGNOSTICS=1' in html and 'WARP_BACKEND_SELECTION=1' in html
 assert "require_marker 'WEB_IP_SUBSCRIPTIONS=1'" in html
@@ -46,8 +47,7 @@ assert 'trap \'\' HUP' in html
 assert 'nohup sh "$RUNNER"' in html
 assert 'STATUS_FILE="$STATUS"' in html
 assert 'RUNNER_FILE="$RUNNER"' in html
-assert 'MANAGER_BACKUP' in html and '严重警告：旧管理器恢复失败；备份已保留' in html
-assert '为保护现有管理器，本次未替换' in html
+assert '严重警告：旧管理器恢复失败；备份已保留' in manager
 assert 'require_marker()' in html and 'WEB_INSTALL_DIAGNOSTICS=1' in html
 for marker in re.findall(r"^require_marker '([^']+)'$", html, re.M):
     assert marker.encode() in shell, f"installer requires a marker missing from the pinned Shell: {marker}"
@@ -89,7 +89,7 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
         subprocess.run(["sh", "-n", str(inner_file)], check=True)
         assert 'trap \'\' HUP' in inner.group(1)
         assert 'if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]' in inner.group(1)
-        assert '严重警告：旧管理器恢复失败；备份已保留' in inner.group(1)
+        assert inner.group(1).index('if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]') < inner.group(1).index('sh "$SH" install-web-config "$CFG"')
 
         # Simulate GitHub serving a stale but syntactically valid script. The
         # runner must report both hashes, fail before replacing the manager,
@@ -128,4 +128,4 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
         assert status_file.read_text(encoding="utf-8").strip() != "0"
         assert not runner_cleanup_file.exists()
 
-print("PASS: Web installer pins exact Shell SHA-256/version, reports both hashes, runs detached from SSH, syntax-checks nested scripts, atomically replaces, and preserves failed-restore backup")
+print("PASS: web installer pins the shell hash/version and calls the locked installation after preflight")

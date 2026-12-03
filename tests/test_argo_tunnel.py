@@ -21,7 +21,7 @@ const fs = require('node:fs');
 const html = fs.readFileSync(process.argv[1], 'utf8');
 const ui = html.split('<script>\n')[1].split('\nids.forEach(id=>{')[0];
 const fields = {pArgo: {checked: true}, argoMode: {value: 'quick'}};
-const document = {getElementById: id => fields[id] || {value: '', checked: false}};
+const document = {getElementById: id => fields[id] || {value: '', checked: false, addEventListener() {}}};
 eval(ui + `
 const quick = validate(cfgFromForm());
 fields.argoMode.value = 'fixed';

@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.14
+# PROJECT_VERSION=1.5.15
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -16,7 +16,7 @@
 # NAIVE_CLIENT_IP_TARGET=1; Naive sing-box client JSON connects to numeric IP and retains TLS SNI
 # NAIVE_ORIGIN_IP_ONLY=1; never resolve TLS / CDN domains as Naive server endpoints
 # WEB_ARGO_QUICK_TUNNEL=1; fixed token or temporary Quick Tunnel
-# WEB_IP_SUBSCRIPTIONS=1; install and display three private IP subscriptions
+# WEB_IP_SUBSCRIPTIONS=1; install and display private IP subscriptions
 # SUBSCRIPTION_DEFAULT_NODE=1; sing-box starts with a real node, not an external urltest probe
 # SUBSCRIPTION_TOKEN_ROTATION=1; atomically rotate the private subscription path and revoke the old token
 # SUBSCRIPTION_FORMAT_UPDATER=1; verified updater for sing-box, v2rayN and Clash/Mihomo feeds
@@ -50,7 +50,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='5a1d05c4d749dbb1bfac5f5e2fd966d4910bb86fcc5be1ebb15fb267fd6729a2'
+SUBSCRIPTION_SHA256='d277cfb51c6e0828e378319e17a6c93d9cf6769ec4629ffc457b8d4acfcdf511'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_PROXY_PORT=40000
 MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
@@ -753,7 +753,7 @@ tcp_tune_apply() {
     tcp_tune_build_desired "$tune_desired" "$tune_bandwidth" "$tune_region"
 
     if [ ! -s "$TCP_TUNE_BACKUP_FILE" ]; then
-        if { [ "$OS_FAMILY" = alpine ] || [ -f /etc/alpine-release ]; } &&
+        if [ "$OS_FAMILY" = alpine ] &&
            grep -q '^# BEGIN SB-MANAGER TCP TUNE$' "${TCP_TUNE_ALPINE_SYSCTL_CONF:-/etc/sysctl.conf}" 2>/dev/null; then
             rm -f "$tune_desired"
             warn '发现 Alpine TCP Tune 配置块，但原值备份缺失；为避免覆盖未知原值，已停止。'
@@ -823,7 +823,7 @@ tcp_tune_apply() {
         return 1
     fi
 
-    if [ "$OS_FAMILY" = alpine ] || [ -f /etc/alpine-release ]; then
+    if [ "$OS_FAMILY" = alpine ]; then
         if ! tcp_tune_write_alpine_block "$tune_config_tmp"; then
             tcp_tune_restore_runtime "$TCP_TUNE_BACKUP_FILE"
             rm -f "$tune_desired" "$tune_config_tmp" "$TCP_TUNE_BACKUP_FILE"
@@ -880,7 +880,7 @@ tcp_tune_restore() {
     TCP_TUNE_CONF=${TCP_TUNE_CONF:-/etc/sysctl.d/zz-sb-manager-tcp-tune.conf}
     TCP_TUNE_BACKUP_FILE=${TCP_TUNE_BACKUP_FILE:-$APP_DIR/tcp-tune-previous.conf}
     if [ ! -s "$TCP_TUNE_BACKUP_FILE" ]; then
-        if { [ "$OS_FAMILY" = alpine ] || [ -f /etc/alpine-release ]; } &&
+        if [ "$OS_FAMILY" = alpine ] &&
            grep -q '^# BEGIN SB-MANAGER TCP TUNE$' "${TCP_TUNE_ALPINE_SYSCTL_CONF:-/etc/sysctl.conf}" 2>/dev/null; then
             warn '发现 Alpine TCP Tune 配置块，但原值备份缺失；为避免猜测用户原配置，不会删除或覆盖。'
             return 1
@@ -892,7 +892,7 @@ tcp_tune_restore() {
         return 0
     fi
     tcp_tune_restore_runtime "$TCP_TUNE_BACKUP_FILE"
-    if [ "$OS_FAMILY" = alpine ] || [ -f /etc/alpine-release ]; then
+    if [ "$OS_FAMILY" = alpine ]; then
         tune_created=$(sed -n 's/^# alpine_sysctl_created=//p' "$TCP_TUNE_BACKUP_FILE" | tail -n 1)
         tcp_tune_remove_alpine_block || { warn '无法移除 Alpine TCP Tune 配置块。'; return 1; }
         tune_target=${TCP_TUNE_ALPINE_SYSCTL_CONF:-/etc/sysctl.conf}
@@ -919,7 +919,7 @@ tcp_tune_status() {
     for tune_key in net.core.rmem_max net.core.wmem_max net.ipv4.tcp_rmem net.ipv4.tcp_wmem net.ipv4.tcp_mem net.core.somaxconn net.ipv4.tcp_max_syn_backlog net.core.netdev_max_backlog net.ipv4.tcp_mtu_probing net.ipv4.tcp_max_tw_buckets net.ipv4.tcp_fastopen; do
         printf '%-38s %s\n' "$tune_key" "$(tcp_tune_read_value "$tune_key" 2>/dev/null || printf unsupported)"
     done
-    if [ "$OS_FAMILY" = alpine ] || [ -f /etc/alpine-release ]; then
+    if [ "$OS_FAMILY" = alpine ]; then
         if grep -q '^# BEGIN SB-MANAGER TCP TUNE$' "${TCP_TUNE_ALPINE_SYSCTL_CONF:-/etc/sysctl.conf}" 2>/dev/null; then
             printf '持久化配置：Alpine /etc/sysctl.conf managed block\n'
         else
@@ -1010,13 +1010,23 @@ manager_show_version() {
     printf 'Jiedian Manager %s\n' "$current_version"
 }
 
-manager_update() {
+manager_file_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        manager_checksum=$(sha256sum "$1") || return 1
+    else
+        manager_checksum=$(busybox sha256sum "$1") || return 1
+    fi
+    printf '%s\n' "${manager_checksum%% *}"
+}
+
+manager_update() (
     need_root
     update_mode=${1:-install}
-    case "$update_mode" in install|--check) ;; *) err '用法：
-sb-manager update [--check]' ;; esac
-    command -v jq >/dev/null 2>&1 || err '缺少 jq；请先执行：
-apt-get update && apt-get install -y jq'
+    update_usage='用法：
+sb-manager update [--check]'
+    [ "$#" -le 1 ] || err "$update_usage"
+    case "$update_mode" in install|--check) ;; *) err "$update_usage" ;; esac
+    command -v jq >/dev/null 2>&1 || err '缺少 jq；Debian/Ubuntu 使用 apt-get install -y jq，Alpine 使用 apk add jq。'
     if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
         err '缺少 curl 或 wget；请先安装其中一个。'
     fi
@@ -1024,9 +1034,15 @@ apt-get update && apt-get install -y jq'
         err '缺少 SHA-256 校验工具；拒绝更新。'
     fi
 
+    manager_path=$(manager_command_path) || err '无法解析现有 sb-manager 命令路径。'
+    [ -f "$manager_path" ] || err "当前安装路径不存在：$manager_path"
     update_dir=$(mktemp -d "${TMPDIR:-/tmp}/sb-manager-update.XXXXXX") || err '无法创建更新临时目录。'
-    update_cleanup() { rm -rf "$update_dir"; }
-    trap 'update_cleanup; release_manager_lock' 0
+    manager_tmp=''
+    update_cleanup() {
+        [ -z "$manager_tmp" ] || rm -f "$manager_tmp"
+        rm -rf "$update_dir"
+    }
+    trap update_cleanup 0
     trap '' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -1045,17 +1061,20 @@ apt-get update && apt-get install -y jq'
     manager_url=$(jq -r '.manager_url' "$manifest")
     case "$remote_version" in *[!0-9.]*|'') err 'release.json 中的版本号无效。' ;; esac
     [ "$manager_url" = "$MANAGER_RAW_BASE/sb-manager-debian-alpine.sh" ] || err 'release.json 中的管理器 URL 不在可信仓库固定路径。'
-    current_version=$(sed -n 's/^# PROJECT_VERSION=//p' "$0" | head -n 1)
+    current_version=$(sed -n 's/^# PROJECT_VERSION=//p' "$manager_path" | head -n 1)
 
     printf '当前版本：%s\n远端版本：%s\n' "${current_version:-unknown}" "$remote_version"
-    if [ "$remote_version" = "$current_version" ]; then
-        msg '当前已经是最新版本。'
-        return 0
-    fi
     if printf '%s\n' "$current_version" "$remote_version" | grep -Eqv '^[0-9]+\.[0-9]+\.[0-9]+$'; then
         err '当前或远端版本不是标准 x.y.z 格式，拒绝自动更新。'
     fi
-    if ! awk -v current="$current_version" -v candidate="$remote_version" 'BEGIN { split(current,a,"."); split(candidate,b,"."); for (i=1;i<=3;i++) { if ((b[i]+0)>(a[i]+0)) exit 0; if ((b[i]+0)<(a[i]+0)) exit 1 } exit 1 }'; then
+    if [ "$remote_version" = "$current_version" ]; then
+        installed_hash=$(manager_file_sha256 "$manager_path") || err '无法校验本机管理器。'
+        if [ "$installed_hash" = "$expected_hash" ]; then
+            msg '当前已经是最新版本。'
+            return 0
+        fi
+        msg '版本相同，但本机管理器 SHA-256 与发布清单不同。'
+    elif ! awk -v current="$current_version" -v candidate="$remote_version" 'BEGIN { split(current,a,"."); split(candidate,b,"."); for (i=1;i<=3;i++) { if ((b[i]+0)>(a[i]+0)) exit 0; if ((b[i]+0)<(a[i]+0)) exit 1 } exit 1 }'; then
         if [ "$update_mode" = --check ]; then
             msg '本机版本不低于远端版本；不会执行降级。'
             return 0
@@ -1074,39 +1093,26 @@ apt-get update && apt-get install -y jq'
     fi
     [ -s "$candidate" ] || err '下载的新管理器文件为空。'
     [ "$(head -n 1 "$candidate")" = '#!/bin/sh' ] || err '下载内容不是预期的 Shell 脚本。'
-    if command -v sha256sum >/dev/null 2>&1; then
-        actual_hash=$(sha256sum "$candidate" | awk '{print $1}')
-    else
-        actual_hash=$(busybox sha256sum "$candidate" | awk '{print $1}')
-    fi
+    actual_hash=$(manager_file_sha256 "$candidate") || err '无法计算新版管理器 SHA-256。'
     [ "$actual_hash" = "$expected_hash" ] || err "SHA-256 校验失败。期望：$expected_hash；实际：$actual_hash"
     sh -n "$candidate" || err '新版管理器 Shell 语法检查失败。'
     candidate_version=$(sed -n 's/^# PROJECT_VERSION=//p' "$candidate" | head -n 1)
     [ "$candidate_version" = "$remote_version" ] || err 'release.json 版本与下载脚本版本不一致。'
 
-    manager_path=$(manager_command_path)
-    [ -f "$manager_path" ] || err "当前安装路径不存在：$manager_path"
-    stamp=$(date -u +%Y%m%dT%H%M%SZ)
-    backup="$manager_path.backup.$stamp"
-    manager_tmp="$manager_path.new.$$"
-    cp -p "$manager_path" "$backup" || err '无法备份当前管理器。'
-    if ! install -m 0700 "$candidate" "$manager_tmp" || ! sh -n "$manager_tmp" || ! mv -f "$manager_tmp" "$manager_path"; then
-        rm -f "$manager_tmp"
-        cp -p "$backup" "$manager_path" || warn "严重：自动回滚失败，旧版备份位于 $backup"
-        err '更新安装失败，已尝试恢复旧版本。'
+    [ "$(sh "$candidate" version)" = "Jiedian Manager $remote_version" ] || err '新版管理器无法报告预期版本。'
+    manager_tmp=$(mktemp "${manager_path}.new.XXXXXX") || err '无法创建管理器更新文件。'
+    install -m 0700 "$candidate" "$manager_tmp" || err '无法准备新版管理器。'
+    backup=$(mktemp "${manager_path}.backup.$(date -u +%Y%m%dT%H%M%SZ).XXXXXX") || err '无法创建管理器备份文件。'
+    if ! cp -p "$manager_path" "$backup"; then
+        rm -f "$backup"
+        err '无法备份当前管理器。'
     fi
-
-    installed_version=$(/bin/sh "$manager_path" version 2>/dev/null | awk '{print $NF}')
-    if [ "$installed_version" != "$remote_version" ]; then
-        cp -p "$backup" "$manager_path" || warn "严重：版本验证失败且回滚失败，旧版备份位于 $backup"
-        err '安装后的版本验证失败，已尝试回滚。'
-    fi
+    mv -f "$manager_tmp" "$manager_path" || err "无法替换管理器，旧版备份位于 $backup。"
     msg "更新成功：$current_version -> $remote_version"
     printf '旧版备份：%s\n' "$backup"
-    printf '%s\n' 'sing-box 配置、节点端口、UUID、证书、WARP 状态和域名列表未被更新命令重建。'
-    printf '%s\n' '如需检查 WARP：
-sb-manager warp diagnose'
-}
+    printf '%s\n' '使用新版管理器覆盖应用现有节点配置：sb-manager install'
+    printf '%s\n' '检查 WARP 分流状态：sb-manager warp diagnose'
+)
 
 valid_domain() {
     v=$1
@@ -1612,10 +1618,11 @@ install_debian_core_package() {
 install_debian_upstream_core() {
     if [ ! -s /etc/apt/keyrings/sagernet.asc ]; then
         install -d -m 0755 /etc/apt/keyrings || return 1
-        apt_key_tmp=$(mktemp) || err '无法创建 APT 签名密钥临时文件。'
+        apt_key_tmp=$(mktemp) || { warn '无法创建 APT 签名密钥临时文件。'; return 1; }
         if ! curl -fsSL --connect-timeout 10 --max-time 45 https://sing-box.app/gpg.key -o "$apt_key_tmp" || [ ! -s "$apt_key_tmp" ]; then
             rm -f "$apt_key_tmp"
-            err '无法下载 sing-box 官方 APT 签名密钥。'
+            warn '无法下载 sing-box 官方 APT 签名密钥。'
+            return 1
         fi
         install -m 0644 "$apt_key_tmp" /etc/apt/keyrings/sagernet.asc || { rm -f "$apt_key_tmp"; return 1; }
         rm -f "$apt_key_tmp"
@@ -1805,8 +1812,8 @@ sb-manager core update [--check]' ;; esac
     msg "sing-box 内核升级完成：$core_current_version → $core_release_version"
 )
 
-install_alpine_official_release() {
-    msg 'Alpine 仓库中的 sing-box 不满足当前所选协议的最低版本要求，改用 sing-box 官方 Linux 发布版……'
+install_official_core_release() {
+    msg '软件源无法提供满足当前协议要求的 sing-box，改用 sing-box 官方 Linux 发布版……'
     core_official_release || err '无法读取 sing-box 官方稳定版发布清单。'
     version_supports_required_features "$core_release_version" ||
         err "官方稳定版暂未满足当前协议所需的最低内核版本 $(minimum_sing_box_version)。"
@@ -1821,8 +1828,18 @@ install_alpine_official_release() {
         err '无法暂存官方 sing-box 内核。'
     fi
     if ! install -m 0755 "$core_downloaded_bin" "$core_install_candidate" ||
-       [ "$(sing_box_version_from "$core_install_candidate")" != "$core_release_version" ] ||
-       ! mv -f "$core_install_candidate" "$MANAGED_SB_BIN"; then
+       [ "$(sing_box_version_from "$core_install_candidate")" != "$core_release_version" ]; then
+        rm -f "$core_install_candidate"
+        rm -rf "$unpack_dir"
+        err '安装 sing-box 官方 Linux 二进制文件失败。'
+    fi
+    if [ -x "$MANAGED_SB_BIN" ] && [ -s "$CONFIG_FILE" ] &&
+       ! "$core_install_candidate" check -c "$CONFIG_FILE"; then
+        rm -f "$core_install_candidate"
+        rm -rf "$unpack_dir"
+        err '官方 sing-box 无法读取现用配置，已保留当前内核。'
+    fi
+    if ! mv -f "$core_install_candidate" "$MANAGED_SB_BIN"; then
         rm -f "$core_install_candidate"
         rm -rf "$unpack_dir"
         err '安装 sing-box 官方 Linux 二进制文件失败。'
@@ -1831,7 +1848,7 @@ install_alpine_official_release() {
     mark_managed_core release-core
 
     # Pin the manager/service to the official binary explicitly. Do not let an
-    # older /usr/bin/sing-box from Alpine's APK package shadow this version.
+    # older /usr/bin/sing-box from a distribution package shadow this version.
     SB_BIN=$MANAGED_SB_BIN
     release_version=$(sing_box_version_from "$SB_BIN" || true)
     version_supports_required_features "$release_version" ||
@@ -1850,7 +1867,7 @@ install_dependencies_and_core() {
         OS_FAMILY=debian
         msg '检测到 Debian，安装系统依赖……'
         apt-get update
-        DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y ca-certificates curl jq openssl iproute2 procps kmod
+        DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y ca-certificates curl jq openssl iproute2 procps tar gzip kmod
     else
         err '仅支持 Debian 和 Alpine Linux。'
     fi
@@ -1863,7 +1880,7 @@ install_dependencies_and_core() {
         if apk search -x sing-box 2>/dev/null | grep -q . && apk add --no-cache sing-box; then
             if [ "$core_preinstalled" = 0 ]; then mark_managed_core apk-core; fi
         fi
-        SB_BIN=$(resolve_sing_box_binary) || install_alpine_official_release
+        SB_BIN=$(resolve_sing_box_binary) || install_official_core_release
     else
         apt_core_candidate=$(apt-cache policy sing-box | awk '$1=="Candidate:" { print $2; exit }')
         min_core_version=$(minimum_sing_box_version)
@@ -1872,8 +1889,8 @@ install_dependencies_and_core() {
             install_debian_core_package || warn '当前 APT 软件源中的 sing-box 安装失败，将尝试官方软件源。'
         fi
         if ! SB_BIN=$(resolve_sing_box_binary); then
-            install_debian_upstream_core || err '无法从 sing-box 官方软件源安装。'
-            SB_BIN=$(resolve_sing_box_binary) || err '找不到满足当前协议要求的 sing-box（NaiveProxy >= 1.13.0；Snell v6 >= 1.14.0）。'
+            install_debian_upstream_core || warn '无法从 sing-box 官方 APT 软件源安装，将检查官方 Linux 发布版。'
+            SB_BIN=$(resolve_sing_box_binary) || install_official_core_release
         fi
     fi
 
@@ -3297,19 +3314,40 @@ write_snell_v6_client_profile() {
       --arg server_port "$SNELL_V6_PORT" \
       --arg psk "$SNELL_V6_PSK" \
       --arg mode "$SNELL_V6_MODE" \
-      '{log:{level:"warn",timestamp:true},inbounds:[{type:"mixed",tag:"mixed-in",listen:"127.0.0.1",listen_port:2080}],outbounds:[{type:"snell",tag:"snell-v6",server:$server,server_port:($server_port|tonumber),version:6,psk:$psk,mode:$mode},{type:"direct",tag:"direct"}],route:{final:"snell-v6"}}' > "$client_json_tmp"; then
+      '{log:{level:"warn",timestamp:true},
+        dns:{servers:[{type:"local",tag:"local"}],final:"local"},
+        inbounds:[{type:"mixed",tag:"mixed-in",listen:"127.0.0.1",listen_port:2080}],
+        outbounds:[{type:"snell",tag:"snell-v6",server:$server,server_port:($server_port|tonumber),version:6,psk:$psk,mode:$mode}],
+        route:{default_domain_resolver:"local",final:"snell-v6"}}' > "$client_json_tmp"; then
         rm -f "$client_json_tmp"
         return 1
     fi
     chmod 0600 "$client_json_tmp" || { rm -f "$client_json_tmp"; return 1; }
     chown root:root "$client_json_tmp" || { rm -f "$client_json_tmp"; return 1; }
-    mv -f "$client_json_tmp" "$profile_path"
+    mv -f "$client_json_tmp" "$profile_path" || { rm -f "$client_json_tmp"; return 1; }
+}
+
+write_snell_v6_mihomo_profile() {
+    mihomo_path="$APP_DIR/snell-v6-mihomo.yaml"
+    mihomo_tmp=$(umask 077; mktemp "${mihomo_path}.tmp.XXXXXX") || return 1
+    # JSON flow mappings are valid YAML and keep the PSK a string.
+    if ! jq -s '
+        [.[] | .outbounds[] | select(.type == "snell") |
+            {name:("snell-v6-" + .server), type, server, port:.server_port, version, psk, mode, udp:true}] as $proxies |
+        {"mixed-port":7890,"allow-lan":false,mode:"rule",proxies:$proxies,
+         "proxy-groups":[{name:"PROXY",type:"select",proxies:[$proxies[].name]}],rules:["MATCH,PROXY"]}
+    ' "$@" > "$mihomo_tmp" || ! chmod 0600 "$mihomo_tmp" ||
+        ! chown root:root "$mihomo_tmp" || ! mv -f "$mihomo_tmp" "$mihomo_path"; then
+        rm -f "$mihomo_tmp"
+        return 1
+    fi
 }
 
 write_snell_v6_client_json() {
+    set -- "$APP_DIR/snell-v6-client-primary.json" "$APP_DIR/snell-v6-client-ipv6.json"
     if [ "$ENABLE_SNELL_V6" != 1 ]; then
-        rm -f "$APP_DIR/snell-v6-client-primary.json" "$APP_DIR/snell-v6-client-ipv6.json"
-        return 0
+        rm -f "$@" "$APP_DIR/snell-v6-mihomo.yaml"
+        return $?
     fi
     case "${NODE_IP_MODE:-dual}" in
         ipv4)
@@ -3326,13 +3364,19 @@ write_snell_v6_client_json() {
             [ "$client_secondary" = "$client_primary" ] && client_secondary=""
             ;;
     esac
-    [ -n "$client_primary" ] || return 1
-    write_snell_v6_client_profile "$APP_DIR/snell-v6-client-primary.json" "$client_primary" || return 1
-    if [ -n "$client_secondary" ]; then
-        write_snell_v6_client_profile "$APP_DIR/snell-v6-client-ipv6.json" "$client_secondary" || return 1
-    else
-        rm -f "$APP_DIR/snell-v6-client-ipv6.json"
+    if [ -z "$client_primary" ] || ! write_snell_v6_client_profile "$1" "$client_primary" ||
+        { [ -n "$client_secondary" ] && ! write_snell_v6_client_profile "$2" "$client_secondary"; }; then
+        rm -f "$@" "$APP_DIR/snell-v6-mihomo.yaml"
+        return 1
     fi
+    if [ -n "$client_secondary" ]; then
+        write_snell_v6_mihomo_profile "$@"
+    else
+        rm -f "$2" && write_snell_v6_mihomo_profile "$1"
+    fi || {
+        rm -f "$APP_DIR/snell-v6-mihomo.yaml"
+        return 1
+    }
 }
 
 show_ss2022_node() {
@@ -3512,33 +3556,11 @@ setup_ip_subscriptions() (
     python3 "$helper" "$@"
 )
 
-subscription_service_active() {
-    case "$SERVICE_KIND" in
-        systemd) systemctl is-active --quiet "$SUBSCRIPTION_SERVICE" ;;
-        openrc) rc-service "$SUBSCRIPTION_SERVICE" status >/dev/null 2>&1 ;;
-        *) return 1 ;;
-    esac
-}
-
-subscription_service_action() {
-    subscription_action=$1
-    case "$SERVICE_KIND" in
-        systemd) systemctl "$subscription_action" "$SUBSCRIPTION_SERVICE" ;;
-        openrc) rc-service "$SUBSCRIPTION_SERVICE" "$subscription_action" ;;
-        *) warn '未检测到 systemd 或 OpenRC，无法管理订阅服务。'; return 1 ;;
-    esac
-}
-
 subscription_update() (
     need_root
     [ -s "$APP_DIR/subscription.json" ] || err '订阅服务尚未安装；请先执行
 sb-manager subscription setup'
-    [ -x "$SUBSCRIPTION_BIN" ] || err "订阅程序不存在：$SUBSCRIPTION_BIN；请先执行
-sb-manager subscription setup"
     command -v python3 >/dev/null 2>&1 || err '缺少 Python 3，无法更新订阅程序。'
-    if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
-        err '缺少 curl 或 wget，无法下载订阅程序。'
-    fi
     if ! command -v sha256sum >/dev/null 2>&1 && ! command -v busybox >/dev/null 2>&1; then
         err '缺少 SHA-256 校验工具；拒绝更新订阅程序。'
     fi
@@ -3552,70 +3574,70 @@ sb-manager subscription setup"
     update_dir=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/sb-subscription-update.XXXXXX") || err '无法创建订阅更新临时目录。'
     trap 'rm -rf "$update_dir"' 0
     candidate="$update_dir/sb-subscription.py"
-    help_file="$update_dir/help.txt"
-    if command -v curl >/dev/null 2>&1; then
+    bundled="$(dirname "$0")/scripts/sb-subscription.py"
+    helper_sha256() {
+        if command -v sha256sum >/dev/null 2>&1; then
+            checksum=$(sha256sum "$1") || return 1
+        else
+            checksum=$(busybox sha256sum "$1") || return 1
+        fi
+        printf '%s\n' "${checksum%% *}"
+    }
+    if [ -s "$bundled" ] && [ "$(helper_sha256 "$bundled")" = "$expected_hash" ]; then
+        cp "$bundled" "$candidate" || err '无法复制随管理器提供的订阅程序。'
+    elif command -v curl >/dev/null 2>&1; then
         curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 10 --max-time 120 \
             "$MANAGER_RAW_BASE/scripts/sb-subscription.py?v=$expected_hash" -o "$candidate" || err '下载订阅程序失败。'
-    else
+    elif command -v wget >/dev/null 2>&1; then
         wget -q -T 120 -O "$candidate" "$MANAGER_RAW_BASE/scripts/sb-subscription.py?v=$expected_hash" || err '下载订阅程序失败。'
-    fi
-    [ -s "$candidate" ] || err '下载的订阅程序为空。'
-    if command -v sha256sum >/dev/null 2>&1; then
-        actual_hash=$(sha256sum "$candidate" | awk '{print $1}')
     else
-        actual_hash=$(busybox sha256sum "$candidate" | awk '{print $1}')
+        err '缺少 curl 或 wget，无法下载订阅程序。'
     fi
+    [ -s "$candidate" ] || err '待更新的订阅程序为空。'
+    actual_hash=$(helper_sha256 "$candidate") || err '无法计算订阅程序 SHA-256。'
     [ "$actual_hash" = "$expected_hash" ] || err "订阅程序 SHA-256 校验失败。期望：$expected_hash；实际：$actual_hash"
     python3 -m py_compile "$candidate" || err '订阅程序 Python 语法检查失败。'
-    python3 "$candidate" --help > "$help_file" || err '订阅程序命令检查失败。'
-    grep -q 'rotate' "$help_file" || err '订阅程序缺少地址轮换功能，拒绝安装。'
-    grep -q 'check' "$help_file" || err '订阅程序缺少 HTTPS 健康检查功能，拒绝安装。'
-    for format in 'sing-box.json' 'v2rayn.txt' 'clash.yaml'; do
-        grep -Fq "$format" "$candidate" || err "订阅程序缺少客户端格式：$format"
-    done
 
-    stamp=$(date -u +%Y%m%dT%H%M%SZ)
-    backup="$SUBSCRIPTION_BIN.backup.$stamp"
-    new_file="$SUBSCRIPTION_BIN.new.$$"
-    cp -p "$SUBSCRIPTION_BIN" "$backup" || err '无法备份当前订阅程序。'
-    if ! install -m 0700 "$candidate" "$new_file" || ! mv -f "$new_file" "$SUBSCRIPTION_BIN"; then
-        rm -f "$new_file"
-        cp -p "$backup" "$SUBSCRIPTION_BIN" || warn "严重：订阅程序自动回滚失败，备份位于 $backup"
-        err '订阅程序替换失败，已尝试恢复旧版本。'
+    backup=""
+    if [ -f "$SUBSCRIPTION_BIN" ]; then
+        stamp=$(date -u +%Y%m%dT%H%M%SZ)
+        backup=$(umask 077; mktemp "$SUBSCRIPTION_BIN.backup.$stamp.XXXXXX") || err '无法创建订阅程序备份。'
+        cp -p "$SUBSCRIPTION_BIN" "$backup" || { rm -f "$backup"; err '无法备份当前订阅程序。'; }
     fi
 
-    update_active=0
-    subscription_service_active && update_active=1
-    if [ "$update_active" -eq 1 ]; then update_action=restart; else update_action=start; fi
-    if ! subscription_service_action "$update_action" || ! python3 "$SUBSCRIPTION_BIN" check --quiet; then
-        subscription_service_action stop >/dev/null 2>&1 || true
-        cp -p "$backup" "$SUBSCRIPTION_BIN" || warn "严重：订阅程序回滚失败，备份位于 $backup"
-        if [ "$update_active" -eq 1 ]; then subscription_service_action start >/dev/null 2>&1 || true; fi
-        err '更新后的订阅服务未通过 HTTPS 健康检查，已尝试回滚旧程序。'
-    fi
-    msg '订阅程序更新成功：sing-box、v2rayN、Clash / Mihomo 三种格式已更新并通过 HTTPS 健康检查。'
-    printf 'SHA-256：%s\n旧版备份：%s\n' "$actual_hash" "$backup"
+    python3 "$candidate" install --quiet || err '订阅程序更新失败。请检查上方错误和订阅服务状态。'
+    msg '订阅程序更新成功，订阅端点已通过 HTTPS 健康检查。'
+    printf 'SHA-256：%s\n' "$actual_hash"
+    if [ -n "$backup" ]; then printf '旧版备份：%s\n' "$backup"; fi
 )
 
 ensure_subscription_rotation_support() {
-    subscription_help=$("$SUBSCRIPTION_BIN" --help 2>&1 || true)
-    case "$subscription_help" in
-        *rotate*check*) return 0 ;;
-    esac
-    msg '检测到旧版订阅程序；先更新 sing-box / v2rayN / Clash 订阅生成程序。'
-    subscription_update
+    if [ -x "$SUBSCRIPTION_BIN" ]; then
+        installed_subscription_hash=$(sha256sum "$SUBSCRIPTION_BIN" 2>/dev/null || true)
+        [ "${installed_subscription_hash%% *}" = "$SUBSCRIPTION_SHA256" ] && return 0
+    fi
+    msg '订阅程序与当前管理器版本不一致，正在更新。'
+    subscription_update || return 1
 }
 
 rotate_subscription_address() {
-    [ -x "$SUBSCRIPTION_BIN" ] || err '订阅服务尚未安装；请先执行
-sb-manager subscription setup'
-    printf '重新生成订阅地址会立即销毁旧安全路径，所有客户端都必须重新导入。\n输入 yes 确认：'
-    IFS= read -r rotate_confirm || rotate_confirm=
-    [ "$rotate_confirm" = yes ] || { msg '已取消订阅地址轮换。'; return 0; }
-    ensure_subscription_rotation_support
-    "$SUBSCRIPTION_BIN" rotate --quiet || err '订阅地址轮换失败；请检查订阅服务状态。'
-    msg '订阅地址已重新生成，旧地址已撤销。以下是新地址：'
-    show_nodes with-subscriptions
+    if [ ! -s "$APP_DIR/subscription.json" ]; then
+        warn '订阅服务尚未安装；请先执行 sb-manager subscription setup。'
+        return 1
+    fi
+    if [ "${1:-}" != confirmed ]; then
+        printf '重新生成订阅地址会立即撤销旧地址，所有客户端都必须重新导入。\n输入 yes 确认：'
+        IFS= read -r rotate_confirm || rotate_confirm=
+        [ "$rotate_confirm" = yes ] || { msg '已取消订阅地址轮换。'; return 0; }
+    fi
+    ensure_subscription_rotation_support || return 1
+    subscription_urls=$("$SUBSCRIPTION_BIN" rotate) || {
+        rotation_status=$?
+        warn '订阅地址轮换失败；请检查订阅服务状态。'
+        return "$rotation_status"
+    }
+    msg '订阅地址已重新生成，旧地址已撤销。'
+    printf '%s\n' "$subscription_urls"
 }
 
 show_subscription_links() {
@@ -3646,6 +3668,9 @@ show_nodes() {
         fi
     else
         write_naive_client_json || true
+    fi
+    if ! write_snell_v6_client_json; then
+        warn 'Snell v6 客户端配置生成失败；请检查所选源站地址和配置目录。'
     fi
     WS_PATH_ENC=$(printf '%s' "$WS_PATH" | sed 's#/#%2F#g')
     nodes_tmp=$(umask 077; mktemp "$APP_DIR/nodes.txt.tmp.XXXXXX") || { warn '无法创建安全的节点信息临时文件。'; return 1; }
@@ -3733,8 +3758,9 @@ sb-manager nodes\n\n'
                 printf '[%s] Snell v6 IPv6 | 地址：[%s] | TCP：%s | mode：%s\nPSK：%s\n' \
                     "$(node_tag_single snell-v6 "$ORIGIN_IPV6")" "$ORIGIN_IPV6" "$SNELL_V6_PORT" "$SNELL_V6_MODE" "$SNELL_V6_PSK"
             fi
-            printf 'sing-box 客户端配置：%s/snell-v6-client-primary.json\n' "$APP_DIR"
+            [ -s "$APP_DIR/snell-v6-client-primary.json" ] && printf 'sing-box 客户端配置：%s/snell-v6-client-primary.json\n' "$APP_DIR"
             [ -f "$APP_DIR/snell-v6-client-ipv6.json" ] && printf 'IPv6 客户端配置：%s/snell-v6-client-ipv6.json\n' "$APP_DIR"
+            [ -s "$APP_DIR/snell-v6-mihomo.yaml" ] && printf 'Mihomo 1.19.34+ 客户端配置：%s/snell-v6-mihomo.yaml\n' "$APP_DIR"
             printf '注意：PSK 属于敏感凭据；客户端配置文件权限为 0600。\n\n'
         fi
 
@@ -3773,15 +3799,6 @@ sb-manager nodes\n\n'
     elif [ "$ENABLE_NAIVE" = 1 ]; then
         warn 'NaiveProxy 客户端 JSON 未生成；请设置真实源站 IP 后重新生成节点信息。'
     fi
-    if [ "$ENABLE_SNELL_V6" = 1 ]; then
-        if write_snell_v6_client_json; then
-            printf 'Snell v6 sing-box 客户端配置已生成（含 PSK）：%s/snell-v6-client-primary.json\n' "$APP_DIR"
-        else
-            warn 'Snell v6 客户端 JSON 生成失败；请检查源站地址和 PSK。'
-        fi
-    else
-        write_snell_v6_client_json || true
-    fi
     msg '================ 节点信息 ================'
     cat "$APP_DIR/nodes.txt"
     printf '节点文件：%s/nodes.txt\n' "$APP_DIR"
@@ -3813,22 +3830,27 @@ overlay_install() {
         if [ "$CERT_MODE" = cloudflare ]; then
             [ -s "$CF_TOKEN_FILE" ] || err 'Cloudflare DNS API Token 文件缺失，停止覆盖升级。'
         fi
-        setup_reload_hook
     fi
     if [ "$ENABLE_WS_ARGO" = 1 ] && [ "$ARGO_MODE" = fixed ]; then
         [ -s "$ARGO_TOKEN_FILE" ] || err 'Cloudflare Tunnel Token 文件缺失，停止覆盖升级。'
     fi
+    web_previous_argo=$ENABLE_WS_ARGO
+    apply_existing_install apply_overlay_config
+}
 
+apply_overlay_config() {
     install_dependencies_and_core
+    web_sync_modified=1
     ensure_service_account
     enable_bbr
+    if [ "$NEED_CERT" = 1 ]; then setup_reload_hook; fi
     create_service
     if [ "$ENABLE_WS_ARGO" = 1 ]; then
         install_cloudflared
         create_cloudflared_service
     fi
-    argo_installing=1 build_config || err '覆盖安装未能应用当前所选协议配置。'
-    save_state || err '覆盖安装成功但管理状态保存失败。'
+    web_protocol_sync=1 argo_installing=1 build_config || err '覆盖安装未能应用当前所选协议配置。'
+    web_sync_modified=0
     if [ "$ENABLE_WS_ARGO" = 1 ]; then
         argo_connection_info
     fi
@@ -4559,7 +4581,8 @@ generate_install_credentials() {
     elif [ -z "${PREVIOUS_SNELL_V6_PORT:-}" ]; then SNELL_V6_PSK=$(openssl rand -hex 32); fi
     case "$SNELL_V6_MODE" in default|unshaped) ;; *) err 'Snell v6 模式只允许 default 或 unshaped。' ;; esac
     if [ "$ENABLE_SNELL_V6" = 1 ]; then
-        [ "${#SNELL_V6_PSK}" -ge 12 ] && [ "${#SNELL_V6_PSK}" -le 255 ] || err 'Snell v6 PSK 长度必须为 12–255 字节。'
+        snell_psk_bytes=$(printf '%s' "$SNELL_V6_PSK" | wc -c)
+        [ "$snell_psk_bytes" -ge 12 ] && [ "$snell_psk_bytes" -le 255 ] || err 'Snell v6 PSK 长度必须为 12–255 字节。'
     fi
     if [ "$ENABLE_WS_TLS" = 0 ]; then WS_UUID=""; WS_PATH=""
     elif [ -z "${PREVIOUS_WS_PORT:-}" ]; then WS_UUID=$("$SB_BIN" generate uuid); WS_PATH="/ws-$(openssl rand -hex 8)"; fi
@@ -4777,7 +4800,9 @@ manager_state_is_valid() {
       ((enabled("enabled_ws_tls") | not) or (nonempty(.ws_uuid) and (.ws_port | type == "number") and nonempty(.ws_path) and
         (if .ws_mode == "argo" then nonempty(.argo_host) else nonempty(.tls_domain) and nonempty(.ws_host) end))) and
       ((.enabled_ss2022 != true) or (nonempty(.ss2022_password) and (.ss2022_port | type == "number"))) and
-      ((.enabled_snell_v6 != true) or (nonempty(.snell_v6_psk) and (.snell_v6_port | type == "number") and ((.snell_v6_mode // "default") == "default" or (.snell_v6_mode // "default") == "unshaped") and ((.snell_v6_psk | length) >= 12 and (.snell_v6_psk | length) <= 255))) and
+      ((.enabled_snell_v6 != true) or (nonempty(.snell_v6_psk) and (.snell_v6_psk | utf8bytelength >= 12 and utf8bytelength <= 255) and
+        (.snell_v6_port | type == "number" and floor == . and . >= 1 and . <= 65535) and
+        ((.snell_v6_mode // "default") == "default" or (.snell_v6_mode // "default") == "unshaped"))) and
       ((.enabled_ws_argo != true) or (
         ((.argo_mode // "fixed") == "quick" or ((.argo_mode // "fixed") == "fixed" and nonempty(.argo_host))) and
         nonempty(.argo_uuid) and (.argo_port | type == "number") and nonempty(.argo_path))) and
@@ -4946,7 +4971,7 @@ restore_web_sync() {
     exit "$web_exit_status"
 }
 
-apply_web_selection() (
+apply_existing_install() (
     backup_existing_install
     web_backup=$backup_dir
     [ ! -f "$CLOUDFLARED_RUN" ] || cp -p "$CLOUDFLARED_RUN" "$web_backup/cloudflared-run"
@@ -4957,13 +4982,17 @@ apply_web_selection() (
     trap 'restore_web_sync "$?"' 0
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    "$@"
+)
+
+apply_web_selection() {
     if [ "${web_protocol_policy:-replace}" = preserve ]; then
         msg '旧协议处理方式：保留以前的协议。本次勾选项新增或更新，未勾选的旧协议继续保留。'
     else
         msg '旧协议处理方式：不保留以前的协议。仅保留本次勾选项，未勾选的旧协议将移除。'
     fi
-    install_from_config
-)
+    apply_existing_install install_from_config
+}
 
 legacy_web_selection_matches() {
     jq -e \
@@ -5014,7 +5043,7 @@ install_web_config() {
     web_protocol_policy=$(jq -r '.protocol_policy // "replace"' "$web_cfg")
     case "$web_protocol_policy" in preserve|replace) ;; *) err '旧协议处理方式无效。' ;; esac
     web_protocol_sync=0
-    if [ -e "$STATE_FILE" ]; then
+    if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
         if ! manager_state_is_valid; then backup_existing_install; err '现有 manager.json 无效；已备份原目录，停止覆盖。'; fi
         load_state
         derive_runtime_needs
@@ -7361,7 +7390,7 @@ menu() {
                 cf_diagnose "$cf_domain"
                 ;;
             25) manager_update install && subscription_update ;;
-            26) rotate_subscription_address ;;
+            26) rotate_subscription_address || true ;;
             0) exit 0 ;;
             *) warn '无效选项。' ;;
         esac
@@ -7371,25 +7400,75 @@ menu() {
 manager_command_path() {
     existing=$(command -v sb-manager 2>/dev/null || true)
     case "$existing" in
-        /*) readlink -f "$existing" ;;
-        *) printf '%s\n' /usr/local/sbin/sb-manager ;;
+        /*|*/*) readlink -f "$existing" ;;
+        *)
+            if [ -L /usr/local/sbin/sb-manager ]; then readlink -f /usr/local/sbin/sb-manager
+            else printf '%s\n' /usr/local/sbin/sb-manager; fi
+            ;;
     esac
 }
 
-install_manager_command() {
-    case "$0" in
-        /dev/*|/proc/*|sh|/bin/sh|/usr/bin/sh) return 0 ;;
-    esac
-    script_name=${0##*/}
-    case "$script_name" in
-        sb-manager|sb-manager-debian-alpine.sh) ;;
-        *) return 0 ;;
-    esac
-    manager_path=$(manager_command_path)
-    if [ "$(readlink -f "$0")" != "$manager_path" ] && [ -f "$0" ]; then
-        install -m 0700 "$0" "$manager_path.new.$$" && mv -f "$manager_path.new.$$" "$manager_path"
+guard_existing_manager_install() {
+    [ ! -e "$STATE_FILE" ] && [ ! -L "$STATE_FILE" ] || return 0
+    manager_target=$(manager_command_path) || err '无法解析现有 sb-manager 命令路径。'
+    if [ -e "$manager_target" ] || [ -L /usr/local/sbin/sb-manager ]; then
+        backup_existing_install
+        err '已检测到 sb-manager，但缺少现有 manager.json。请先恢复管理状态，再执行覆盖安装。'
     fi
 }
+
+is_downloaded_manager() {
+    case "$0" in /dev/*|/proc/*|sh|/bin/sh|/usr/bin/sh) return 1 ;; esac
+    [ -f "$0" ] && [ "$(readlink -f "$0")" != "$(manager_command_path)" ]
+}
+
+run_manager_install() (
+    guard_existing_manager_install
+    manager_action=$1
+    shift
+    manager_target=$(manager_command_path) || err '无法解析现有 sb-manager 命令路径。'
+    manager_source=$(readlink -f "$0") || err '请将管理器脚本下载到文件后执行安装。'
+    [ -f "$manager_source" ] || err '请将管理器脚本下载到文件后执行安装。'
+    if [ "$manager_source" = "$manager_target" ]; then
+        "$manager_action" "$@"
+        return
+    fi
+
+    [ ! -e "$manager_target" ] || [ -f "$manager_target" ] || err "管理器路径不可覆盖：$manager_target"
+    manager_target_dir=${manager_target%/*}
+    [ -d "$manager_target_dir" ] || install -d -m 0755 "$manager_target_dir"
+    manager_stage=$(mktemp "${manager_target}.new.XXXXXX") || err '无法创建管理器安装文件。'
+    manager_backup=''
+    manager_replaced=0
+    manager_complete=0
+    cleanup_manager_install() {
+        rm -f "$manager_stage"
+        if [ "$manager_replaced" = 1 ] && [ "$manager_complete" = 0 ]; then
+            if [ -n "$manager_backup" ]; then
+                if ! mv -f "$manager_backup" "$manager_target"; then
+                    warn "严重警告：旧管理器恢复失败；备份已保留在 $manager_backup"
+                fi
+            else
+                rm -f "$manager_target"
+            fi
+        elif [ -n "$manager_backup" ]; then
+            rm -f "$manager_backup"
+        fi
+    }
+    trap cleanup_manager_install 0
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    install -m 0700 "$manager_source" "$manager_stage" || err '无法准备管理器安装文件。'
+    sh -n "$manager_stage" || err '管理器 Shell 语法检查失败。'
+    if [ -f "$manager_target" ]; then
+        manager_backup=$(mktemp "${manager_target}.restore.XXXXXX") || err '无法创建旧管理器备份。'
+        cp -p "$manager_target" "$manager_backup" || err '无法备份旧管理器。'
+    fi
+    manager_replaced=1
+    mv -f "$manager_stage" "$manager_target" || err '无法原子替换 sb-manager。'
+    "$manager_action" "$@"
+    manager_complete=1
+)
 
 main() {
     need_root
@@ -7445,7 +7524,7 @@ sb-manager core update [--check]'
     if [ "${1:-}" = install-web-config ]; then
         [ "$#" -eq 2 ] || err '用法：
 sb-manager install-web-config /path/to/config.json'
-        install_web_config "$2"
+        run_manager_install install_web_config "$2"
         return 0
     fi
     if [ "${1:-}" = nodes ]; then
@@ -7467,13 +7546,7 @@ sb-manager subscription {setup|update|rotate}' ;; esac
         case "$2" in
             setup) setup_ip_subscriptions || err '订阅未能启用，请检查上方原因及公网 TCP 443 后重试。' ;;
             update) subscription_update ;;
-            rotate)
-                [ -x "$SUBSCRIPTION_BIN" ] || err '订阅服务尚未安装；请先执行
-sb-manager subscription setup'
-                ensure_subscription_rotation_support
-                "$SUBSCRIPTION_BIN" rotate --quiet || err '订阅地址轮换失败；请检查订阅服务状态。'
-                msg '订阅地址已重新生成，旧地址已撤销。'
-                ;;
+            rotate) rotate_subscription_address confirmed; return $? ;;
         esac
         show_nodes with-subscriptions
         return 0
@@ -7495,8 +7568,8 @@ sb-manager subscription setup'
         esac
         return 0
     fi
-    install_manager_command
-    if [ -e "$STATE_FILE" ]; then
+    guard_existing_manager_install
+    if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
         if ! manager_state_is_valid; then
             backup_existing_install
             err "检测到现有 manager.json 为空或格式损坏。原数据已备份；为避免丢失节点凭据，未自动重置。请先检查备份后再决定如何恢复。"
@@ -7509,14 +7582,23 @@ sb-manager subscription setup'
         detect_service_manager || err '未检测到正在运行的 systemd 或可用的 OpenRC 服务管理器。'
         SB_BIN="$(resolve_sing_box_binary 2>/dev/null || printf /usr/bin/sing-box)"
         case "${1:-}" in
-            install|--install) overlay_install ;;
+            install|--install)
+                [ "$#" -eq 1 ] || err '用法：sb-manager install'
+                run_manager_install overlay_install
+                ;;
             add|add-node|add-nodes) add_missing_protocols ;;
-            *) menu ;;
+            '') if is_downloaded_manager; then run_manager_install overlay_install; else menu; fi ;;
+            *) err "未知管理器命令：$1" ;;
         esac
     else
         case "${1:-}" in
             add|add-node|add-nodes) err '增量添加需要已有 sing-box 安装；请先完成首次安装。' ;;
-            *) install_wizard ;;
+            install|--install)
+                [ "$#" -eq 1 ] || err '用法：sb-manager install'
+                run_manager_install install_wizard
+                ;;
+            '') run_manager_install install_wizard ;;
+            *) err "未知管理器命令：$1" ;;
         esac
     fi
 }

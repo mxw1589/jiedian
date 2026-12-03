@@ -2,7 +2,6 @@
 """Snell v6 server/client profile and minimum-core regression tests."""
 from pathlib import Path
 import json
-import os
 import subprocess
 import tempfile
 
@@ -29,6 +28,7 @@ with tempfile.TemporaryDirectory(prefix="jiedian-snell-version-") as td:
 print("PASS: Snell v6 requires sing-box 1.14.0 or newer")
 
 PROFILE_FN = extract("write_snell_v6_client_profile", "write_snell_v6_client_json")
+PROFILE_FN += "\n" + extract("write_snell_v6_client_json", "show_ss2022_node")
 with tempfile.TemporaryDirectory(prefix="jiedian-snell-profile-") as td:
     root = Path(td)
     app = root / "app"
@@ -41,12 +41,13 @@ with tempfile.TemporaryDirectory(prefix="jiedian-snell-profile-") as td:
         'SNELL_V6_PORT=23456\n'
         'SNELL_V6_PSK=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n'
         'SNELL_V6_MODE=default\n'
+        'ENABLE_SNELL_V6=1\nORIGIN_ADDR="snell.example.test"\nORIGIN_IPV6="2001:db8::1234"\n'
         + PROFILE_FN + "\n"
-        + 'write_snell_v6_client_profile "$APP_DIR/snell-client.json" "2001:db8::1234"\n',
+        + 'write_snell_v6_client_json\n',
         encoding="utf-8",
     )
     subprocess.run(["sh", str(script)], check=True)
-    profile_path = app / "snell-client.json"
+    profile_path = app / "snell-v6-client-ipv6.json"
     profile = json.loads(profile_path.read_text(encoding="utf-8"))
     outbound = next(x for x in profile["outbounds"] if x["type"] == "snell")
     assert outbound["server"] == "2001:db8::1234"
@@ -55,7 +56,21 @@ with tempfile.TemporaryDirectory(prefix="jiedian-snell-profile-") as td:
     assert outbound["mode"] == "default"
     assert len(outbound["psk"]) == 64
     assert profile["route"]["final"] == "snell-v6"
+    assert profile["route"]["default_domain_resolver"] == "local"
     assert (profile_path.stat().st_mode & 0o777) == 0o600
+    mihomo_path = app / "snell-v6-mihomo.yaml"
+    mihomo = json.loads(mihomo_path.read_text(encoding="utf-8"))
+    assert [proxy["server"] for proxy in mihomo["proxies"]] == ["snell.example.test", "2001:db8::1234"]
+    assert all(proxy["type"] == "snell" and proxy["version"] == 6 and proxy["udp"]
+               and proxy["mode"] == outbound["mode"] and proxy["psk"] == outbound["psk"]
+               for proxy in mihomo["proxies"])
+    assert mihomo["proxy-groups"][0]["proxies"] == [proxy["name"] for proxy in mihomo["proxies"]]
+    assert (mihomo_path.stat().st_mode & 0o777) == 0o600
+    with script.open("a", encoding="utf-8") as harness:
+        harness.write('NODE_IP_MODE=ipv6\nwrite_snell_v6_client_json\n[ ! -e "$APP_DIR/snell-v6-client-ipv6.json" ]\n'
+                      'ENABLE_SNELL_V6=0\nwrite_snell_v6_client_json\n')
+    subprocess.run(["sh", str(script)], check=True)
+    assert not list(app.iterdir())
 print("PASS: Snell v6 sing-box client JSON generation, IPv6 server address, PSK, mode and 0600 permissions")
 
 
@@ -63,6 +78,8 @@ print("PASS: Snell v6 sing-box client JSON generation, IPv6 server address, PSK,
 BUILD_FN = extract("build_config", "node_tag")
 with tempfile.TemporaryDirectory(prefix="jiedian-snell-server-config-") as td:
     root = Path(td)
+    app = root / "app"
+    app.mkdir(mode=0o750)
     config_path = root / "config.json"
     state_path = root / "manager.json"
     core_stub = root / "sing-box-stub"
@@ -78,6 +95,7 @@ msg() {{ :; }}
 warn() {{ printf "%s\\n" "$*" >&2; }}
 err() {{ printf "%s\\n" "$*" >&2; exit 1; }}
 ipv6_kernel_enabled() {{ return 0; }}
+APP_DIR="{app}"
 CONFIG_FILE="{config_path}"
 STATE_FILE="{state_path}"
 SB_BIN="{core_stub}"
@@ -152,6 +170,11 @@ with tempfile.TemporaryDirectory(prefix="jiedian-snell-state-") as td:
     bad_mode = dict(base_state, snell_v6_mode="unsafe-raw")
     state_path.write_text(json.dumps(bad_mode), encoding="utf-8")
     assert subprocess.run(["sh", str(harness)]).returncode != 0
+    state_path.write_text(json.dumps(dict(base_state, snell_v6_psk="钥" * 4)), encoding="utf-8")
+    subprocess.run(["sh", str(harness)], check=True)
+    for fields in ({"snell_v6_psk": "钥" * 86}, {"snell_v6_port": 23456.5}, {"snell_v6_port": 65536}):
+        state_path.write_text(json.dumps(dict(base_state, **fields)), encoding="utf-8")
+        assert subprocess.run(["sh", str(harness)]).returncode != 0
 print("PASS: real manager state validator accepts valid Snell v6 state and rejects short PSK / unsafe mode")
 
 assert '"schema:10"' not in SOURCE  # shell manager validates the web schema, not JS object syntax.

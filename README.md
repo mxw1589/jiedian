@@ -1,6 +1,12 @@
-# Jiedian 管理器 1.5.14
+# Jiedian 管理器 1.5.15
 
 新版优先覆盖 PATH 中已有的 sb-manager，Argo 默认使用临时隧道。卸载会清理本管理器的端口记录、安装日志和更新备份。
+
+## 1.5.15 更新内容
+
+- 已有 VPS 可运行 `sb-manager update && sb-manager install`，备份管理器并按已保存的节点状态覆盖应用新版。
+- `sb-manager subscription update` 保留订阅地址并验证各格式。菜单 `26` 和 `sb-manager subscription rotate` 在新地址通过 HTTPS 检查后显示链接。
+- Snell v6 提供新版 Mihomo 订阅和本地 YAML 配置，适用于 Mihomo 1.19.34+。sing-box 1.14.0+ 可继续使用 JSON。
 
 ## 1.5.13 更新内容
 
@@ -161,7 +167,8 @@ python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
 
 | 客户端 | 订阅内容 |
 | --- | --- |
-| Clash / Mihomo | 导入远程 YAML。包含 VLESS、AnyTLS TLS 和 Shadowsocks 2022。 |
+| Clash / Mihomo 兼容订阅 | 导入 `clash.yaml`。包含 VLESS、AnyTLS TLS 和 Shadowsocks 2022。 |
+| Mihomo 1.19.34+ | 导入 `mihomo.yaml`。包含兼容订阅的协议及 Snell v6。Clash Verge 使用此订阅前需更新其 Mihomo 内核。 |
 | sing-box | 添加远程 JSON 配置。包含已安装的八种协议，NaiveProxy 和 Snell v6 需要支持相应协议的客户端内核。 |
 | v2rayN | 添加订阅并更新。包含 VLESS、AnyTLS 和 Shadowsocks 2022 分享链接。AnyTLS 需使用支持它的客户端和内核。 |
 
@@ -169,7 +176,7 @@ python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
 
 订阅链接含随机访问令牌，响应含节点凭据。仅在自己的客户端使用链接。令牌保存于权限为 `0600` 的 `/etc/sing-box/subscription.token`，重复安装会沿用已有令牌。主菜单 `26` 或 `sb-manager subscription rotate` 会生成新令牌并撤销旧地址；轮换后必须在所有客户端重新导入新链接。
 
-主菜单 `25` 或 `sb-manager subscription update` 会更新 sing-box、v2rayN、Clash / Mihomo 共用的订阅生成程序。更新会验证 SHA-256、Python 语法和三种格式，并在服务重启后进行 HTTPS 健康检查；不会改变现有节点端口、凭据或订阅安全路径。
+主菜单 `25` 或 `sb-manager subscription update` 会更新订阅生成程序。更新会验证 SHA-256 和 Python 语法，并在服务重启后检查各订阅地址的 HTTPS 响应。更新保留节点端口、凭据和订阅安全路径。
 
 如需废弃所有旧订阅链接并重新生成，在 VPS 上执行：
 
@@ -188,7 +195,8 @@ sb-manager subscription rotate
 - `sb-manager warp wireproxy-install` 使用 WGCF + WireProxy 为 Linux VPS 建立用户态 WARP WireGuard/SOCKS5 后端，不创建 wg0、不替换系统默认路由。
 - `sb-manager warp diagnose [domain]` 检查后端健康、SOCKS5 出站、sing-box route/sniff、域名后缀匹配和服务状态。
 - `sb-manager version` 显示管理器版本；`sb-manager update --check` 检查更新；`sb-manager update` 校验 `release.json` 的 SHA-256 后备份并原子更新管理器。
-- `sb-manager subscription update` 更新三种客户端订阅生成程序；`sb-manager subscription rotate` 撤销旧订阅地址并生成新地址。
+- `sb-manager install` 读取已有 `manager.json`，沿用当前协议、节点端口、凭据与证书，并覆盖应用服务配置。
+- `sb-manager subscription update` 更新订阅生成程序。`sb-manager subscription rotate` 撤销旧订阅地址并生成新地址。
 - WARP 域名分流仍为 TCP-only；UDP/QUIC、DNS、裸 IP、ECH 隐藏 SNI 不保证按域名后缀匹配。
 
 ## 1.4.9 更新内容
@@ -271,6 +279,7 @@ Snell v6 不需要 TLS 证书、TLS SNI、Reality SNI、Cloudflare Token 或单�
 ```text
 /etc/sing-box/snell-v6-client-primary.json
 /etc/sing-box/snell-v6-client-ipv6.json   # 仅在存在独立 IPv6 地址时生成
+/etc/sing-box/snell-v6-mihomo.yaml       # Mihomo 1.19.34+
 ```
 
 通过 SSH/SFTP 安全下载，例如：
@@ -280,6 +289,9 @@ scp root@YOUR_SERVER:/etc/sing-box/snell-v6-client-primary.json ./snell-v6-clien
 ```
 
 然后在支持 sing-box 1.14.0+ 的客户端中选择“导入配置文件 / 从文件导入”，选择 `snell-v6-client.json`，再启用该配置。该完整配置默认创建本机 `127.0.0.1:2080` mixed（HTTP/SOCKS）入站，并将出站路由到 Snell v6。若客户端已有自己的完整配置，不要直接覆盖；请将 JSON 中的 Snell outbound 合并到现有 `outbounds`，并按自己的路由需求设置 `route.final`。
+
+使用 Mihomo 1.19.34+ 时，可以导入本地 `snell-v6-mihomo.yaml` 或 `sb-manager nodes` 输出的远程 `mihomo.yaml` 链接。Clash Verge 在仍使用旧内核时可继续刷新兼容订阅 `clash.yaml`。更多配置步骤见 [Snell v6 使用与导入说明](docs/SNELL_V6_CN.md)。
+
 手动合并时的 Snell outbound 结构示例：
 
 ```json
@@ -409,23 +421,11 @@ sb-manager warp recover
 sb-manager domain clear
 ```
 
-### 更新已有 VPS（不重装协议）
+### 更新已有 VPS 的域名分流管理器
 
-以下文件随项目发布到 GitHub `main`：
+在 VPS 的 root 终端运行 `sb-manager update`。新版会校验 GitHub 发布清单和脚本，并备份当前管理器。需要按保存的节点状态重建服务配置时，接着运行 `sb-manager install`。遇到旧版 WARP 导致 GitHub 无法连接时，先执行 `sb-manager warp recover` 恢复直连，更新后可用 `sb-manager warp enable` 重新启用已保存的规则。
 
-- `index.html`
-- `sb-manager-debian-alpine.sh`
-- `scripts/update-domain-split-hotfix.sh`
-- `release.json`（命令行 `sb-manager update` 使用的版本与 SHA-256 清单）
-
-然后在 VPS root 终端执行：
-
-```sh
-curl -fsSL 'https://raw.githubusercontent.com/mxw1589/jiedian/main/scripts/update-domain-split-hotfix.sh' -o /tmp/update-domain-split-hotfix.sh
-sh /tmp/update-domain-split-hotfix.sh
-```
-
-更新脚本会先调用旧管理器恢复 direct，再下载并严格校验新 Shell，备份后原子替换管理器。若更新前 WARP 分流已启用，会用新规则自动重新启用；若 WARP 检查失败，分流保持关闭、VPS 走 direct。它不会重新安装协议，也不会改写现有端口、UUID、密码或证书。旧管理器备份保留在 `/usr/local/sbin/sb-manager.backup.*`。
+`scripts/update-domain-split-hotfix.sh` 固定指向历史修复版本，适用于该版本的恢复场景。
 
 注意：
 - WireProxy 自动安装仅支持 Debian/Ubuntu systemd；Alpine 可继续使用已验证可用的本地 SOCKS5 代理后端，但本版不自动部署 WireProxy OpenRC 服务。
@@ -498,12 +498,17 @@ sb-manager update --check
 # 下载、SHA-256 校验、Shell 语法检查、备份并原子更新管理器
 sb-manager update
 
+# 使用新版管理器覆盖应用现有节点配置（包括已启用的 Snell v6）
+sb-manager install
+
 # 检查或升级当前 VPS 的 sing-box 内核
 sb-manager core update --check
 sb-manager core update
 ```
 
-管理器继续从原项目 GitHub 地址读取 `release.json`，旧版备份保存在 `/usr/local/sbin/sb-manager.backup.*`。内核升级从 SagerNet 官方稳定发布下载，沿用当前节点端口、凭据、证书和分流配置。
+管理器从原项目 GitHub 地址读取 `release.json`，旧版脚本备份保存在实际安装路径旁的 `sb-manager.backup.*`。既有 VPS 可以执行 `sb-manager update && sb-manager install`，覆盖应用新版配置。网页命令同样在管理器锁内同步现有节点，沿用网页选择的旧协议保留策略。如果 VPS 已有 `sb-manager` 但丢失了 `manager.json`，请先从备份恢复管理状态。
+
+内核升级从 SagerNet 官方稳定发布下载，沿用当前节点端口、凭据、证书和分流配置。
 
 ## 管理器锁诊断（1.5.3 lock / WARP update）
 

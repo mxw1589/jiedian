@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise real HTTPS requests and all three wire formats with synthetic nodes."""
+"""Exercise real HTTPS requests and client subscription formats with synthetic nodes."""
 
 import base64
 from contextlib import redirect_stderr, redirect_stdout
@@ -104,8 +104,19 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
         origin = f"{base}/sub/{token}"
         opener = build_opener(ProxyHandler({}), HTTPSHandler(context=ssl.create_default_context(cafile=str(cert))))
         try:
-            SUB["wait_for_https"](SimpleNamespace(cert=cert, ip=ip_address("127.0.0.1"),
-                                                  listen=None, port=server.server_port), token)
+            check_args = SimpleNamespace(cert=cert, ip=ip_address("127.0.0.1"),
+                                         listen=None, port=server.server_port, state=state_file)
+            handler = SUB["SubscriptionHandler"]
+            do_head = handler.do_HEAD
+            checked_formats = []
+
+            def record_head(request):
+                checked_formats.append(request.path.rsplit("/", 1)[-1])
+                do_head(request)
+
+            with patch.object(handler, "do_HEAD", record_head):
+                SUB["wait_for_https"](check_args, token)
+            assert checked_formats == list(SUB["FORMATS"])
             assert_status(opener, f"{base}/sub/{'X' * 43}/v2rayn.txt", 404)
             assert_status(opener, f"{origin}/manager.json", 404)
             with opener.open(Request(f"{origin}/sing-box.json", method="HEAD"), timeout=5) as head:
@@ -133,6 +144,16 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 assert records[-1]["proxies"] == [proxy["name"] for proxy in records[:-1]]
                 assert STATE["snell_v6_psk"] not in yaml
                 assert "naive-pass" not in yaml and "reality-pass" not in yaml
+            with opener.open(f"{origin}/mihomo.yaml", timeout=5) as response:
+                assert response.headers["Content-Type"].startswith("application/yaml")
+                records = [json.loads(line[4:]) for line in response.read().decode("utf-8").splitlines()
+                           if line.startswith("  - {")]
+                snell = [proxy for proxy in records[:-1] if proxy["type"] == "snell"]
+                assert {proxy["server"] for proxy in snell} == {STATE["origin_addr"], STATE["origin_ipv6"]}
+                assert all(proxy["version"] == 6 and proxy["mode"] == "unshaped" and proxy["udp"] is True
+                           and proxy["psk"] == STATE["snell_v6_psk"] and proxy["port"] == STATE["snell_v6_port"]
+                           for proxy in snell)
+                assert records[-1]["proxies"] == [proxy["name"] for proxy in records[:-1]]
             with opener.open(f"{origin}/v2rayn.txt?refresh=1", timeout=5) as response:
                 links = [urlsplit(link) for link in base64.b64decode(response.read()).decode("utf-8").splitlines()]
                 assert len(links) == 10
@@ -151,7 +172,12 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             disabled = {key: False for key in STATE if key.startswith("enabled_") and key != "enabled_snell_v6"}
             snell_only = dict(STATE, **disabled)
             state_file.write_text(json.dumps(snell_only), encoding="utf-8")
+            SUB["wait_for_https"](check_args, token)
             assert_status(opener, f"{origin}/clash.yaml", 503)
+            with opener.open(f"{origin}/mihomo.yaml", timeout=5) as response:
+                records = [json.loads(line[4:]) for line in response.read().decode("utf-8").splitlines()
+                           if line.startswith("  - {")]
+                assert len(records) == 3 and all(proxy["type"] == "snell" for proxy in records[:-1])
             with opener.open(f"{origin}/sing-box.json", timeout=5) as response:
                 assert {node["type"] for node in json.load(response)["outbounds"]} == {"selector", "snell", "direct"}
         finally:
@@ -202,9 +228,8 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             with patch.dict(scope, {"os": os}), redirect_stdout(StringIO()) as displayed:
                 SUB["main"](["urls"])
             assert installed.getvalue() == displayed.getvalue()
-            assert len(displayed.getvalue().splitlines()) == 3
             assert [urlsplit(line.split()[-1]).path.rsplit("/", 1)[-1]
-                    for line in displayed.getvalue().splitlines()] == ["v2rayn.txt", "sing-box.json", "clash.yaml"]
+                    for line in displayed.getvalue().splitlines()] == ["v2rayn.txt", "sing-box.json", "clash.yaml", "mihomo.yaml"]
             assert all(urlsplit(line.split()[-1]).netloc == "127.0.0.1:18443"
                        for line in displayed.getvalue().splitlines())
             source = (ROOT / "scripts/sb-subscription.py").read_bytes()
@@ -224,6 +249,15 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             with patch.dict(scope, {"rotate_service_token": Mock(return_value=token)}), redirect_stdout(StringIO()) as rotated_output:
                 SUB["main"](["rotate", "--quiet"])
             assert not rotated_output.getvalue()
+            with patch.dict(scope, {"rotate_service_token": Mock(side_effect=KeyboardInterrupt)}), \
+                 redirect_stderr(StringIO()) as diagnostics:
+                try:
+                    SUB["main"](["rotate"])
+                except SystemExit as error:
+                    assert error.code == 130
+                else:
+                    raise AssertionError("An interrupted rotation reported success")
+            assert "已中断" in diagnostics.getvalue()
 
             active = True
             with redirect_stdout(StringIO()) as quiet:
@@ -252,13 +286,14 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
     old_token = SUB["read_token"](token_file)
     rotate_args = SimpleNamespace(state=state_file, cert=cert, key=key, ip=ip_address("127.0.0.1"),
                                   token_file=token_file, listen=None, port=18443)
-    with patch.dict(scope, {"os": simulated_os,
+    with patch.dict(scope, {"APP_DIR": work, "os": simulated_os,
                             "subscription_service_manager": lambda: ["systemctl"],
                             "subscription_service_active": lambda _manager: True,
                             "subscription_service_action": Mock(),
                             "wait_for_https": lambda _args, candidate: (_ for _ in ()).throw(
                                 AssertionError("health check did not see the new token"))
-                            if SUB["read_token"](token_file) != candidate else None}):
+                            if SUB["read_token"](token_file) != candidate else None}), \
+         patch.dict(sys.modules, {"fcntl": fcntl}):
         rotated = SUB["rotate_service_token"](rotate_args)
     assert rotated != old_token and SUB["read_token"](token_file) == rotated
     if os.name == "posix":
@@ -283,11 +318,12 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
         if candidate != restored_token:
             raise OSError("simulated new endpoint health failure")
 
-    with patch.dict(scope, {"os": simulated_os,
+    with patch.dict(scope, {"APP_DIR": work, "os": simulated_os,
                             "subscription_service_manager": lambda: ["systemctl"],
                             "subscription_service_active": lambda _manager: True,
                             "subscription_service_action": Mock(),
-                            "wait_for_https": fail_new_token_then_accept_old}):
+                            "wait_for_https": fail_new_token_then_accept_old}), \
+         patch.dict(sys.modules, {"fcntl": fcntl}):
         try:
             SUB["rotate_service_token"](rotate_args)
         except OSError as error:
@@ -303,7 +339,7 @@ print("PASS: authenticated HTTPS IP subscriptions, client formats, live state re
 manager = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
 assert "1) show_nodes with-subscriptions ;;" in manager
 assert "25) manager_update install && subscription_update ;;" in manager
-assert "26) rotate_subscription_address ;;" in manager
+assert "26) rotate_subscription_address || true ;;" in manager
 assert 'sb-manager subscription {setup|update|rotate}' in manager
 assert "SUBSCRIPTION_DEFAULT_NODE=1" in manager
 assert "SUBSCRIPTION_TOKEN_ROTATION=1" in manager

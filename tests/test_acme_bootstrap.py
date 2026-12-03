@@ -67,6 +67,7 @@ with tempfile.TemporaryDirectory(prefix="jiedian-acme-bootstrap-") as td:
     env = os.environ.copy()
     env.update({
         "PATH": str(fakebin) + os.pathsep + env.get("PATH", ""),
+        "APP_DIR": str(base / "manager-state"),
         "ACME_HOME": str(home),
         "ACME_ARGS": str(args_file),
         "APT_LOG": str(apt_log),

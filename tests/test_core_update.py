@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
-CORE_UPDATE = SOURCE[SOURCE.index("core_official_release() {"):SOURCE.index("install_alpine_official_release() {")]
+CORE_UPDATE = SOURCE[SOURCE.index("core_official_release() {"):SOURCE.index("install_official_core_release() {")]
 CORE_UPDATE = CORE_UPDATE.replace("/etc/systemd/system/sing-box.service", '"$PWD/sing-box.service"')
 CORE_UPDATE = CORE_UPDATE.replace("/etc/init.d/sing-box", '"$PWD/sing-box.service"')
 VERSION_FN = SOURCE[SOURCE.index("sing_box_version_from() {"):SOURCE.index("version_supports_naive() {")]

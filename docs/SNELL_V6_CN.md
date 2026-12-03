@@ -7,6 +7,7 @@
 官方文档：
 - https://sing-box.sagernet.org/configuration/inbound/snell/
 - https://sing-box.sagernet.org/configuration/outbound/snell/
+- https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.34
 
 ## 项目生成的服务端参数
 
@@ -20,20 +21,20 @@
 
 项目不开放 `unsafe-raw`，因为该模式会移除加密层。
 
-## 服务端生成文件
+## 客户端配置和订阅
 
 - `/etc/sing-box/snell-v6-client-primary.json`
 - `/etc/sing-box/snell-v6-client-ipv6.json`（配置了独立 IPv6 地址时）
+- `/etc/sing-box/snell-v6-mihomo.yaml`（Mihomo 1.19.34+，包含当前选择的地址族）
 
-两个文件包含 PSK，权限为 `0600`。仅通过 SSH/SFTP 安全下载。
+配置文件包含 PSK，权限为 `0600`。通过 SSH/SFTP 下载。若已启用 HTTPS IP 订阅，运行 `sb-manager nodes` 可查看 `sing-box.json` 与 `mihomo.yaml` 的完整地址。使用 Clash Verge 时，查看它实际运行的 **Mihomo 内核版本**，达到 1.19.34 后导入 `mihomo.yaml`。旧版客户端使用原来的 `clash.yaml` 链接，该链接只提供旧版支持的协议。
 
 ## 导入步骤
 
-1. 打开网页选择 Snell v6；注意页面默认预选 Argo WS，如果只安装 Snell，请取消 Argo WS，否则还会要求 Cloudflare Tunnel Token。安装完成后运行 `sb-manager`，在节点输出中确认 Snell v6 地址、端口、mode 和客户端 JSON 路径。
-2. 使用 SFTP 或 SCP 下载对应 JSON 文件。
-3. 在 sing-box 1.14.0+ 客户端中导入本地配置文件。
-4. 启用配置。默认 mixed 入站监听 `127.0.0.1:2080`，应用可使用该本地 HTTP/SOCKS 代理。
-5. 如果要合并进现有 sing-box 客户端配置，只复制 Snell outbound，并根据需要调整 `route.final`；不要覆盖原有 DNS、inbounds 或 route 设置。
+1. 在网页上勾选 Snell v6。如只使用 Snell，取消勾选 Argo WS。已有 VPS 可运行 `sb-manager install` 原地部署新版配置，原有端口、PSK 和 mode 会保留。
+2. 运行 `sb-manager nodes` 查看地址、端口、mode、订阅链接和本地配置路径。订阅未启用时，使用 SFTP 或 SCP 下载本地配置。
+3. 在 sing-box 1.14.0+ 中导入 JSON，或在 Mihomo 1.19.34+ 中导入 YAML，启用后选择 Snell 节点。sing-box 的本地 HTTP/SOCKS 代理为 `127.0.0.1:2080`，Mihomo 为 `127.0.0.1:7890`。
+4. 合并到现有 sing-box 配置时，将 Snell outbound 添加到 `outbounds`，再更新所需路由。
 
 ## 手动配置时需要的字段
 
@@ -64,7 +65,7 @@
 ## 网络与防火墙
 
 - 放行 Snell 监听 TCP 端口。标准 Snell v6 的 UDP 通过 TCP 承载，不需要另开同端口 UDP 入站；客户端应启用 UDP 网络支持。
-- 如果使用 NAT，确保公网映射目标端口与本机监听端口一致。
+- 如果使用 NAT，确保客户端填的是对外的公网地址和端口，且公网 TCP 端口转发到 VPS 的 Snell 监听端口。若两个端口不同，导入后编辑客户端的端口。
 - IPv6-only VPS 只能被具备 IPv6 连通性的客户端直接访问；IPv4-only 客户端需要 IPv4 网关 / NAT 转发。
 - 不需要 TLS 证书、SNI、Reality、Cloudflare DNS Token 或独立 Snell 二进制。
 

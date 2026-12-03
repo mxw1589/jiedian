@@ -106,7 +106,7 @@ print("PASS: dual / IPv4-only / IPv6-only address validation and independent det
 def profile_functions(kind):
     if kind == "snell":
         return (
-            extract("write_snell_v6_client_profile", "write_snell_v6_client_json"),
+            "\n".join([extract("write_snell_v6_client_profile"), extract("write_snell_v6_mihomo_profile")]),
             extract("write_snell_v6_client_json", "show_ss2022_node"),
             "snell-v6-client-primary.json", "snell-v6-client-ipv6.json", "snell",
             ["ENABLE_SNELL_V6=1", "SNELL_V6_PORT=23456",
@@ -151,6 +151,10 @@ def run_profile_writer(kind, mode):
         else:
             assert not secondary_path.exists()
         assert primary_path.stat().st_mode & 0o777 == 0o600
+        if kind == "snell":
+            profile = json.loads((app / "snell-v6-mihomo.yaml").read_text())
+            hosts = ["198.51.100.10", "2001:db8::10"] if mode == "dual" else [expected]
+            assert [proxy["server"] for proxy in profile["proxies"]] == hosts
 
 if shutil.which("jq"):
     for mode in ("dual", "ipv4", "ipv6"):

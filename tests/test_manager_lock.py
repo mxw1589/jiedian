@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Manager lock tests: serialization, stale recovery, PID reuse and legacy locks."""
 from pathlib import Path
+import os
 import subprocess, tempfile, shutil
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,8 +36,11 @@ echo acquired
 
         # A legacy PID-only lock belonging to a manager command blocks writers.
         fake_manager = base / "sb-manager"
-        fake_manager.symlink_to(shutil.which("sleep") or "/bin/sleep")
-        manager = subprocess.Popen([str(fake_manager), "10"])
+        fake_manager.write_text('#!/bin/sh\nread -r value < "$1"\n', encoding="utf-8")
+        fake_manager.chmod(0o700)
+        wait_pipe = base / "wait"
+        os.mkfifo(wait_pipe)
+        manager = subprocess.Popen([str(fake_manager), str(wait_pipe)])
         try:
             lock.mkdir()
             (lock / "pid").write_text(str(manager.pid), encoding="utf-8")

@@ -34,6 +34,10 @@ for /f "delims=" %%P in ('git rev-parse --git-path MERGE_HEAD') do if exist "%%P
     goto :finish
 )
 
+rem Use --push-only to publish commits that have already been reviewed and staged separately.
+if /i "%~1"=="--push-only" goto :sync_main
+if /i "%~2"=="--push-only" goto :sync_main
+
 echo [1/4] Staging all repository changes...
 git add -A -- . || goto :stage_failed
 
@@ -46,6 +50,7 @@ if errorlevel 1 (
     echo No new changes to commit.
 )
 
+:sync_main
 echo [3/4] Synchronizing with GitHub main...
 set "GIT_NETWORK_OPTIONS="
 git fetch --no-tags "%PUSH_URL%" refs/heads/main && goto :merge_fetched
@@ -96,7 +101,7 @@ goto :finish
 
 :success
 popd
-if /i not "%~1"=="--no-pause" pause
+if /i not "%~1"=="--no-pause" if /i not "%~2"=="--no-pause" pause
 exit /b 0
 
 :wrong_repo
@@ -121,5 +126,5 @@ echo If the connection was reset or timed out, check GitHub connectivity and you
 
 :finish
 if defined IN_REPO popd
-if /i not "%~1"=="--no-pause" pause
+if /i not "%~1"=="--no-pause" if /i not "%~2"=="--no-pause" pause
 exit /b 1

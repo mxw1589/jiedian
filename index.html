@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f3f6fb">
-<meta name="application-version" content="1.5.14">
-<!-- Jiedian Manager release: v1.5.14 -->
-<title>sing-box Linux 安装与管理面板 v1.5.14</title>
+<meta name="application-version" content="1.5.15">
+<!-- Jiedian Manager release: v1.5.15 -->
+<title>sing-box Linux 安装与管理面板 v1.5.15</title>
 <style>
 :root{color-scheme:light;--bg:#f3f6fb;--surface:#fff;--soft:#f8faff;--line:#dce4ef;--line2:#c8d5e5;--text:#17243a;--muted:#64748b;--blue:#2563eb;--green:#15803d;--greenbg:#f0fdf4;--amber:#92400e;--amberbg:#fffbeb;--red:#b91c1c}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:13px/1.55 Inter,"Segoe UI","Microsoft YaHei",system-ui,sans-serif}.version-banner{display:flex;align-items:center;gap:10px;min-height:34px;padding:6px max(14px,calc((100vw - 1160px)/2 + 16px));background:#17243a;color:#eaf1fb;font-size:11px;letter-spacing:.04em}.version-banner strong{display:inline-block;padding:2px 9px;border-radius:999px;background:#dbeafe;color:#1d4ed8;font-size:11px}.version-banner .version-note{color:#c5d2e4;letter-spacing:0}a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}.wrap{max-width:1160px;margin:auto;padding:16px 16px 30px}header{padding:15px 18px;margin-bottom:12px;background:#fff;border:1px solid var(--line);border-radius:14px}h1{font-size:23px;line-height:1.25;margin:0 0 5px}.sub,.small,.hint{color:var(--muted)}.sub{font-size:12px}.legend{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:9px;font-size:11px;color:var(--muted)}.mark{display:inline-block;border-radius:5px;padding:1px 6px;font-size:10px;font-style:normal;font-weight:700;vertical-align:middle;margin-left:4px}.req{color:#b91c1c;background:#fef2f2;border:1px solid #fecaca}.opt{color:#475569;background:#f1f5f9;border:1px solid #e2e8f0}.def{color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe}.layout{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.panel{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:15px}.panelhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}.panel h2{font-size:15px;line-height:1.3;margin:0}.panel h3{font-size:12px;margin:10px 0 7px;color:#33445d}.badge{font-size:10px;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;border-radius:99px;padding:2px 7px;white-space:nowrap;font-weight:650}.protocols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.protocol-row{display:grid;grid-template-columns:minmax(0,1fr) 108px;align-items:center;gap:5px;min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--soft);padding:5px 7px;transition:border-color .15s,background .15s}.protocol-row.active{border-color:#9bbcf7;background:#f2f7ff}.policy-panel{margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fbfdff}.policy-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.policy-btn{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;text-align:left;white-space:normal;background:#fff;border:1px solid var(--line2);color:#33445d;padding:8px 10px}.policy-btn b{font-size:11px;line-height:1.35}.policy-btn small{font-size:10px;line-height:1.4;font-weight:450;color:var(--muted)}.policy-btn.active{background:#eff6ff;border-color:#60a5fa;color:#1d4ed8;box-shadow:0 0 0 2px #3b82f61a}.policy-btn.active small{color:#375985}.ipmode-panel{margin-top:10px}.ipmode-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.ipmode-btn{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;text-align:left;white-space:normal;background:#fff;border:1px solid var(--line2);color:#33445d;padding:8px 9px}.ipmode-btn b{font-size:11px;line-height:1.35}.ipmode-btn small{font-size:10px;line-height:1.4;color:var(--muted);font-weight:450}.ipmode-btn.active{background:#eff6ff;border-color:#60a5fa;color:#1d4ed8;box-shadow:0 0 0 2px #3b82f61a}.ipmode-btn.active small{color:#375985}.protocol-choice{display:flex;align-items:center;gap:7px;min-width:0;cursor:pointer}.protocol-choice input{width:15px;height:15px;flex:0 0 auto;accent-color:var(--blue)}.protocol-copy{display:block;min-width:0}.protocol-copy b{font-size:11px;display:block;line-height:1.35}.protocol-copy small{display:block;font-size:9px;color:var(--muted);line-height:1.3;margin-top:1px}.port-cell{display:flex;align-items:center;justify-content:flex-end;gap:4px;min-width:0}.port-kind{font-size:9px;color:var(--muted);white-space:nowrap}.protocol-port{width:72px;min-width:0;border:1px solid var(--line2);border-radius:6px;padding:5px 5px;background:#fff;color:var(--text);font-family:inherit;font-size:11px;line-height:1.2;text-align:center;outline:none}.protocol-port:focus{border-color:#60a5fa;box-shadow:0 0 0 2px #3b82f61f}.protocol-port:disabled{background:#f1f5f9;color:#a0aec0;cursor:not-allowed}.subpanel{margin-top:11px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fbfdff}.subhead{font-size:12px;font-weight:750;margin-bottom:7px;color:#263b59}.field{display:grid;grid-template-columns:175px minmax(0,1fr);align-items:center;gap:8px;margin:7px 0}.field label{font-size:11px;font-weight:650;color:#33445d}.field input,.field select{width:100%;min-width:0;background:#fff;border:1px solid var(--line2);border-radius:7px;padding:7px 9px;color:var(--text);font-family:inherit;font-size:12px;line-height:1.3;outline:none}.field input:focus,.field select:focus,.protocol-port:focus{border-color:#60a5fa;box-shadow:0 0 0 2px #3b82f61f}.field input:disabled,.field select:disabled,.protocol-port:disabled{background:#f1f5f9;color:#94a3b8;cursor:not-allowed}.field input::placeholder{color:#94a3b8}.hint{grid-column:2;font-size:10px;line-height:1.35;margin-top:-4px}.divider{height:1px;background:var(--line);margin:10px 0}.portgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.port{border:1px solid var(--line);border-radius:8px;padding:7px;background:var(--soft);min-width:0}.port label{display:block;font-size:10px;font-weight:650;color:#33445d;margin-bottom:4px}.port input{width:100%;border:1px solid var(--line2);border-radius:6px;padding:6px;color:var(--text);font-family:inherit;font-size:12px;min-width:0}.notice{margin-top:9px;padding:8px 10px;border:1px solid #f5d48a;background:var(--amberbg);color:#854d0e;border-radius:8px;font-size:11px;line-height:1.5}.notice.ok{border-color:#bbf7d0;background:var(--greenbg);color:#166534}.notice.error{border-color:#fecaca;background:#fef2f2;color:#991b1b}.hidden{display:none!important}.advanced{margin-top:7px;border-top:1px dashed var(--line2);padding-top:7px}.advanced summary,details summary{cursor:pointer;color:#1d4ed8;font-size:11px;font-weight:650}.actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}button{border:1px solid var(--blue);background:#2563eb;color:white;border-radius:7px;padding:7px 11px;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer}button.secondary{background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8}button.ghost{background:white;border-color:var(--line2);color:#33445d}button:disabled{opacity:.45;cursor:not-allowed}.commands{margin-top:12px}.commandgrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(260px,.65fr);gap:10px}.commandcard{min-width:0;border:1px solid var(--line);border-radius:10px;padding:10px;background:#fff}.commandhead{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:6px;font-size:12px;font-weight:750}.commandhead span{font-size:10px;font-weight:500;color:var(--muted)}.command{display:block;width:100%;min-height:138px;resize:vertical;background:#f8fafc;color:#17243a;border:1px solid var(--line2);border-radius:7px;padding:9px;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;overflow:auto}.command.short{min-height:72px}.status{font-size:11px;margin:5px 0;color:var(--muted)}.status.ok{color:var(--green)}.status.error{color:var(--red)}.help{margin-top:10px}.help details{border:1px solid var(--line);border-radius:9px;background:#fff;padding:9px 11px}.help ol{margin:7px 0 0 18px;padding:0}.footer{text-align:center;color:#718096;font-size:10px;padding-top:15px}.footnote{font-size:10px;color:var(--muted);margin-top:7px;line-height:1.45}
@@ -17,7 +17,7 @@
 </style>
 </head>
 <body>
-<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.14</strong><span class="version-note">Argo 隧道 · WARP 域名分流</span></div>
+<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.15</strong><span class="version-note">Argo 隧道 · WARP 域名分流</span></div>
 <div class="wrap">
 <header>
   <h1>⚡ sing-box Linux 安装与管理</h1>
@@ -216,7 +216,7 @@
   </details>
   <details>
     <summary>Snell v6 客户端配置与导入说明</summary>
-    <div class="small" style="margin-top:7px">选择 Snell v6 后，服务端自动生成 32 字节随机 PSK，默认 mode 为 <code>default</code>。安装完成后，管理器在 <code>/etc/sing-box/</code> 生成 <code>snell-v6-client-primary.json</code>；如果设置了独立 IPv6 源站地址，还会生成 <code>snell-v6-client-ipv6.json</code>。文件包含 PSK，权限为 <code>0600</code>，请通过 SSH/SFTP 安全下载，不要上传到公开仓库或聊天群。将 JSON 导入支持 sing-box 1.14.0+ 的客户端（导入配置文件 / 本地配置），再启用配置。若客户端不支持导入完整配置，可手动填写服务器地址、TCP 端口、版本 6、PSK 和 mode。Snell v6 不需要 TLS 证书、SNI 或域名；IPv6-only VPS 可使用原生 IPv6 地址，但客户端网络也必须支持 IPv6。标准 Snell v6 的 UDP 流量通过 TCP 承载，因此服务端只需放行该 TCP 端口。没有通用标准 <code>snell://</code> 分享 URI，本项目提供 sing-box JSON 配置作为可移植导入方式。</div>
+    <div class="small" style="margin-top:7px">安装后运行 <code>sb-manager nodes</code> 查看 Snell v6 的地址、TCP 端口和客户端配置。sing-box 1.14.0+ 导入 <code>sing-box.json</code> 订阅或本地 <code>snell-v6-client-primary.json</code>。Clash Verge 使用 Mihomo 1.19.34+ 内核时，导入 <code>mihomo.yaml</code> 订阅或本地 <code>snell-v6-mihomo.yaml</code>。本地配置位于 <code>/etc/sing-box/</code>，含 PSK，请通过 SSH/SFTP 下载。客户端与服务端的 mode 必须一致。UDP 通过 TCP 承载，只需放行 Snell 的 TCP 端口。IPv6 节点需要客户端具备 IPv6 连通性。</div>
   </details>
   <details>
     <summary>NaiveProxy 客户端配置说明</summary>
@@ -228,9 +228,9 @@
 </div>
 <script>
 "use strict";
-const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.14";
-const EXPECTED_VERSION="1.5.14";
-const EXPECTED_SHA256="fa9a60b59cd9e7e5e309ddc28d1785fbc84449733177d26629a25d6eee930c69";
+const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.15";
+const EXPECTED_VERSION="1.5.15";
+const EXPECTED_SHA256="a2dc34f1fc7e7a9401afcd8a22cb88bb899e0babfdc05808fb2171bdb07d758e";
 const UNINSTALL_COMMAND="sb-manager uninstall";
 const INVALID_PORT_MESSAGE="已启用协议的手动端口必须是 1024–65535 的整数。";
 const $=id=>document.getElementById(id);
@@ -397,41 +397,10 @@ umask 077
 EXPECTED_VERSION='${EXPECTED_VERSION}'
 EXPECTED_SHA256='${EXPECTED_SHA256}'
 RAW_URL='${RAW_URL}'
-CFG="$(mktemp)"
-SH="$(mktemp)"
-MANAGER_PATH=$(command -v sb-manager 2>/dev/null || true)
-case "$MANAGER_PATH" in
-  /*) MANAGER_PATH=$(readlink -f "$MANAGER_PATH") ;;
-  *) MANAGER_PATH=/usr/local/sbin/sb-manager ;;
-esac
-MANAGER_DIR=\${MANAGER_PATH%/*}
-MANAGER_TMP="$MANAGER_DIR/.sb-manager.new.$$"
-MANAGER_BACKUP="$MANAGER_DIR/.sb-manager.backup.$$"
-HAD_OLD=0
-NEW_INSTALLED=0
-INSTALL_OK=0
-RUNNER_FILE="$RUNNER_FILE"
-STATUS_FILE="$STATUS_FILE"
+WORK=''
 cleanup() {
   cleanup_rc=$?
-  rm -f "$CFG" "$SH" "$MANAGER_TMP"
-  if [ "$INSTALL_OK" -eq 1 ]; then
-    if [ -n "$MANAGER_BACKUP" ]; then rm -f "$MANAGER_BACKUP"; fi
-  elif [ "$NEW_INSTALLED" -eq 1 ]; then
-    if [ "$HAD_OLD" -eq 1 ] && [ -f "$MANAGER_BACKUP" ]; then
-      if mv -f "$MANAGER_BACKUP" "$MANAGER_PATH"; then
-        MANAGER_BACKUP=""
-        echo '已恢复旧版管理器。' >&2
-      else
-        echo "严重警告：旧管理器恢复失败；备份已保留在 $MANAGER_BACKUP" >&2
-      fi
-    else
-      rm -f "$MANAGER_PATH"
-    fi
-  else
-    # The original manager was never replaced; the backup copy is redundant.
-    if [ -n "$MANAGER_BACKUP" ]; then rm -f "$MANAGER_BACKUP"; fi
-  fi
+  if [ -n "$WORK" ]; then rm -rf "$WORK"; fi
   if [ -n "$STATUS_FILE" ]; then
     printf '%s\n' "$cleanup_rc" > "$STATUS_FILE"
     chmod 600 "$STATUS_FILE"
@@ -446,6 +415,9 @@ trap '' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+WORK=$(mktemp -d)
+CFG="$WORK/config.json"
+SH="$WORK/sb-manager-debian-alpine.sh"
 printf '%s' '${encoded}' | base64 -d > "$CFG"
 chmod 600 "$CFG"
 if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
@@ -526,25 +498,15 @@ if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
   echo "网页期望：$EXPECTED_SHA256" >&2
   echo "实际下载：$ACTUAL_SHA256" >&2
   echo "请刷新网页（Ctrl+F5）并重新生成安装命令。" >&2
-  echo "为保护现有管理器，本次未替换 /usr/local/sbin/sb-manager。" >&2
+  echo 'SHA-256 校验通过后才会应用安装。' >&2
   exit 1
 fi
 echo "[安装预检通过] 版本 $EXPECTED_VERSION、功能标记、Shell 语法及 SHA-256 全部匹配。"
 
-[ -d "$MANAGER_DIR" ] || install -d -m 0755 "$MANAGER_DIR"
-if [ -f "$MANAGER_PATH" ]; then
-  cp -p "$MANAGER_PATH" "$MANAGER_BACKUP"
-  HAD_OLD=1
-fi
-install -m 0700 "$SH" "$MANAGER_TMP"
-sh -n "$MANAGER_TMP"
-mv -f "$MANAGER_TMP" "$MANAGER_PATH"
-NEW_INSTALLED=1
-if "$MANAGER_PATH" install-web-config "$CFG"; then
-  INSTALL_OK=1
+if sh "$SH" install-web-config "$CFG"; then
   echo '管理器安装和网页配置应用成功。'
 else
-  echo '安装未完成；正在恢复原管理器脚本。' >&2
+  echo '安装未完成，请检查上方日志。' >&2
   exit 1
 fi
 SB_INSTALL
