@@ -153,7 +153,7 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             state_file.write_text(json.dumps(snell_only), encoding="utf-8")
             assert_status(opener, f"{origin}/clash.yaml", 503)
             with opener.open(f"{origin}/sing-box.json", timeout=5) as response:
-                assert {node["type"] for node in json.load(response)["outbounds"]} == {"selector", "snell", "direct"}
+                assert {node["type"] for node in json.load(response)["outbounds"]} == {"selector", "urltest", "snell", "direct"}
         finally:
             server.shutdown()
             thread.join(timeout=5)
@@ -172,6 +172,8 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
          lambda action: ["rc-service", "sb-manager-subscription", action]),
     ):
         commands = []
+        token_file.write_text(f"{token}\n", encoding="ascii")
+        token_file.chmod(0o600)
         unit = work / service_id
         installed_script = work / f"installed {manager}"
         config = work / f"{manager}.json"
@@ -435,7 +437,13 @@ run_with_timeout() {
 """
     issue = shell_function("issue_subscription_certificate", "setup_ip_subscriptions")
     harness.write_bytes((test_setup + issue + '\nissue_subscription_certificate 1.1.1.1\n').encode())
-    subprocess.run(["sh", harness.name, os.name], cwd=work, check=True)
+    stub_bin = work / "bin"
+    stub_bin.mkdir()
+    apt_stub = stub_bin / "apt-get"
+    apt_stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    apt_stub.chmod(0o755)
+    test_env = dict(os.environ, PATH=f"{stub_bin}:{os.environ.get('PATH', '')}")
+    subprocess.run(["sh", harness.name, os.name], cwd=work, check=True, env=test_env)
     args = (work / "acme-args").read_text(encoding="utf-8").splitlines()
     assert args[args.index("--certificate-profile") + 1] == "shortlived"
     assert args[args.index("--days") + 1] == "3" and "--listen-v4" in args

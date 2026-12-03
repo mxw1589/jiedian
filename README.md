@@ -169,6 +169,14 @@ python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
 
 主菜单 `25` 或 `sb-manager subscription update` 会更新 sing-box、v2rayN、Clash / Mihomo 共用的订阅生成程序。更新会验证 SHA-256、Python 语法和三种格式，并在服务重启后进行 HTTPS 健康检查；不会改变现有节点端口、凭据或订阅安全路径。
 
+如需废弃所有旧订阅链接并重新生成，在 VPS 上执行：
+
+```sh
+sb-manager subscription rotate
+```
+
+该命令会先更新订阅服务脚本，再生成新令牌并重启服务；只有新令牌通过 HTTPS 健康检查后才显示新链接。成功后，旧的 v2rayN、sing-box 和 Clash / Mihomo 地址全部返回 404。若重启或健康检查失败，会尝试恢复旧令牌和原服务状态。
+
 手动管理的证书续期后执行 `systemctl restart sb-manager-subscription`（systemd）或 `rc-service sb-manager-subscription restart`（OpenRC）。
 
 手动部署仍可用 `python3 scripts/sb-subscription.py serve` 加同样的 IP、端口与证书参数启动，或用 `urls --ip` 加相同的 IP 和端口参数查看链接。服务管理器调用手动模式时，在 `serve` 后加 `--quiet`，避免写入带令牌的链接。

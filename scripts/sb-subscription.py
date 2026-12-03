@@ -600,12 +600,14 @@ def main(argv=None):
     parser.add_argument("--token-file", type=Path, default=APP_DIR / "subscription.token")
     parser.add_argument("--cert", type=Path, help="包含该 IP 的证书链 PEM")
     parser.add_argument("--key", type=Path, help="证书私钥 PEM")
-    parser.add_argument("--quiet", action="store_true", help="启动时不打印带令牌的订阅链接")
+    parser.add_argument("--quiet", action="store_true", help="不打印包含访问令牌的订阅链接")
     argv = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(argv)
     try:
         if args.action == "run-service" or (args.action in ("urls", "install", "rotate", "check") and args.ip is None):
             if not SERVICE_CONFIG.is_file():
+                if args.action == "rotate":
+                    parser.error("尚未配置常驻订阅服务；请先执行 sb-manager subscription setup。")
                 parser.error("尚未配置常驻订阅服务。首次安装需要 --ip；手动部署可用 urls --ip 查看链接。")
             args = parser.parse_args(configured_args(argv))
         if not args.ip or args.ip.is_unspecified or args.ip.is_multicast or "%" in str(args.ip):

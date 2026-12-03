@@ -109,6 +109,12 @@ STATE_FILE=invalid.json
 ! manager_state_is_valid
 '''
     (work / "harness.sh").write_bytes(("set -eu\n" + script).encode("utf-8"))
-    subprocess.run(["sh", "./harness.sh"], cwd=tmp, check=True)
+    stub_bin = work / "bin"
+    stub_bin.mkdir()
+    rc_update = stub_bin / "rc-update"
+    rc_update.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    rc_update.chmod(0o755)
+    test_env = dict(__import__("os").environ, PATH=f"{stub_bin}:{__import__('os').environ.get('PATH', '')}")
+    subprocess.run(["sh", "./harness.sh"], cwd=tmp, check=True, env=test_env)
 
 print("PASS: fixed and quick Argo input, service command, hostname registration, and state compatibility")
