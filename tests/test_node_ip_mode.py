@@ -13,6 +13,7 @@ assert "# WEB_NODE_IP_MODE=1" in SOURCE
 assert "# WEB_CONFIG_SCHEMA=11" in SOURCE
 assert 'schema:11,protocol_policy:protocolPolicy,node_ip_mode:nodeIpMode' in HTML
 assert 'let nodeIpMode="dual"' in HTML
+assert "IPv4 公网入口 / 映射地址" in HTML and "NAT64 仅作为 IPv4 出站诊断" in HTML
 assert all(f'id="{x}"' in HTML for x in ("nodeIpDual", "nodeIpV4", "nodeIpV6"))
 assert 'node_ip_mode:$node_ip_mode' in SOURCE
 assert 'node_ip_mode == "dual"' in SOURCE
@@ -59,23 +60,35 @@ with tempfile.TemporaryDirectory(prefix="jiedian-node-family-filter-") as td:
     subprocess.run(["sh", str(harness)], check=True)
 print("PASS: explicit IPv4 / IPv6 node filtering; domain endpoints remain domain names")
 
-# Verify required address families and independent auto-detection.
+# Verify native routes independently from public listen addresses and NAT egress.
 RESOLVE = extract("resolve_install_addresses", "resolve_install_domains")
 NAIVE_RESOLVE = extract("naive_client_server_address", "write_naive_client_profile")
+ORIGIN_HELPERS = "\n".join(extract(name) for name in (
+    "valid_ipv4_address", "valid_ipv6_literal", "valid_ipv6_address",
+    "native_route_source", "detect_origin_ip", "node_ip_mode_label",
+    "node_mode_allows_ipv4", "node_mode_allows_ipv6",
+))
 base_lines = [
     "#!/bin/sh", "set -eu",
     "err() { printf '%s\\n' \"$*\" >&2; exit 1; }",
     "warn() { :; }", "msg() { :; }",
-    'valid_ipv4_address() { [ "$1" = "198.51.100.10" ]; }',
     'valid_main_address() { [ -n "$1" ] && case "$1" in *:*) return 1;; esac; }',
-    'valid_ipv6_address() { [ "$1" = "2001:db8::10" ]; }',
     "ipv6_kernel_enabled() { return 0; }",
-    'detect_public_ip() { case "$1" in 4) printf "%s" "${DETECT_V4:-}" ;; 6) printf "%s" "${DETECT_V6:-}" ;; esac; }',
+    'detect_nat64_public_ipv4() { printf "%s\\n" 8.8.8.8; }',
+    '''ip() {
+        case "$*" in
+          '-4 route get 1.1.1.1') [ -n "$ROUTE4" ] && printf '1.1.1.1 dev eth0 src %s\\n' "$ROUTE4" ;;
+          '-6 route get 2606:4700:4700::1111') [ -n "$ROUTE6" ] && printf '2606:4700:4700::1111 dev eth0 src %s\\n' "$ROUTE6" ;;
+          '-6 route get '*) [ -n "$ROUTE6" ] ;;
+          '-4 -o addr show scope global') [ -n "$DETECT4" ] && printf '2: eth0 inet %s/24 scope global eth0\\n' "$DETECT4" ;;
+          '-6 -o addr show scope global') [ -n "$DETECT6" ] && printf '2: eth0 inet6 %s/64 scope global\\n' "$DETECT6" ;;
+        esac
+    }''',
 ]
-base = "\n".join(base_lines) + "\n"
+base = "\n".join(base_lines) + "\n" + ORIGIN_HELPERS + "\n"
 with tempfile.TemporaryDirectory(prefix="jiedian-node-family-validation-") as td:
     harness = Path(td) / "resolve.sh"
-    def run_resolve(mode, v4="", v6="", detect4="", detect6="", naive_only=False):
+    def run_resolve(mode, v4="", v6="", detect4="", detect6="", route4="", route6="", naive_only=False):
         vars_text = "\n".join([
             "NEED_ORIGIN=1", f'NODE_IP_MODE="{mode}"',
             f'ORIGIN_ADDR="{v4}"', f'ORIGIN_IPV6="{v6}"',
@@ -84,24 +97,79 @@ with tempfile.TemporaryDirectory(prefix="jiedian-node-family-validation-") as td
             "ENABLE_ANYTLS_REALITY=0", "ENABLE_SS2022=0",
             "ENABLE_SNELL_V6=0", "ENABLE_WS_TLS=0", "ENABLE_WS_ARGO=0",
             'WS_SERVER=""', 'ARGO_SERVER=""',
-            f'DETECT_V4="{detect4}"', f'DETECT_V6="{detect6}"',
+            f'DETECT4="{detect4}"', f'DETECT6="{detect6}"',
+            f'ROUTE4="{route4}"', f'ROUTE6="{route6}"',
         ])
-        harness.write_bytes((base + vars_text + "\n" + NAIVE_RESOLVE + "\n" + RESOLVE + "\nresolve_install_addresses\n").encode())
-        return subprocess.run(["sh", str(harness)], text=True, capture_output=True)
-    result = run_resolve("dual", "198.51.100.10", "2001:db8::10")
-    assert result.returncode == 0, (result.stdout, result.stderr)
-    assert run_resolve("ipv4", "198.51.100.10", "").returncode == 0
-    assert run_resolve("ipv6", "", "2001:db8::10").returncode == 0
-    assert run_resolve("dual", "198.51.100.10", "").returncode != 0
-    assert run_resolve("ipv4", "", "2001:db8::10").returncode != 0
-    assert run_resolve("ipv6", "198.51.100.10", "").returncode != 0
-    auto = run_resolve("dual", "", "", "198.51.100.10", "2001:db8::10")
-    assert auto.returncode == 0, auto.stderr
-    assert run_resolve("ipv4", "proxy.example.test", "2001:db8::10", naive_only=True).returncode != 0
-    assert run_resolve("ipv6", "198.51.100.10", naive_only=True).returncode != 0
-    assert run_resolve("ipv4", detect4="198.51.100.10", naive_only=True).returncode == 0
-    assert run_resolve("dual", "proxy.example.test", "2001:db8::10", naive_only=True).returncode == 0
-print("PASS: dual / IPv4-only / IPv6-only address validation and independent detection")
+        harness.write_bytes((base + vars_text + "\n" + NAIVE_RESOLVE + "\n" + RESOLVE +
+                             '\nresolve_install_addresses\nprintf "%s %s %s\\n" "$NODE_IP_MODE" "$ORIGIN_ADDR" "$ORIGIN_IPV6"\n').encode())
+        return subprocess.run(["sh", str(harness)], encoding="utf-8", capture_output=True)
+    ipv4 = "80.80.80.10"
+    ipv6 = "2a01:4f9:6b:4a8f:2b::a"
+    dual = run_resolve("dual", detect4=ipv4, detect6=ipv6, route4=ipv4, route6=ipv6)
+    assert dual.returncode == 0 and dual.stdout.strip() == f"dual {ipv4} {ipv6}", dual.stderr
+    for route4 in ("", "100.64.0.20"):
+        v6_only = run_resolve("dual", detect4=route4, detect6=ipv6, route4=route4, route6=ipv6)
+        assert v6_only.returncode == 0 and v6_only.stdout.strip() == f"ipv6  {ipv6}", v6_only.stderr
+    stale = run_resolve("dual", v4=ipv4, detect6=ipv6, route6=ipv6)
+    assert stale.returncode == 0 and stale.stdout.split()[0] == "ipv6", stale.stderr
+    # NAT VPS: public IPv4 is the ingress mapping; private route source is the
+    # native IPv4 egress interface. Both are required before dual-stack is kept.
+    nat_dual = run_resolve("dual", v4=ipv4, detect6=ipv6, route4="10.0.0.20", route6=ipv6)
+    assert nat_dual.returncode == 0 and nat_dual.stdout.strip() == f"dual {ipv4} {ipv6}", nat_dual.stderr
+    v4_only = run_resolve("dual", detect4=ipv4, route4=ipv4)
+    assert v4_only.returncode == 0 and v4_only.stdout.strip() == f"ipv4 {ipv4}", v4_only.stderr
+    assert run_resolve("ipv4", v4=ipv4, route4="10.0.0.20", naive_only=True).returncode == 0
+    assert run_resolve("ipv6", v6=ipv6, route6=ipv6).returncode == 0
+    assert run_resolve("ipv4", v4=ipv4, detect6=ipv6, route6=ipv6).returncode != 0
+    assert run_resolve("ipv6", v4=ipv4, route4=ipv4).returncode != 0
+    assert run_resolve("ipv4", v4="proxy.example.test", route4=ipv4, naive_only=True).returncode != 0
+    assert run_resolve("dual", v4="proxy.example.test", v6=ipv6, route4=ipv4, route6=ipv6, naive_only=True).returncode == 0
+print("PASS: true dual stack, IPv6-only fallback, IPv4-only fallback, and public NAT mappings")
+
+if shutil.which("jq"):
+    with tempfile.TemporaryDirectory(prefix="jiedian-node-family-server-") as td:
+        root = Path(td)
+        root.chmod(0o755)
+        harness = root / "render.sh"
+        harness.write_text("""set -eu
+APP_DIR=.
+CONFIG_FILE=./config.json
+STATE_FILE=./manager.json
+SB_BIN=./test-core
+NODE_IP_MODE=$1
+NEED_ORIGIN=1
+ORIGIN_IPV6=2a01:4f9:6b:4a8f:2b::a
+ENABLE_ANYTLS=0 ENABLE_WS_TLS=0 ENABLE_VLESS_REALITY=0 ENABLE_NAIVE=0 ENABLE_ANYTLS_REALITY=0 ENABLE_SNELL_V6=0
+ENABLE_WS_ARGO=1 ENABLE_SS2022=1
+ANYTLS_PASSWORD= ANYTLS_PORT= WS_UUID= WS_PATH= WS_PORT= REALITY_SNI= REALITY_UUID= REALITY_PRIVATE= REALITY_SID= REALITY_PORT=
+NAIVE_PORT= NAIVE_USERNAME= NAIVE_PASSWORD= ANYREALITY_PORT= ANYREALITY_PASSWORD= ANYREALITY_PRIVATE= ANYREALITY_SID=
+SNELL_V6_PORT= SNELL_V6_PSK= SNELL_V6_MODE= TLS_DOMAIN= CERT_FILE= KEY_FILE=
+ARGO_PORT=12345 ARGO_UUID=test-id ARGO_PATH=/argo
+SS2022_PORT=12346 SS2022_METHOD=2022-blake3-aes-128-gcm SS2022_PASSWORD=test-secret
+ip() { printf 'local %s dev lo\\n' "$4"; }
+chown() { :; }
+ipv6_kernel_enabled() { :; }
+service_restart() { :; }
+save_state() { :; }
+msg() { :; }
+warn() { printf '%s\\n' "$*" >&2; }
+""" + extract("build_config") + "\nbuild_config\n", encoding="utf-8")
+        core = root / "test-core"
+        core.write_text("#!/bin/sh\nexec jq -e . \"$3\" >/dev/null\n", encoding="utf-8")
+        core.chmod(0o700)
+        for mode, listener, strategy, rejected in (
+            ("dual", "::", None, None),
+            ("ipv4", "0.0.0.0", "ipv4_only", "::/0"),
+            ("ipv6", "::", "ipv6_only", "0.0.0.0/0"),
+        ):
+            subprocess.run(["sh", str(harness), mode], cwd=root, check=True)
+            config = json.loads((root / "config.json").read_text())
+            assert {node["tag"]: node["listen"] for node in config["inbounds"]} == {
+                "vless-ws-argo-in": "127.0.0.1", "ss2022-in": listener,
+            }
+            assert config["route"]["default_domain_resolver"].get("strategy") == strategy
+            assert config["route"].get("rules") == ([{"ip_cidr": [rejected], "action": "reject"}] if rejected else None)
+    print("PASS: direct listeners, local Argo ingress, and family-aware outbound settings")
 
 def profile_functions(kind):
     if kind == "snell":

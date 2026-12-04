@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.16
+# PROJECT_VERSION=1.5.19
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -23,6 +23,11 @@
 # WEB_PORT_REUSE=1
 # WEB_CERT_ROLLBACK=1; WEB_SERVICE_MANAGER_DETECT=1; WEB_SECURE_TMPFILES=1
 # WEB_INSTALL_INTEGRITY=1; WEB_CRON_OWNERSHIP=1; WEB_ACME_CREDENTIAL_ROLLBACK=1; WEB_MANAGER_LOCK=1; WEB_OPENRC_RUNTIME_CHECK=1; WEB_ACME_BOOTSTRAP_FALLBACK=1; WEB_INSTALL_DIAGNOSTICS=1; WEB_NAT64_DIAGNOSTICS=1; WEB_HTTP01_521_DIAGNOSTICS=1
+# WEB_INSTALL_PROGRESS=1; report completed installation phases to the waiting launcher
+# WEB_ADDRESS_FAMILY_AUTO=1; distinguish IPv4/IPv6 ingress from native egress and NAT64 diagnostics
+# WEB_HTTP01_DUAL_LISTEN=1; bind ACME standalone validation on each locally reachable IP family
+# WEB_DEBIAN_APT_RECOVERY=1; retry retired Bullseye suites with isolated temporary APT indexes
+# WEB_WS_TLS_ARGO_CONNECTIVITY=1; family-safe WS listeners, Cloudflare HTTP/2 edge, handshake checks and diagnostics
 # Manager menu 18 / sb-manager add: additive installation of missing protocol nodes
 # Manager menu 19: remove one protocol; menu 20: protocol-scoped SNI/IP/Cloudflare/port/credential editor
 # Node labels accept Unicode (including Chinese); URI fragments are percent-encoded
@@ -50,7 +55,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='d277cfb51c6e0828e378319e17a6c93d9cf6769ec4629ffc457b8d4acfcdf511'
+SUBSCRIPTION_SHA256='c6fccfea6657c3496cfa5320559c5de3303cee41c08354faf54df22405d3e075'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_PROXY_PORT=40000
 MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
@@ -123,6 +128,13 @@ ACME_CRON_MATCH='/root/.acme.sh/acme.sh --cron --home /root/.acme.sh'
 msg() { printf '\n%s\n' "$*"; }
 err() { printf '\n[错误] %s\n' "$*" >&2; exit 1; }
 warn() { printf '[警告] %s\n' "$*" >&2; }
+install_progress() {
+    [ -n "${SB_INSTALL_PROGRESS_FILE:-}" ] || return 0
+    if printf '%s%% %s\n' "$1" "$2" > "$SB_INSTALL_PROGRESS_FILE.tmp"; then
+        mv -f "$SB_INSTALL_PROGRESS_FILE.tmp" "$SB_INSTALL_PROGRESS_FILE" || true
+    fi
+}
+
 run_with_timeout() {
     timeout_seconds=$1
     shift
@@ -1618,10 +1630,157 @@ debian_core_is_installed() {
         dpkg-query -W -f='${Status}' sing-box 2>/dev/null | grep -qx 'install ok installed'
 }
 
+apt_bullseye_missing_suite() {
+    awk -v suite="$1" '
+        /^Err:[0-9]+ / {
+            missing = (suite == "backports" && $2 ~ /^https?:\/\/(deb|ftp)\.debian\.org\/debian\/?$/ && $3 == "bullseye-backports" && $4 == "Release") ||
+                (suite == "security" && $2 ~ /^https?:\/\/(deb|security)\.debian\.org\/debian-security\/?$/ && $3 ~ /^bullseye-security(\/|$)/)
+            next
+        }
+        missing && /^[[:space:]]+404[[:space:]]/ { found = 1 }
+        { missing = 0 }
+        END { exit !found }
+    ' "$2"
+}
+
+apt_filter_bullseye_sources() {
+    awk -v format="${1##*.}" -v backports="$apt_skip_backports" -v security="$apt_skip_security" '
+        function omit(uri, suite) {
+            return (backports && suite == "bullseye-backports" && uri ~ /^https?:\/\/(deb|ftp)\.debian\.org\/debian\/?$/) ||
+                (security && suite == "bullseye-security" && uri ~ /^https?:\/\/(deb|security)\.debian\.org\/debian-security\/?$/)
+        }
+        BEGIN { if (format == "sources") RS = "" }
+        format != "sources" {
+            entry = $0
+            if (sub(/^[[:space:]]*deb(-src)?[[:space:]]+/, "", entry)) {
+                sub(/^\[[^]]*\][[:space:]]+/, "", entry)
+                split(entry, fields, /[[:space:]]+/)
+                if (omit(fields[1], fields[2])) next
+            }
+            print
+            next
+        }
+        {
+            # Deb822 expands URIs × Suites. Filter a failing pair without losing other pairs.
+            count = split($0, lines, "\n")
+            uris = suites = field = ""
+            for (i = 1; i <= count; i++) {
+                ids[i] = 0
+                line = lines[i]
+                if (line ~ /^#/) continue
+                name = tolower(line)
+                if (name ~ /^uris:/) field = "uris"
+                else if (name ~ /^suites:/) field = "suites"
+                else if (line !~ /^[[:space:]]/) field = ""
+                sub(/^[^[:space:]:]+:/, "", line)
+                if (field == "uris") uris = uris " " line
+                else if (field == "suites") suites = suites " " line
+                if (field != "") ids[i] = 1
+            }
+            sub(/^[[:space:]]+/, "", uris)
+            sub(/^[[:space:]]+/, "", suites)
+            uri_count = split(uris, uri_list, /[[:space:]]+/)
+            suite_count = split(suites, suite_list, /[[:space:]]+/)
+            changed = 0
+            for (i = 1; i <= uri_count; i++)
+                for (j = 1; j <= suite_count; j++)
+                    if (omit(uri_list[i], suite_list[j])) changed = 1
+            if (!changed) { print $0 "\n"; next }
+            for (i = 1; i <= uri_count; i++) {
+                kept = ""
+                for (j = 1; j <= suite_count; j++)
+                    if (suite_list[j] != "" && !omit(uri_list[i], suite_list[j])) kept = kept " " suite_list[j]
+                if (uri_list[i] == "" || kept == "") continue
+                print "URIs: " uri_list[i] "\nSuites:" kept
+                for (j = 1; j <= count; j++) if (!ids[j]) print lines[j]
+                print ""
+            }
+        }
+    ' "$1"
+}
+
+debian_install_packages() (
+    apt_refresh=0
+    if [ "${1:-}" = --refresh ]; then apt_refresh=1; shift; fi
+    export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+    if ! grep -Eq '^ID="?debian"?$' /etc/os-release ||
+       ! grep -Eq '^VERSION_CODENAME="?bullseye"?$' /etc/os-release; then
+        if [ "$apt_refresh" = 1 ]; then apt-get update || return "$?"; fi
+        apt-get install -y "$@"
+        return "$?"
+    fi
+
+    apt_work=$(mktemp -d /tmp/sb-manager-apt.XXXXXX) || return 1
+    trap 'rm -rf -- "$apt_work"' 0
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    (umask 077; : > "$apt_work/log" && : > "$apt_work/status") || return 1
+    apt_logged() {
+        # Keep logs visible while recording the real APT status for the retry decision.
+        : > "$apt_work/status"
+        (
+            apt_log_status=0
+            LC_ALL=C apt-get "$@" || apt_log_status=$?
+            printf '%s\n' "$apt_log_status" > "$apt_work/status"
+        ) 2>&1 | tee "$apt_work/log" || return 1
+        read -r apt_log_status < "$apt_work/status" || return 1
+        return "$apt_log_status"
+    }
+    if { [ "$apt_refresh" = 0 ] || apt_logged update; } && apt_logged install -y "$@"; then return 0; else apt_status=$?; fi
+    if [ "$apt_refresh" = 0 ] &&
+       grep -Eq '^E: (Unable to locate package |Package .+ has no installation candidate)' "$apt_work/log"; then
+        if apt_logged update && apt_logged install -y "$@"; then return 0; else apt_status=$?; fi
+    fi
+
+    apt_skip_backports=0
+    apt_skip_security=0
+    if apt_bullseye_missing_suite backports "$apt_work/log"; then
+        apt_skip_backports=1
+        warn 'Debian 11 的官方 bullseye-backports 已返回 404，本次安装将使用临时软件源配置跳过该套件。'
+    elif apt_bullseye_missing_suite security "$apt_work/log"; then
+        warn 'Debian 11 的官方 bullseye-security 返回 404，正在使用独立的索引目录重新获取软件包列表。'
+    else
+        return "$apt_status"
+    fi
+
+    # Do not edit the host repositories or write the recovery indices into the host APT cache.
+    chmod 0711 "$apt_work" || return 1
+    install -d -m 0755 "$apt_work/lists" || return 1
+    install -d -m 0700 "$apt_work/sources" || return 1
+    (umask 077; : > "$apt_work/sources.list") || return 1
+    apt_recovery() {
+        apt_logged -o "Dir::Etc::sourcelist=$apt_work/sources.list" \
+            -o "Dir::Etc::sourceparts=$apt_work/sources" -o "Dir::State::lists=$apt_work/lists" \
+            -o 'Dir::Cache::pkgcache=' -o 'Dir::Cache::srcpkgcache=' \
+            -o 'APT::Update::Error-Mode=any' -o 'Acquire::http::No-Cache=true' \
+            -o 'Acquire::https::No-Cache=true' "$@"
+    }
+    while :; do
+        : > "$apt_work/sources.list"
+        if [ -f /etc/apt/sources.list ]; then
+            apt_filter_bullseye_sources /etc/apt/sources.list > "$apt_work/sources.list" || return 1
+        fi
+        for apt_source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [ -f "$apt_source" ] || continue
+            apt_filter_bullseye_sources "$apt_source" > "$apt_work/sources/${apt_source##*/}" || return 1
+        done
+        if apt_recovery update && apt_recovery install -y "$@"; then return 0; else apt_status=$?; fi
+        if [ "$apt_skip_backports" = 0 ] && apt_bullseye_missing_suite backports "$apt_work/log"; then
+            apt_skip_backports=1
+            warn '已确认官方 bullseye-backports 返回 404，本次安装将跳过该套件。'
+        elif [ "$apt_skip_security" = 0 ] && apt_bullseye_missing_suite security "$apt_work/log"; then
+            apt_skip_security=1
+            warn '刷新索引后官方 bullseye-security 仍返回 404，本次安装将使用其余已配置的软件源。'
+        else
+            return "$apt_status"
+        fi
+    done
+)
+
 install_debian_core_package() {
     core_preinstalled=0
     if debian_core_is_installed; then core_preinstalled=1; fi
-    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y sing-box || return 1
+    debian_install_packages "$@" sing-box || return 1
     if [ "$core_preinstalled" = 0 ]; then mark_managed_core apt-core; fi
 }
 
@@ -1650,8 +1809,7 @@ APT_EOF
         [ -s /etc/apt/sources.list.d/sagernet.sources ] || return 1
         mark_managed_core apt-source || return 1
     fi
-    apt-get update || return 1
-    install_debian_core_package
+    install_debian_core_package --refresh
 }
 
 core_official_release() {
@@ -1881,8 +2039,7 @@ install_dependencies_and_core() {
     elif [ -f /etc/debian_version ]; then
         OS_FAMILY=debian
         msg '检测到 Debian，安装系统依赖……'
-        apt-get update
-        DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y ca-certificates curl jq openssl iproute2 procps tar gzip kmod
+        debian_install_packages --refresh ca-certificates curl jq openssl iproute2 procps tar gzip kmod || return "$?"
     else
         err '仅支持 Debian 和 Alpine Linux。'
     fi
@@ -1992,14 +2149,46 @@ EOF_SERVICE
     fi
 }
 
+tcp_listener_present() {
+    listener_port=$1
+    command -v ss >/dev/null 2>&1 || return 1
+    ss -H -lntp 2>/dev/null | awk -v suffix=":${listener_port}" '
+        $4 ~ (suffix "$") && index($0, "sing-box") > 0 { found=1 }
+        END { exit(found ? 0 : 1) }'
+}
+
+wait_for_singbox_tcp_listener() {
+    listener_port=$1
+    listener_label=$2
+    listener_wait=0
+    while [ "$listener_wait" -lt 15 ]; do
+        if tcp_listener_present "$listener_port"; then
+            msg "$listener_label TCP/$listener_port 监听正常。"
+            return 0
+        fi
+        listener_wait=$((listener_wait + 1))
+        sleep 1
+    done
+    warn "$listener_label TCP/$listener_port 未检测到 sing-box 监听；请执行 sb-manager ws-check 并查看 sing-box 日志。"
+    ss -H -lntp 2>/dev/null | grep -E ":${listener_port}([[:space:]]|$)" || true
+    return 1
+}
+
 service_restart() {
     if [ "$SERVICE_KIND" = systemd ]; then
         systemctl restart sing-box || return 1
     elif [ "$SERVICE_KIND" = openrc ]; then
         rc-service sing-box restart >/dev/null 2>&1 || rc-service sing-box start || return 1
     else err '服务管理器尚未初始化。'; fi
+
+    if [ "$ENABLE_WS_TLS" = 1 ] && ! wait_for_singbox_tcp_listener "$WS_PORT" 'VLESS WS TLS'; then
+        return 1
+    fi
+    if [ "$ENABLE_WS_ARGO" = 1 ] && ! wait_for_singbox_tcp_listener "$ARGO_PORT" 'Argo 本机 WebSocket'; then
+        return 1
+    fi
     if [ "$ENABLE_WS_ARGO" = 1 ] && [ "${argo_installing:-0}" = 1 ] && ! start_cloudflared_service; then
-        warn 'sing-box 已重启，但 Cloudflare Tunnel 重启失败。'
+        warn 'sing-box 本机 WebSocket 已启动，但 Cloudflare Tunnel 未能确认连接到 Cloudflare Edge。'
         return 1
     fi
 }
@@ -2084,7 +2273,7 @@ start_cron() {
             rc-service crond start >/dev/null 2>&1 || true
         fi
     else
-        DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-install-recommends cron
+        debian_install_packages --no-install-recommends cron || return "$?"
         if [ "$SERVICE_KIND" = systemd ]; then
             systemctl enable --now cron >/dev/null 2>&1 || warn 'cron 服务未能自动启动；请检查系统服务状态。'
         elif [ "$SERVICE_KIND" = openrc ]; then
@@ -2154,7 +2343,24 @@ acme_download_official_source() {
         fi
         warn '源码包结构不符合预期；尝试下一个来源。'
     done
-    return 1
+
+    # GitHub archive hosts may be unreachable on networks without IPv4.
+    acme_raw_source="$acme_bootstrap_tmp/acme.sh-raw"
+    acme_raw_url='https://raw.githubusercontent.com/acmesh-official/acme.sh/3.1.7'
+    msg '尝试通过 raw.githubusercontent.com 下载 acme.sh 和 Cloudflare DNS 插件……'
+    mkdir -p "$acme_raw_source/dnsapi" || return 1
+    for acme_source_file in acme.sh dnsapi/dns_cf.sh; do
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --connect-timeout 10 --max-time 45 \
+                "$acme_raw_url/$acme_source_file" -o "$acme_raw_source/$acme_source_file" || return 1
+        else
+            wget -q -T 45 -O "$acme_raw_source/$acme_source_file" "$acme_raw_url/$acme_source_file" || return 1
+        fi
+        [ -s "$acme_raw_source/$acme_source_file" ] && sh -n "$acme_raw_source/$acme_source_file" || return 1
+    done
+    chmod 0700 "$acme_raw_source/acme.sh" || return 1
+    ACME_SOURCE_DIR=$acme_raw_source
+    return 0
 }
 
 acme_install_from_system_package() {
@@ -2169,13 +2375,8 @@ acme_install_from_system_package() {
         fi
     elif [ "$OS_FAMILY" = debian ]; then
         command -v apt-get >/dev/null 2>&1 || return 1
-        command -v apt-cache >/dev/null 2>&1 || return 1
-        if ! apt-cache show acme.sh >/dev/null 2>&1; then
-            warn '当前 APT 软件源没有可用的 acme.sh 软件包。'
-            return 1
-        fi
         msg 'GitHub 源码不可用，尝试 Debian/Ubuntu 官方 APT 软件源安装 acme.sh……'
-        DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-install-recommends acme.sh || return 1
+        debian_install_packages --no-install-recommends acme.sh || return 1
     else
         return 1
     fi
@@ -2216,6 +2417,29 @@ install_acme() {
     fi
     [ -x /root/.acme.sh/acme.sh ] || err 'acme.sh 安装失败：目标程序不存在或不可执行。'
     start_cron
+}
+
+acme_supports_dual_listener() {
+    acme_candidate=$1
+    [ -r "$acme_candidate" ] || return 1
+    grep -Fq 'Le_Listen_V4' "$acme_candidate" &&
+        grep -Fq 'Le_Listen_V6' "$acme_candidate" &&
+        grep -Fq 'ipv6only=1' "$acme_candidate"
+}
+
+ensure_acme_dual_listener_support() {
+    acme_candidate=$1
+    acme_supports_dual_listener "$acme_candidate" && return 0
+    msg '当前 acme.sh 版本未确认支持 IPv4 / IPv6 双独立监听，尝试通过官方升级通道更新……'
+    if ! run_with_timeout 180 "$acme_candidate" --upgrade --auto-upgrade 0; then
+        warn 'acme.sh 官方升级失败；为避免双栈域名只监听一个地址族，HTTP-01 已停止。请检查 GitHub 出站连接，或选择 Cloudflare DNS-01。'
+        return 1
+    fi
+    if ! acme_supports_dual_listener "$acme_candidate"; then
+        warn '更新后的 acme.sh 仍未检测到双栈独立监听实现；请选择 Cloudflare DNS-01，避免 A / AAAA 验证不完整。'
+        return 1
+    fi
+    msg 'acme.sh 已更新并确认支持双栈 HTTP-01 监听。'
 }
 
 acme_conf_value() {
@@ -2394,7 +2618,7 @@ http01_failure_hint() {
     [ -r "$http01_log_file" ] || return 0
     if grep -Eiq 'Invalid status.*521|Invalid response.*: *521|HTTP[^0-9]*521' "$http01_log_file"; then
         warn '检测到 Cloudflare HTTP 521：Cloudflare 边缘节点无法连接到源站。'
-        warn '请检查 Cloudflare DNS 记录的 AAAA 是否指向当前 VPS IPv6，以及源站 TCP 80 是否监听并允许公网/Cloudflare 入站。'
+        warn '请检查 Cloudflare 中配置的源站 A/AAAA 是否指向当前 VPS，以及 TCP 80 是否允许 Cloudflare 入站。'
         warn '同时检查 VPS 防火墙、安全组和服务商 IPv6 入站规则；HTTP-01 只能使用公网 TCP 80。'
         warn 'NAT64 出站成功不代表公网 IPv4 入站可用，也不能修复 Cloudflare 521。'
         warn '可临时将该域名记录切换为 DNS only（灰云），让 AAAA 直接指向 VPS IPv6 后重试；也可改用 Cloudflare DNS-01。'
@@ -2430,7 +2654,7 @@ issue_http_cert() {
         if [ "$OS_FAMILY" = alpine ]; then
             apk add --no-cache socat || return 1
         else
-            DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-install-recommends socat || return 1
+            debian_install_packages --no-install-recommends socat || return 1
         fi
     fi
     install_acme '' || { warn 'acme.sh 安装或检查失败。'; return 1; }
@@ -2453,8 +2677,33 @@ issue_http_cert() {
         warn '无法创建 HTTP-01 诊断日志。'; return 1;
     }
     acme_issue_status_file="${acme_issue_log}.status"
+    set -- --issue --server letsencrypt --standalone -d "$domain" --keylength ec-256
+
+    # Detect the local listener families independently from advertised node IPs.
+    # A NAT VPS may have a private local IPv4 address which is still the correct
+    # socket to receive a provider's public IPv4 port mapping.
+    http01_local_ipv4=$(ip -o -4 addr show scope global 2>/dev/null || true)
+    http01_route_ipv6=$(native_route_source 6 2>/dev/null || true)
+    http01_local_ipv6=$(detect_origin_ip 6 "$http01_route_ipv6" 2>/dev/null || true)
+    if [ -n "$http01_local_ipv4" ]; then set -- "$@" --listen-v4; fi
+    if [ -n "$http01_local_ipv6" ]; then set -- "$@" --listen-v6; fi
+    if [ -n "$http01_local_ipv4" ] && [ -n "$http01_local_ipv6" ]; then
+        ensure_acme_dual_listener_support "$acme_bin" || {
+            warn "HTTP-01 双栈监听无法安全保证；诊断输出保留在：$acme_issue_log"
+            return 1
+        }
+        msg 'HTTP-01 将同时监听 IPv4 和 IPv6 TCP 80，以兼容域名的 A / AAAA 验证。'
+    elif [ -n "$http01_local_ipv6" ]; then
+        msg 'HTTP-01 将在 IPv6 TCP 80 上监听（纯 IPv6 / IPv6 入站）。'
+    elif [ -n "$http01_local_ipv4" ]; then
+        msg 'HTTP-01 将在 IPv4 TCP 80 上监听。'
+    else
+        warn '未检测到本机可用于 HTTP-01 的全局 IPv4 / IPv6 地址；请改用 Cloudflare DNS-01 或检查网络地址配置。'
+        warn "诊断输出保留在：$acme_issue_log"
+        return 1
+    fi
     if ! run_http01_issue_logged "$acme_issue_log" "$acme_issue_status_file" \
-        run_with_timeout 300 "$acme_bin" --issue --standalone -d "$domain" --keylength ec-256; then
+        run_with_timeout 300 "$acme_bin" "$@"; then
         warn '无法记录 HTTP-01 ACME 执行状态；请检查系统 tee、临时目录和权限。'
         rm -f "$acme_issue_status_file"
         warn "诊断输出保留在：$acme_issue_log"
@@ -2572,12 +2821,17 @@ install_acme_cert_pair() {
 
 install_manual_cert() {
     domain=$1
-    ask_value '请输入 fullchain.pem / 证书链文件路径' ''
-    src_cert=$REPLY
-    ask_value '请输入 privkey.pem / 私钥文件路径' ''
-    src_key=$REPLY
+    if [ "$#" -eq 3 ]; then
+        src_cert=$2
+        src_key=$3
+    else
+        ask_value '请输入 fullchain.pem / 证书链文件路径' ''
+        src_cert=$REPLY
+        ask_value '请输入 privkey.pem / 私钥文件路径' ''
+        src_key=$REPLY
+    fi
     manual_stage_dir=$(umask 077; mktemp -d "$CERT_DIR/.manual-cert-stage.XXXXXX") || err '无法创建证书暂存目录。'
-    if ! cp "$src_cert" "$manual_stage_dir/fullchain.pem" || ! cp "$src_key" "$manual_stage_dir/privkey.pem"; then
+    if ! cp -- "$src_cert" "$manual_stage_dir/fullchain.pem" || ! cp -- "$src_key" "$manual_stage_dir/privkey.pem"; then
         rm -rf "$manual_stage_dir"
         err '复制手动证书到暂存目录失败；现有证书未更改。'
     fi
@@ -2617,6 +2871,82 @@ cloudflared_supports_token_file() {
     }'
 }
 
+download_cloudflared_release() {
+    cf_release_asset=$1
+    cf_release_target=$2
+    cf_release=$(curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 60 \
+        https://api.github.com/repos/cloudflare/cloudflared/releases/latest) || return 1
+    cf_asset=$(printf '%s' "$cf_release" | jq -ce --arg asset "$cf_release_asset" '
+        [.assets[] | select(.name == $asset and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$")))] |
+        select(length == 1) | .[0]') || return 1
+    cf_url=$(printf '%s' "$cf_asset" | jq -r '.browser_download_url') || return 1
+    case "$cf_url" in
+        https://github.com/cloudflare/cloudflared/releases/download/*/"$cf_release_asset") ;;
+        *) return 1 ;;
+    esac
+    cf_digest=$(printf '%s' "$cf_asset" | jq -r '.digest | sub("^sha256:"; "")') || return 1
+    curl -fL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 180 \
+        "$cf_url" -o "$cf_release_target" || return 1
+    printf '%s  %s\n' "$cf_digest" "$cf_release_target" | sha256sum -c - >/dev/null || return 2
+}
+
+download_cloudflared_package() (
+    cf_package_arch=$1
+    cf_package_target=$2
+    if [ "$OS_FAMILY" = alpine ] && { ! command -v gpgv >/dev/null || ! command -v dpkg-deb >/dev/null; }; then
+        apk add --no-cache gpgv dpkg || return 1
+    fi
+    command -v gpgv >/dev/null && command -v dpkg-deb >/dev/null || return 1
+    cf_work=$(mktemp -d) || return 1
+    trap 'rm -rf "$cf_work"' EXIT
+    trap 'exit 1' HUP INT TERM
+    cf_pkg_repo='https://pkg.cloudflare.com/cloudflared'
+    cf_pkg_index="main/binary-$cf_package_arch/Packages.gz"
+    cf_package_fetch() {
+        curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 180 "$1" -o "$2"
+    }
+
+    cf_package_fetch 'https://pkg.cloudflare.com/cloudflare-main.gpg' "$cf_work/cloudflare.gpg" &&
+        cf_package_fetch "$cf_pkg_repo/dists/any/InRelease" "$cf_work/InRelease" &&
+        gpgv --keyring "$cf_work/cloudflare.gpg" --output "$cf_work/Release" "$cf_work/InRelease" || return 1
+    cf_index_hash=$(awk -v path="$cf_pkg_index" '
+        $0 == "SHA256:" { sha256 = 1; next }
+        /^[^[:space:]]/ { sha256 = 0 }
+        sha256 && $3 == path { print $1; exit }
+    ' "$cf_work/Release")
+    [ "${#cf_index_hash}" -eq 64 ] || return 1
+    cf_package_fetch "$cf_pkg_repo/dists/any/$cf_pkg_index" "$cf_work/Packages.gz" &&
+        printf '%s  %s\n' "$cf_index_hash" "$cf_work/Packages.gz" | sha256sum -c - >/dev/null || return 1
+    gzip -dc "$cf_work/Packages.gz" > "$cf_work/Packages" || return 1
+    cf_package_info=$(awk -v arch="$cf_package_arch" '
+        BEGIN { RS = ""; FS = "\n" }
+        {
+            name = architecture = file = sha256 = ""
+            for (i = 1; i <= NF; i++) {
+                if ($i ~ /^Package: /) name = substr($i, 10)
+                if ($i ~ /^Architecture: /) architecture = substr($i, 15)
+                if ($i ~ /^Filename: /) file = substr($i, 11)
+                if ($i ~ /^SHA256: /) sha256 = substr($i, 9)
+            }
+            if (name == "cloudflared" && architecture == arch && file != "" && length(sha256) == 64) {
+                print sha256 " " file
+                exit
+            }
+        }
+    ' "$cf_work/Packages")
+    cf_deb_path=${cf_package_info#* }
+    case "$cf_deb_path" in
+        *..*|*[!A-Za-z0-9./_+~-]*) return 1 ;;
+        pool/*/*.deb) ;;
+        *) return 1 ;;
+    esac
+    cf_package_fetch "$cf_pkg_repo/$cf_deb_path" "$cf_work/cloudflared.deb" &&
+        printf '%s  %s\n' "${cf_package_info%% *}" "$cf_work/cloudflared.deb" | sha256sum -c - >/dev/null &&
+        dpkg-deb -x "$cf_work/cloudflared.deb" "$cf_work/extracted" &&
+        [ -f "$cf_work/extracted/usr/bin/cloudflared" ] &&
+        cp "$cf_work/extracted/usr/bin/cloudflared" "$cf_package_target"
+)
+
 install_cloudflared() {
     if [ -x "$CLOUDFLARED_BIN" ] && cloudflared_supports_token_file "$CLOUDFLARED_BIN"; then
         return 0
@@ -2630,32 +2960,23 @@ install_cloudflared() {
 
     arch=$(uname -m)
     case "$arch" in
-        x86_64|amd64) asset=cloudflared-linux-amd64 ;;
-        aarch64|arm64) asset=cloudflared-linux-arm64 ;;
-        armv7l|armv6l) asset=cloudflared-linux-arm ;;
+        x86_64|amd64) cf_arch=amd64 ;;
+        aarch64|arm64) cf_arch=arm64 ;;
+        armv7l|armv6l) cf_arch=arm ;;
         *) err "暂不支持自动安装 cloudflared 的 CPU 架构：$arch" ;;
     esac
     if [ "$OS_FAMILY" = alpine ]; then apk add --no-cache gcompat >/dev/null 2>&1 || true; fi
-    cf_release=$(curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 60 \
-        https://api.github.com/repos/cloudflare/cloudflared/releases/latest) || err '无法读取 cloudflared 官方发布信息。'
-    cf_asset=$(printf '%s' "$cf_release" | jq -ce --arg asset "$asset" '
-        [.assets[] | select(.name == $asset and (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$")))] |
-        select(length == 1) | .[0]') || err '官方 cloudflared 发布缺少此架构的 SHA-256。'
-    cf_url=$(printf '%s' "$cf_asset" | jq -r '.browser_download_url')
-    case "$cf_url" in
-        https://github.com/cloudflare/cloudflared/releases/download/*/"$asset") ;;
-        *) err 'cloudflared 发布文件不在 Cloudflare 官方下载路径中。' ;;
-    esac
-    cf_digest=$(printf '%s' "$cf_asset" | jq -r '.digest | sub("^sha256:"; "")')
     install -d -m 0755 "${CLOUDFLARED_BIN%/*}"
     tmp_cf=$(mktemp "${CLOUDFLARED_BIN%/*}/.cloudflared.XXXXXX")
-    if ! curl -fL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 180 "$cf_url" -o "$tmp_cf"; then
-        rm -f "$tmp_cf"
-        err '下载 cloudflared 官方发布版失败；请检查 VPS 出站网络后重试。'
-    fi
-    if ! printf '%s  %s\n' "$cf_digest" "$tmp_cf" | sha256sum -c - >/dev/null; then
-        rm -f "$tmp_cf"
-        err 'cloudflared 发布文件的 SHA-256 校验失败。'
+    cf_status=0
+    download_cloudflared_release "cloudflared-linux-$cf_arch" "$tmp_cf" || cf_status=$?
+    if [ "$cf_status" -eq 2 ]; then
+        rm -f "$tmp_cf"; err 'cloudflared 发布文件的 SHA-256 校验失败。'
+    elif [ "$cf_status" -ne 0 ]; then
+        msg 'GitHub 发布不可用，尝试 Cloudflare 官方签名软件源……'
+        download_cloudflared_package "$cf_arch" "$tmp_cf" || {
+            rm -f "$tmp_cf"; err '无法下载并校验 cloudflared。请检查 VPS 到 pkg.cloudflare.com 的出站网络。'
+        }
     fi
     chmod 0755 "$tmp_cf"
     if ! cloudflared_supports_token_file "$tmp_cf"; then
@@ -2676,19 +2997,38 @@ set -eu
 umask 077
 port=\$(jq -er '.inbounds[] | select(.tag == "vless-ws-argo-in" and .listen == "127.0.0.1") | .listen_port | select(type == "number" and . >= 1024 and . <= 65535 and floor == .)' '$CONFIG_FILE')
 case "\$port" in ''|*[!0-9]*) exit 1 ;; esac
+edge_ip_version=auto
+if ! ip -4 route get 1.1.1.1 >/dev/null 2>&1; then
+    ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1 || { echo 'VPS 没有可用的 IPv4 / IPv6 出站路由。' >&2; exit 1; }
+    edge_ip_version=6
+elif ! ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1; then
+    edge_ip_version=4
+fi
 cd '$CLOUDFLARED_RUNTIME'
-exec > quick.log 2>&1
 printf '%s\n' "\$\$" > quick.pid
-exec '$CLOUDFLARED_BIN' tunnel --no-autoupdate --loglevel info --url "http://127.0.0.1:\$port"
+exec > quick.log 2>&1
+exec '$CLOUDFLARED_BIN' tunnel --edge-ip-version "\$edge_ip_version" --protocol http2 --no-autoupdate --loglevel info --url "http://127.0.0.1:\$port"
 EOF_RUN
     else
         [ -s "$ARGO_TOKEN_FILE" ] || err "Cloudflare Tunnel Token 文件不存在：$ARGO_TOKEN_FILE"
         cat > "$CLOUDFLARED_RUN" <<EOF_RUN
 #!/bin/sh
 set -eu
+umask 077
 TOKEN_FILE='$ARGO_TOKEN_FILE'
 [ -s "\$TOKEN_FILE" ] || { echo 'Cloudflare Tunnel Token 文件不存在。' >&2; exit 1; }
-exec '$CLOUDFLARED_BIN' tunnel --no-autoupdate run --token-file "\$TOKEN_FILE"
+edge_ip_version=auto
+if ! ip -4 route get 1.1.1.1 >/dev/null 2>&1; then
+    ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1 || { echo 'VPS 没有可用的 IPv4 / IPv6 出站路由。' >&2; exit 1; }
+    edge_ip_version=6
+elif ! ip -6 route get 2606:4700:4700::1111 >/dev/null 2>&1; then
+    edge_ip_version=4
+fi
+cd '$CLOUDFLARED_RUNTIME'
+printf '%s\n' "\$\$" > fixed.pid
+: > fixed.log
+exec >> fixed.log 2>&1
+exec '$CLOUDFLARED_BIN' tunnel --edge-ip-version "\$edge_ip_version" --protocol http2 --no-autoupdate --loglevel info run --token-file "\$TOKEN_FILE"
 EOF_RUN
     fi
     chown root:sing-box "$CLOUDFLARED_RUN"
@@ -2708,6 +3048,7 @@ Group=sing-box
 ExecStart=$CLOUDFLARED_RUN
 RuntimeDirectory=$CLOUDFLARED_SERVICE
 RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
@@ -2765,20 +3106,133 @@ argo_quick_hostname() {
 
 start_cloudflared_service() {
     [ "$ARGO_MODE" = quick ] || [ -s "$ARGO_TOKEN_FILE" ] || return 1
-    if [ "$ARGO_MODE" != quick ] || ! argo_quick_hostname >/dev/null; then
-        if [ "$SERVICE_KIND" = systemd ]; then
-            systemctl restart "$CLOUDFLARED_SERVICE" || return 1
-        elif [ "$SERVICE_KIND" = openrc ]; then
-            rc-service "$CLOUDFLARED_SERVICE" restart >/dev/null 2>&1 || rc-service "$CLOUDFLARED_SERVICE" start || return 1
-        else return 1; fi
+    if [ "$SERVICE_KIND" = systemd ]; then
+        systemctl restart "$CLOUDFLARED_SERVICE" || return 1
+    elif [ "$SERVICE_KIND" = openrc ]; then
+        rc-service "$CLOUDFLARED_SERVICE" restart >/dev/null 2>&1 || rc-service "$CLOUDFLARED_SERVICE" start || return 1
+    else return 1; fi
+
+    tunnel_wait=0
+    if [ "$ARGO_MODE" = quick ]; then
+        until argo_quick_hostname >/dev/null; do
+            [ "$tunnel_wait" -lt 60 ] || {
+                warn "临时 Tunnel 60 秒内未完成注册，请检查 $CLOUDFLARED_RUNTIME/quick.log、VPS 出站网络和 TCP 7844。"
+                tail -n 40 "$CLOUDFLARED_RUNTIME/quick.log" 2>/dev/null || true
+                return 1
+            }
+            sleep 1
+            tunnel_wait=$((tunnel_wait + 1))
+        done
+        msg "Cloudflare Quick Tunnel 已注册：$(argo_quick_hostname)"
+        return 0
     fi
-    [ "$ARGO_MODE" = quick ] || return 0
-    quick_wait=0
-    until argo_quick_hostname >/dev/null; do
-        [ "$quick_wait" -lt 45 ] || { warn "临时 Tunnel 未注册，请查看 $CLOUDFLARED_RUNTIME/quick.log。"; return 1; }
+
+    until grep -Fq 'Registered tunnel connection' "$CLOUDFLARED_RUNTIME/fixed.log" 2>/dev/null; do
+        [ "$tunnel_wait" -lt 60 ] || {
+            warn "固定 Tunnel 60 秒内未确认注册，请检查 $CLOUDFLARED_RUNTIME/fixed.log、Token、Cloudflare Tunnel 状态及 Public Hostname 路由。"
+            tail -n 40 "$CLOUDFLARED_RUNTIME/fixed.log" 2>/dev/null || true
+            return 1
+        }
         sleep 1
-        quick_wait=$((quick_wait + 1))
+        tunnel_wait=$((tunnel_wait + 1))
     done
+    msg 'Cloudflare 固定 Tunnel 已确认注册。请确认 Public Hostname 的 Service 指向 http://127.0.0.1:本机Argo端口。'
+}
+
+ws_diagnose() {
+    need_root
+    [ -s "$STATE_FILE" ] || err '找不到 manager.json；请先完成节点安装。'
+    manager_state_is_valid || err 'manager.json 无效；为保护节点凭据，停止诊断。'
+    load_state
+    derive_runtime_needs
+    detect_service_manager || err '未检测到正在运行的 systemd 或 OpenRC。'
+    SB_BIN=$(resolve_sing_box_binary 2>/dev/null || printf /usr/bin/sing-box)
+
+    msg '========== VLESS WS TLS / Argo 只读诊断 =========='
+    msg "节点模式：$(node_ip_mode_label)"
+    msg "TLS 域名：${TLS_DOMAIN:-未配置}；WS Host：${WS_HOST:-未配置}"
+    msg "原生 IPv4 路由源：$(native_route_source 4 2>/dev/null || printf 不可用)"
+    msg "原生 IPv6 路由源：$(native_route_source 6 2>/dev/null || printf 不可用)"
+    if "$SB_BIN" check -c "$CONFIG_FILE" >/dev/null 2>&1; then
+        msg 'sing-box 配置校验：通过'
+    else
+        warn 'sing-box 配置校验失败；执行 sing-box check -c /etc/sing-box/config.json 查看详细错误。'
+    fi
+
+    if [ "$ENABLE_WS_TLS" = 1 ]; then
+        msg '---------- VLESS WS TLS 直连 ----------'
+        msg "端口：$WS_PORT；监听：$(jq -r '.inbounds[] | select(.tag == "vless-ws-tls-in" or (.tag | startswith("vless-ws-tls-in-"))) | [.tag,.listen,(.listen_port|tostring)] | @tsv' "$CONFIG_FILE" 2>/dev/null | tr '\n' ';' || true)"
+        if check_cert_pair "$CERT_FILE" "$KEY_FILE" "$TLS_DOMAIN" >/dev/null 2>&1; then
+            msg 'TLS 证书、域名和私钥匹配：通过'
+        else
+            warn 'TLS 证书检查失败：请检查证书 SAN、有效期、私钥匹配和 sing-box 用户读取权限。'
+        fi
+        if tcp_listener_present "$WS_PORT"; then msg "sing-box TCP/$WS_PORT 监听：通过"; else warn "sing-box 未监听 TCP/$WS_PORT。"; fi
+        case "${NODE_IP_MODE:-dual}" in ipv4) ws_probe_target='127.0.0.1' ;; *) ws_probe_target='[::1]' ;; esac
+        ws_probe_response=$(printf 'GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n' "$WS_PATH" "$WS_HOST" | timeout 8 openssl s_client -quiet -connect "$ws_probe_target:$WS_PORT" -servername "$TLS_DOMAIN" -alpn http/1.1 2>/dev/null | sed -n '1p' || true)
+        case "$ws_probe_response" in
+            'HTTP/1.1 101'*|'HTTP/1.0 101'*) msg "本机 TLS + WebSocket Upgrade：通过（$ws_probe_response）" ;;
+            *) warn "本机 TLS + WebSocket Upgrade 未返回 101（${ws_probe_response:-无响应}）；检查证书、path、监听和服务日志。" ;;
+        esac
+        ws_domain_answers=$(getent ahosts "$TLS_DOMAIN" 2>/dev/null | awk '!seen[$1]++ {printf "%s ",$1}' || true)
+        msg "TLS 域名 DNS 结果：${ws_domain_answers:-无法解析}"
+    else
+        msg 'VLESS WS TLS：未安装'
+    fi
+
+    if [ "$ENABLE_WS_ARGO" = 1 ]; then
+        msg '---------- VLESS WS TLS Argo ----------'
+        msg "模式：$ARGO_MODE；本机入口：127.0.0.1:$ARGO_PORT；WS Path：$ARGO_PATH"
+        if tcp_listener_present "$ARGO_PORT"; then msg "sing-box 本机 TCP/$ARGO_PORT 监听：通过"; else warn "sing-box 未监听本机 TCP/$ARGO_PORT。"; fi
+        argo_local_response=$(curl --noproxy '*' --http1.1 -sS -D - -o /dev/null --connect-timeout 3 --max-time 8 \
+            -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+            -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Version: 13' \
+            "http://127.0.0.1:$ARGO_PORT$ARGO_PATH" 2>/dev/null | sed -n '1p' || true)
+        case "$argo_local_response" in
+            'HTTP/1.1 101'*|'HTTP/1.0 101'*) msg "Argo 本机 WebSocket Upgrade：通过（$argo_local_response）" ;;
+            *) warn "Argo 本机 WebSocket Upgrade 未返回 101（${argo_local_response:-无响应}）；先修复 sing-box 本机入口。" ;;
+        esac
+        if [ "$SERVICE_KIND" = systemd ]; then
+            systemctl is-active --quiet "$CLOUDFLARED_SERVICE" && msg 'cloudflared 服务：active' || warn 'cloudflared 服务不是 active。'
+        else
+            rc-service "$CLOUDFLARED_SERVICE" status >/dev/null 2>&1 && msg 'cloudflared 服务：active' || warn 'cloudflared 服务不是 active。'
+        fi
+        if [ "$ARGO_MODE" = quick ]; then
+            argo_diag_host=$(argo_quick_hostname 2>/dev/null || true)
+            msg "Quick Tunnel 域名：${argo_diag_host:-尚未注册}"
+            argo_diag_log="$CLOUDFLARED_RUNTIME/quick.log"
+        else
+            msg "固定 Tunnel 域名：$ARGO_HOST；客户端连接地址：${ARGO_SERVER:-$ARGO_HOST}"
+            argo_diag_log="$CLOUDFLARED_RUNTIME/fixed.log"
+        fi
+        if grep -Fq 'Registered tunnel connection' "$argo_diag_log" 2>/dev/null; then
+            msg 'Cloudflare Edge Connector 注册：通过'
+        else
+            warn "未在 cloudflared 日志中发现 Registered tunnel connection：$argo_diag_log"
+        fi
+        msg '固定 Tunnel 必须在 Cloudflare Zero Trust 中把 Public Hostname 的 Service 设置为 http://127.0.0.1:本机Argo端口，并启用 WebSockets。'
+        tail -n 12 "$argo_diag_log" 2>/dev/null || true
+    else
+        msg 'VLESS WS TLS Argo：未安装'
+    fi
+
+    if curl -4 --noproxy '*' -fsS --connect-timeout 3 --max-time 6 https://www.cloudflare.com/cdn-cgi/trace >/dev/null 2>&1; then
+        msg 'VPS IPv4 出站：可用'
+    else
+        warn 'VPS 原生 IPv4 出站：不可用'
+    fi
+    if curl -6 --noproxy '*' -fsS --connect-timeout 3 --max-time 6 https://www.cloudflare.com/cdn-cgi/trace >/dev/null 2>&1; then
+        msg 'VPS IPv6 出站：可用'
+    else
+        warn 'VPS 原生 IPv6 出站：不可用'
+    fi
+    nat64_diag=$(detect_nat64_public_ipv4 2>/dev/null || true)
+    if valid_ipv4_address "$nat64_diag"; then
+        msg "NAT64 IPv4 出站：可用（$nat64_diag）；该地址不是公网 IPv4 入站地址。"
+    elif [ "${NODE_IP_MODE:-dual}" = ipv6 ]; then
+        warn '当前为 IPv6-only，且未检测到 NAT64；IPv4-only 目标网站需要启用 WARP IPv4 出站或向服务商增加原生 IPv4。'
+    fi
+    msg '诊断只读取配置、服务和网络状态；没有修改节点、证书、防火墙或默认路由。'
 }
 
 cloudflared_status() {
@@ -2988,10 +3442,31 @@ build_config() {
         }
     fi
     tmp=$(umask 077; mktemp "$CONFIG_FILE.tmp.XXXXXX") || { warn '无法创建安全的配置临时文件。'; return 1; }
-    if ipv6_kernel_enabled; then listen_addr="::"; else listen_addr="0.0.0.0"; fi
+    dual_v6only=0
+    case "$NODE_IP_MODE" in
+        ipv4) listen_addr="0.0.0.0"; direct_strategy=ipv4_only; rejected_cidr="::/0" ;;
+        ipv6)
+            # Bind the IPv6 wildcard, not one selected source address. This
+            # survives address changes and listens on every assigned global v6.
+            listen_addr="::"
+            direct_strategy=ipv6_only; rejected_cidr="0.0.0.0/0"
+            ;;
+        *)
+            if ipv6_kernel_enabled; then
+                listen_addr="::"
+                bind_v6only_value=$(cat /proc/sys/net/ipv6/bindv6only 2>/dev/null || printf 0)
+                [ "$bind_v6only_value" = 1 ] && dual_v6only=1
+            else
+                listen_addr="0.0.0.0"
+            fi
+            direct_strategy=""; rejected_cidr=""
+            ;;
+    esac
 
     jq -n \
       --arg listen_addr "$listen_addr" \
+      --arg direct_strategy "$direct_strategy" \
+      --arg rejected_cidr "$rejected_cidr" \
       --arg ss2022_port "$SS2022_PORT" \
       --arg ss2022_method "$SS2022_METHOD" \
       --arg ss2022_password "$SS2022_PASSWORD" \
@@ -3029,7 +3504,7 @@ build_config() {
       --argjson enable_vless_reality "$([ "$ENABLE_VLESS_REALITY" = 1 ] && printf true || printf false)" \
       --argjson enable_naive "$([ "$ENABLE_NAIVE" = 1 ] && printf true || printf false)" \
       --argjson enable_anytls_reality "$([ "$ENABLE_ANYTLS_REALITY" = 1 ] && printf true || printf false)" \
-      '{log:{level:"info",timestamp:true},inbounds:[
+      '{log:{level:"info",timestamp:true},dns:{servers:[{type:"local",tag:"system-dns"}],final:"system-dns"},inbounds:[
         (if $enable_anytls then {type:"anytls",tag:"anytls-in",listen:$listen_addr,listen_port:($anytls_port|tonumber),users:[{name:"primary",password:$anytls_password}],tls:{enabled:true,server_name:$tls_domain,certificate_path:$cert_file,key_path:$key_file}} else empty end),
         (if $enable_ws_tls then {type:"vless",tag:"vless-ws-tls-in",listen:$listen_addr,listen_port:($ws_port|tonumber),users:[{uuid:$ws_uuid}],tls:{enabled:true,server_name:$tls_domain,certificate_path:$cert_file,key_path:$key_file},transport:{type:"ws",path:$ws_path}} else empty end),
         (if $enable_ss2022 then {type:"shadowsocks",tag:"ss2022-in",listen:$listen_addr,listen_port:($ss2022_port|tonumber),method:$ss2022_method,password:$ss2022_password} else empty end),
@@ -3038,11 +3513,35 @@ build_config() {
         (if $enable_vless_reality then {type:"vless",tag:"vless-reality-in",listen:$listen_addr,listen_port:($reality_port|tonumber),users:[{uuid:$reality_uuid,flow:"xtls-rprx-vision"}],tls:{enabled:true,server_name:$reality_sni,reality:{enabled:true,handshake:{server:$reality_sni,server_port:443},private_key:$reality_private,short_id:[$reality_sid]}}} else empty end),
         (if $enable_naive then {type:"naive",tag:"naive-in",network:"tcp",listen:$listen_addr,listen_port:($naive_port|tonumber),users:[{username:$naive_username,password:$naive_password}],tls:{enabled:true,server_name:$tls_domain,alpn:["h2"],certificate_path:$cert_file,key_path:$key_file}} else empty end),
         (if $enable_anytls_reality then {type:"anytls",tag:"anytls-reality-in",listen:$listen_addr,listen_port:($anyreality_port|tonumber),users:[{name:"primary",password:$anyreality_password}],tls:{enabled:true,server_name:$reality_sni,reality:{enabled:true,handshake:{server:$reality_sni,server_port:443},private_key:$anyreality_private,short_id:[$anyreality_sid]}}} else empty end)
-      ],outbounds:[{type:"direct",tag:"direct"}]}' > "$tmp" || {
+      ],outbounds:[{type:"direct",tag:"direct"}],route:{
+          default_domain_resolver:({server:"system-dns"} + (if $direct_strategy != "" then {strategy:$direct_strategy} else {} end)),
+          final:"direct"
+      }} | if $rejected_cidr != "" then .route.rules = [{ip_cidr:[$rejected_cidr],action:"reject"}] else . end' > "$tmp" || {
         rm -f "$tmp"
         warn '无法生成 sing-box 配置；原配置未更改。'
         return 1
     }
+    # Linux may set net.ipv6.bindv6only=1, in which case a single :: socket
+    # cannot accept IPv4-mapped connections. Duplicate each public inbound on
+    # 0.0.0.0 and :: using the same port; loopback Argo stays unchanged.
+    if [ "$dual_v6only" = 1 ]; then
+        if ! jq '
+          .inbounds = [
+            .inbounds[] as $inbound
+            | if $inbound.listen == "::" then
+                ($inbound | .tag = (.tag + "-ipv4") | .listen = "0.0.0.0"),
+                ($inbound | .tag = (.tag + "-ipv6"))
+              else $inbound end
+          ]
+        ' "$tmp" > "$tmp.dual"; then
+            rm -f "$tmp" "$tmp.dual"
+            warn '无法生成 dual-stack IPv4 / IPv6 独立监听配置。'
+            return 1
+        fi
+        mv -f "$tmp.dual" "$tmp" || { rm -f "$tmp" "$tmp.dual"; return 1; }
+        msg '检测到 net.ipv6.bindv6only=1：已为公网协议分别生成 IPv4 与 IPv6 监听，Argo 回环监听保持不变。'
+    fi
+
     # Optional Cloudflare WARP local-proxy routing.
     # Keep the VPS default route untouched: only TCP connections matching
     # explicitly configured domains may use the local SOCKS5 proxy.
@@ -3066,7 +3565,7 @@ build_config() {
                       ])
                     | .route = (.route // {})
                     | .route.final = (if ((.route.final // "") == "") then "direct" else .route.final end)
-                    | .route.rules = ((.route.rules // []) | map(select(.outbound != "warp-proxy" and .action != "sniff")) + [
+                    | .route.rules = ([
                         # Domain metadata must be populated before suffix routing.
                         # Without sniff, clients that connect to a resolved IP can
                         # bypass the configured domain rules.
@@ -3078,7 +3577,7 @@ build_config() {
                           action:"route",
                           outbound:"warp-proxy"
                         }
-                      ])
+                      ] + ((.route.rules // []) | map(select(.outbound != "warp-proxy" and .action != "sniff"))))
                 ' "$tmp" > "$tmp.warp"; then
                     rm -f "$tmp" "$tmp.warp"
                     warn '无法生成安全的 WARP 分流配置；原配置未更改。'
@@ -3299,6 +3798,8 @@ write_naive_client_profile() {
 }
 
 write_naive_client_json() {
+    # Re-create the additional profiles only when a second origin family is usable.
+    rm -f "$APP_DIR/naive-client-ipv6.json" "$APP_DIR/naive-client-ipv6-uot.json"
     if [ "$ENABLE_NAIVE" != 1 ]; then
         rm -f "$APP_DIR/naive-client.json" "$APP_DIR/naive-client-uot.json"
         return 0
@@ -3314,6 +3815,13 @@ write_naive_client_json() {
        ! write_naive_client_profile "$APP_DIR/naive-client-uot.json" true "$NAIVE_CLIENT_SERVER"; then
         rm -f "$APP_DIR/naive-client.json" "$APP_DIR/naive-client-uot.json"
         return 1
+    fi
+    if [ "$NODE_IP_MODE" = dual ] && [ "$ORIGIN_IPV6" != "$NAIVE_CLIENT_SERVER" ] && valid_ipv6_address "$ORIGIN_IPV6"; then
+        if ! write_naive_client_profile "$APP_DIR/naive-client-ipv6.json" false "$ORIGIN_IPV6" ||
+           ! write_naive_client_profile "$APP_DIR/naive-client-ipv6-uot.json" true "$ORIGIN_IPV6"; then
+            rm -f "$APP_DIR/naive-client-ipv6.json" "$APP_DIR/naive-client-ipv6-uot.json"
+            warn '无法生成 NaiveProxy IPv6 客户端配置。'
+        fi
     fi
 }
 
@@ -3435,6 +3943,22 @@ node_address_allowed() {
     esac
 }
 
+ws_direct_node_addresses() {
+    # Always emit a domain endpoint as well as native origin IPs. When the
+    # domain is orange-cloud proxied, Cloudflare supplies IPv4/IPv6 edge access
+    # even if the origin VPS itself is IPv6-only. DNS-only domains still obey
+    # their published A/AAAA records. Avoid duplicate links.
+    ws_seen='|'
+    for ws_candidate in "$WS_SERVER" "$TLS_DOMAIN" "$ORIGIN_ADDR" "$ORIGIN_IPV6"; do
+        [ -n "$ws_candidate" ] || continue
+        node_address_allowed "$ws_candidate" || continue
+        case "$ws_seen" in *"|$ws_candidate|"*) continue ;; esac
+        printf '%s\n' "$ws_candidate"
+        ws_seen="${ws_seen}${ws_candidate}|"
+    done
+    return 0
+}
+
 first_public_subscription_ip() {
     python3 -c '
 import ipaddress
@@ -3464,7 +3988,7 @@ issue_subscription_certificate() (
     fi
     if ! command -v socat >/dev/null 2>&1; then
         if [ "$OS_FAMILY" = alpine ]; then apk add --no-cache socat || return 1
-        else DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-install-recommends socat || return 1; fi
+        else debian_install_packages --no-install-recommends socat || return 1; fi
     fi
     install -d -m 0700 "$acme_config" "$cert_dir" || return 1
     case "$subscription_ip" in *:*) listen_option=--listen-v6 ;; *) listen_option=--listen-v4 ;; esac
@@ -3499,7 +4023,7 @@ issue_subscription_certificate() (
 setup_ip_subscriptions() (
     if ! command -v python3 >/dev/null 2>&1; then
         if [ "$OS_FAMILY" = alpine ]; then apk add --no-cache python3 || return 1
-        else DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-install-recommends python3 || return 1; fi
+        else debian_install_packages --no-install-recommends python3 || return 1; fi
     fi
     subscription_tmp=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/sb-subscription.XXXXXX") || return 1
     trap 'rm -f "$subscription_tmp/helper.py"; rmdir "$subscription_tmp"' 0
@@ -3540,15 +4064,16 @@ setup_ip_subscriptions() (
         subscription_ip=$(first_public_subscription_ip "$SB_SUBSCRIPTION_IP") || {
             warn 'SB_SUBSCRIPTION_IP 必须是公网 IPv4 或 IPv6。'; return 1;
         }
-    elif [ "${NODE_IP_MODE:-dual}" = ipv6 ]; then
-        subscription_ip=$(first_public_subscription_ip "${ORIGIN_IPV6:-}" ||
-            first_public_subscription_ip "$(detect_public_ip 6)") || {
-            warn '未找到可用于订阅的公网 IPv6，请设置 SB_SUBSCRIPTION_IP 后重试。'; return 1;
-        }
     else
-        subscription_ip=$(first_public_subscription_ip "${ORIGIN_ADDR:-}" "${ORIGIN_IPV6:-}" ||
-            first_public_subscription_ip "$(detect_public_ip 4)" ||
-            first_public_subscription_ip "$(detect_public_ip 6)") || {
+        subscription_ip=$(
+            if node_mode_allows_ipv4; then
+                first_public_subscription_ip "${ORIGIN_ADDR:-}" "$(detect_origin_ip 4 "$(native_route_source 4)")" && exit 0
+            fi
+            if node_mode_allows_ipv6; then
+                first_public_subscription_ip "${ORIGIN_IPV6:-}" "$(detect_origin_ip 6 "$(native_route_source 6)")" && exit 0
+            fi
+            exit 1
+        ) || {
             warn '未找到可用于订阅的公网 IP，请设置 SB_SUBSCRIPTION_IP 后重试。'; return 1;
         }
     fi
@@ -3674,6 +4199,8 @@ show_nodes() {
     if [ "$ENABLE_WS_ARGO" = 1 ] && [ "${ARGO_MODE:-fixed}" = quick ]; then
         argo_node_host=$(argo_quick_hostname) || argo_node_host=""
         argo_node_server=$argo_node_host
+    elif [ "$ENABLE_WS_ARGO" = 1 ] && ! node_address_allowed "$argo_node_server"; then
+        argo_node_server=$argo_node_host
     fi
     NAIVE_CLIENT_READY=0
     NAIVE_CLIENT_SERVER=""
@@ -3691,9 +4218,9 @@ show_nodes() {
     nodes_tmp=$(umask 077; mktemp "$APP_DIR/nodes.txt.tmp.XXXXXX") || { warn '无法创建安全的节点信息临时文件。'; return 1; }
     {
         printf 'sing-box 节点信息（仅显示已安装协议）\n节点前缀：%s\n节点 IP 类型：%s\n' "${NODE_PREFIX:-未设置}" "$(node_ip_mode_label)"
-        printf '说明：IP 类型仅筛选明确的 IPv4 / IPv6 地址；WS / Argo 域名节点仍由客户端 DNS 解析，Naive 客户端 JSON 使用明确配置的源站 IP 并保留 TLS SNI。\n\n'
+        printf 'WS / Argo 域名由客户端 DNS 解析。Naive 客户端 JSON 使用数值型源站 IP，并保留域名 TLS SNI。\n\n'
 
-        if [ -n "$ORIGIN_ADDR" ] && node_address_allowed "$ORIGIN_ADDR"; then
+        if [ -n "$ORIGIN_ADDR" ] && node_mode_allows_ipv4; then
             origin_uri=$(uri_host "$ORIGIN_ADDR")
             origin_family=IPv4
             valid_ipv4_address "$ORIGIN_ADDR" || origin_family=Domain
@@ -3715,11 +4242,13 @@ show_nodes() {
             fi
         fi
 
-        if [ "$ENABLE_WS_TLS" = 1 ] && node_address_allowed "$WS_SERVER"; then
-            ws_server_uri=$(uri_host "$WS_SERVER")
-            tag=$(node_tag_single vless+ws+tls "$WS_SERVER"); tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
-            WS_LINK="vless://${WS_UUID}@${ws_server_uri}:${WS_PORT}?encryption=none&security=tls&sni=${TLS_DOMAIN}&type=ws&host=${WS_HOST}&path=${WS_PATH_ENC}#${tag_uri}"
-            printf '[%s] VLESS + WebSocket + TLS（直连） | 端口：%s\n%s\n\n' "$tag" "$WS_PORT" "$WS_LINK"
+        if [ "$ENABLE_WS_TLS" = 1 ]; then
+            ws_direct_node_addresses | while IFS= read -r ws_node_server; do
+                ws_server_uri=$(uri_host "$ws_node_server")
+                tag=$(node_tag_single vless+ws+tls "$ws_node_server"); tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
+                WS_LINK="vless://${WS_UUID}@${ws_server_uri}:${WS_PORT}?encryption=none&security=tls&sni=${TLS_DOMAIN}&type=ws&host=${WS_HOST}&path=${WS_PATH_ENC}#${tag_uri}"
+                printf '[%s] VLESS + WebSocket + TLS（直连） | 端口：%s\n%s\n\n' "$tag" "$WS_PORT" "$WS_LINK"
+            done
         fi
         if [ "$ENABLE_WS_ARGO" = 1 ]; then
             if [ -z "$argo_node_host" ]; then
@@ -3786,6 +4315,9 @@ sb-manager nodes\n\n'
                     "$tag" "$NAIVE_CLIENT_SERVER" "$NAIVE_PORT" "$TLS_DOMAIN"
                 printf 'sing-box 客户端 JSON：%s/naive-client.json（TCP）\n' "$APP_DIR"
                 printf 'sing-box 客户端 JSON：%s/naive-client-uot.json（TCP + UDP-over-TCP v2）\n' "$APP_DIR"
+                if [ -f "$APP_DIR/naive-client-ipv6.json" ]; then
+                    printf 'IPv6 源站：[%s]\nIPv6 客户端 JSON：%s/naive-client-ipv6.json（TCP）、%s/naive-client-ipv6-uot.json（TCP + UDP-over-TCP v2）\n' "$ORIGIN_IPV6" "$APP_DIR" "$APP_DIR"
+                fi
                 printf '说明：连接使用源站 IP，TLS SNI / 证书验证使用域名；请导入 JSON，不要使用域名 naive+https 分享链接。\n\n'
             else
                 printf '[NaiveProxy] 未生成客户端配置：请设置实际源站 IPv4 / IPv6；不会回退到 TLS 域名或 Cloudflare 边缘 IP。\n\n'
@@ -3810,7 +4342,7 @@ sb-manager nodes\n\n'
     if [ "$ENABLE_NAIVE" = 1 ] && [ "$NAIVE_CLIENT_READY" = 1 ]; then
         printf 'NaiveProxy sing-box TCP 客户端配置：%s/naive-client.json\n' "$APP_DIR"
         printf 'NaiveProxy sing-box TCP + UDP-over-TCP 客户端配置：%s/naive-client-uot.json\n' "$APP_DIR"
-        printf '注意：这两个 JSON 都含 Naive 用户名和密码，请仅通过安全方式传到自己的客户端。\n'
+        printf '注意：Naive JSON 含用户名和密码，请通过安全方式传到自己的客户端。\n'
     elif [ "$ENABLE_NAIVE" = 1 ]; then
         warn 'NaiveProxy 客户端 JSON 未生成；请设置真实源站 IP 后重新生成节点信息。'
     fi
@@ -4481,9 +5013,37 @@ resolve_install_domains() {
     fi
 }
 
-detect_public_ip() {
-    curl "-$1" -fsS --max-time 6 https://www.cloudflare.com/cdn-cgi/trace 2>/dev/null |
-        awk '/^ip=/ { sub(/^ip=/,""); sub(/\r$/,""); print; exit }'
+native_route_source() {
+    case "$1" in
+        4) route_probe=1.1.1.1 ;;
+        6) route_probe=2606:4700:4700::1111 ;;
+    esac
+    ip "-$1" route get "$route_probe" 2>/dev/null |
+        awk '$1 !~ /^(local|unreachable|blackhole|prohibit)$/ {
+            for (i=1; i<NF; i++) if ($i=="src") { print $(i+1); exit }
+        }'
+}
+
+detect_origin_ip() {
+    # A locally assigned public address can be advertised for ingress. The IP
+    # observed by a remote HTTPS probe may belong to a shared NAT gateway.
+    ip "-$1" -o addr show scope global 2>/dev/null |
+        awk -v family="$1" -v preferred="$2" '
+          $0 !~ /(^| )(tentative|dadfailed|deprecated|temporary)( |$)/ {
+            split($4,parts,"/"); addr=parts[1]
+            if (family==4) {
+              split(addr,a,".")
+              if (a[1]==0 || a[1]==10 || a[1]==127 || a[1]>=224 ||
+                  (a[1]==100 && a[2]>=64 && a[2]<=127) ||
+                  (a[1]==169 && a[2]==254) || (a[1]==172 && a[2]>=16 && a[2]<=31) ||
+                  (a[1]==192 && (a[2]==168 || (a[2]==0 && (a[3]==0 || a[3]==2)))) ||
+                  (a[1]==198 && (a[2]==18 || a[2]==19 || (a[2]==51 && a[3]==100))) ||
+                  (a[1]==203 && a[2]==0 && a[3]==113)) next
+            } else if (tolower(addr) !~ /^[23][0-9a-f]*:/ || tolower(addr) ~ /^(2001:0?db8:|3fff:)/) next
+            if (addr==preferred) { chosen=addr; exit }
+            if (chosen=="") chosen=addr
+          }
+          END { if (chosen!="") print chosen }'
 }
 
 detect_nat64_public_ipv4() {
@@ -4494,7 +5054,7 @@ detect_nat64_public_ipv4() {
     for nat64_test_url in \
         'https://ipv4.icanhazip.com/' \
         'https://v4.ident.me/'; do
-        nat64_test_ip=$(curl -6 -fsS --connect-timeout 5 --max-time 10 "$nat64_test_url" 2>/dev/null |
+        nat64_test_ip=$(curl -6 --noproxy '*' -fsS --connect-timeout 5 --max-time 10 "$nat64_test_url" 2>/dev/null |
             tr -d ' \r\n\t') || nat64_test_ip=""
         if valid_ipv4_address "$nat64_test_ip"; then
             printf '%s\n' "$nat64_test_ip"
@@ -4505,54 +5065,49 @@ detect_nat64_public_ipv4() {
 }
 
 resolve_install_addresses() {
-    if [ "$NEED_ORIGIN" = 1 ]; then
-        if [ -z "$ORIGIN_ADDR" ]; then
-            ORIGIN_ADDR=$(detect_public_ip 4)
-            if ! valid_ipv4_address "$ORIGIN_ADDR"; then ORIGIN_ADDR=""; fi
-        fi
-        if [ -z "$ORIGIN_IPV6" ] && ipv6_kernel_enabled; then
-            ORIGIN_IPV6=$(detect_public_ip 6)
-            if ! valid_ipv6_address "$ORIGIN_IPV6"; then ORIGIN_IPV6=""; fi
-        fi
-    fi
-    [ "$ORIGIN_ADDR" = "-" ] && ORIGIN_ADDR=""
-    [ "$ORIGIN_IPV6" = "-" ] && ORIGIN_IPV6=""
-    if [ "$NEED_ORIGIN" = 1 ]; then
-        if [ -n "$ORIGIN_ADDR" ]; then valid_main_address "$ORIGIN_ADDR" || err '源站主地址必须是 IPv4 地址或域名。'; fi
-        if [ -n "$ORIGIN_IPV6" ]; then
-            ipv6_kernel_enabled || err '检测到系统未启用 IPv6，不能配置 IPv6 源站地址。'
-            valid_ipv6_address "$ORIGIN_IPV6" || err '源站 IPv6 地址格式不正确，或服务器没有到该地址的 IPv6 路由。'
-        fi
-        [ -n "$ORIGIN_ADDR" ] || [ -n "$ORIGIN_IPV6" ] || err '所选直连协议需要公网 IPv4 或 IPv6；未能检测到源站地址。'
-        NEED_FAMILY_NODES=0
-        [ "$ENABLE_ANYTLS" = 1 ] && NEED_FAMILY_NODES=1
-        [ "$ENABLE_VLESS_REALITY" = 1 ] && NEED_FAMILY_NODES=1
-        [ "$ENABLE_ANYTLS_REALITY" = 1 ] && NEED_FAMILY_NODES=1
-        [ "$ENABLE_SS2022" = 1 ] && NEED_FAMILY_NODES=1
-        [ "$ENABLE_SNELL_V6" = 1 ] && NEED_FAMILY_NODES=1
-        if [ "$NEED_FAMILY_NODES" = 1 ]; then
-            case "${NODE_IP_MODE:-dual}" in
-                dual)
-                    [ -n "$ORIGIN_ADDR" ] && [ -n "$ORIGIN_IPV6" ] ||
-                        err '你选择了 IPv4 + IPv6 双栈节点，但未同时检测到/填写 IPv4（或 IPv4 域名）和 IPv6。请补齐地址，或改选仅 IPv4 / 仅 IPv6。'
-                    ;;
-                ipv4)
-                    [ -n "$ORIGIN_ADDR" ] ||
-                        err '你选择了仅 IPv4 节点，但没有可用的源站 IPv4 / IPv4 域名。请填写地址，或改选仅 IPv6。'
-                    ;;
-                ipv6)
-                    [ -n "$ORIGIN_IPV6" ] ||
-                        err '你选择了仅 IPv6 节点，但没有可用的源站 IPv6。请填写 IPv6，或改选仅 IPv4。'
-                    ;;
-                *) err '节点 IP 类型无效；请刷新网页并重新生成安装命令。' ;;
-            esac
-        fi
-        if [ "${ENABLE_NAIVE:-0}" = 1 ] && ! naive_client_server_address >/dev/null; then
-            err 'NaiveProxy 需要与所选节点 IP 类型匹配的实际公网源站 IP。请填写数值型 IPv4 或 IPv6；NAT VPS 请使用服务商提供的公网映射 IP。'
-        fi
+    native_v4=$(native_route_source 4)
+    native_v6=$(native_route_source 6)
+    if [ "$NEED_ORIGIN" = 1 ] || [ "$ENABLE_WS_TLS" = 1 ]; then
+        if [ -z "$ORIGIN_ADDR" ] && [ -n "$native_v4" ]; then ORIGIN_ADDR=$(detect_origin_ip 4 "$native_v4"); fi
+        if [ -z "$ORIGIN_IPV6" ] && [ -n "$native_v6" ]; then ORIGIN_IPV6=$(detect_origin_ip 6 "$native_v6"); fi
     else
         ORIGIN_ADDR=""
         ORIGIN_IPV6=""
+    fi
+    [ "$ORIGIN_ADDR" = "-" ] && ORIGIN_ADDR=""
+    [ "$ORIGIN_IPV6" = "-" ] && ORIGIN_IPV6=""
+    if [ -n "$ORIGIN_ADDR" ]; then valid_main_address "$ORIGIN_ADDR" || err '源站主地址必须是 IPv4 地址或域名。'; fi
+    if [ -n "$ORIGIN_IPV6" ]; then valid_ipv6_literal "$ORIGIN_IPV6" || err '源站 IPv6 地址格式不正确。'; fi
+
+    usable_v4=$native_v4; usable_v6=$native_v6
+    if [ "$NEED_ORIGIN" = 1 ]; then
+        [ -n "$ORIGIN_ADDR" ] || usable_v4=""
+        [ -n "$ORIGIN_IPV6" ] || usable_v6=""
+    fi
+    case "$NODE_IP_MODE" in
+        dual)
+            # "dual" is the web UI's automatic mode: keep dual-stack only when
+            # both address families have a native route and a usable ingress
+            # endpoint. NAT64 is reported separately and never counts as IPv4.
+            if [ -n "$usable_v4" ] && [ -n "$usable_v6" ]; then
+                NODE_IP_MODE=dual
+                msg 'IPv4 / IPv6 双栈条件满足：将生成双族客户端入口，服务端使用双栈监听，出站保留两种原生地址族。'
+            elif [ -n "$usable_v6" ]; then
+                NODE_IP_MODE=ipv6
+                warn '仅检测到可用的 IPv6 原生入口与出站路由，自动降级为 IPv6-only；NAT64 IPv4 出口不计作 IPv4 入站或原生 IPv4 出站。'
+            elif [ -n "$usable_v4" ]; then
+                NODE_IP_MODE=ipv4
+                warn '仅检测到可用的 IPv4 原生入口与出站路由，自动降级为 IPv4-only。'
+            else
+                err '未检测到可用的 IPv4 或 IPv6 网络；直连协议需要至少一种可用的公网入口与对应原生出站路由。'
+            fi
+            ;;
+        ipv4) [ -n "$usable_v4" ] || err '缺少可用的 IPv4 源站或原生 IPv4 出站路由。NAT VPS 可填写服务商分配的 IPv4 映射入口。' ;;
+        ipv6) [ -n "$usable_v6" ] || err '缺少可用的 IPv6 源站或原生 IPv6 出站路由。' ;;
+        *) err '节点 IP 类型无效；请刷新网页并重新生成安装命令。' ;;
+    esac
+    if [ "${ENABLE_NAIVE:-0}" = 1 ] && ! naive_client_server_address >/dev/null; then
+        err 'NaiveProxy 需要与所选节点 IP 类型匹配的实际公网源站 IP。请填写数值型 IPv4 或 IPv6；NAT VPS 请使用服务商提供的公网映射 IP。'
     fi
 
     PREFERRED_IP=""
@@ -4575,8 +5130,10 @@ resolve_install_addresses() {
             *) valid_main_address "$ARGO_SERVER" || err 'Argo 客户端连接地址应为 IPv4、IPv6 或域名。' ;;
         esac
     fi
-    msg "源站地址：IPv4=${ORIGIN_ADDR:-不需要/未检测到}，IPv6=${ORIGIN_IPV6:-未设置}"
-    if [ -z "$ORIGIN_ADDR" ] && ipv6_kernel_enabled; then
+    msg "节点 IP 类型：$(node_ip_mode_label)"
+    msg "客户端公网入口：IPv4=$(if node_mode_allows_ipv4; then printf '%s' "${ORIGIN_ADDR:-未配置}"; else printf '未启用'; fi)，IPv6=$(if node_mode_allows_ipv6; then printf '%s' "${ORIGIN_IPV6:-未配置}"; else printf '未启用'; fi)"
+    msg "VPS 原生出站路由源地址：IPv4=${native_v4:-未检测到}，IPv6=${native_v6:-未检测到}"
+    if [ -z "$native_v4" ] && [ -n "$native_v6" ]; then
         nat64_egress_ipv4=$(detect_nat64_public_ipv4 2>/dev/null || true)
         if valid_ipv4_address "$nat64_egress_ipv4"; then
             msg "NAT64 出站测试：成功，检测到 IPv4 出口地址：$nat64_egress_ipv4"
@@ -4633,6 +5190,7 @@ reuse_web_certificate() {
             [ "$zone_id" = "$(cat "$CF_ZONE_ID_FILE" 2>/dev/null || true)" ] &&
             acme_cf_credentials_match "$TLS_DOMAIN" "$cf_token" "$zone_id" || return 1
     fi
+    if [ "$CERT_MODE" = manual ] && [ -n "${web_manual_cert_path:-}" ]; then return 1; fi
     check_cert_pair "$CERT_FILE" "$KEY_FILE" "$TLS_DOMAIN" >/dev/null 2>&1
 }
 
@@ -4685,7 +5243,9 @@ install_from_config() {
     if [ ! -e "$STATE_FILE" ] && [ -s "$PORT_HISTORY_FILE" ]; then
         PORT_HISTORY=$(jq -ce "$PORT_HISTORY_FILTER"'usable_ports' "$PORT_HISTORY_FILE" 2>/dev/null) || PORT_HISTORY='{}'
     fi
+    install_progress 35 '安装系统依赖并检查 sing-box 内核'
     install_dependencies_and_core
+    install_progress 50 '检测 IPv4 / IPv6 网络并分配端口'
     resolve_install_addresses
     PREVIOUS_ANYTLS_PORT=${PREVIOUS_ANYTLS_PORT:-}; PREVIOUS_WS_PORT=${PREVIOUS_WS_PORT:-}
     PREVIOUS_REALITY_PORT=${PREVIOUS_REALITY_PORT:-}; PREVIOUS_NAIVE_PORT=${PREVIOUS_NAIVE_PORT:-}; PREVIOUS_ANYREALITY_PORT=${PREVIOUS_ANYREALITY_PORT:-}
@@ -4703,6 +5263,7 @@ install_from_config() {
     enable_bbr
     create_service
     if [ "$NEED_CERT" = 1 ] && ! reuse_web_certificate; then
+        install_progress 65 '准备 TLS 证书'
         CERT_FILE="$CERT_DIR/fullchain.pem"; KEY_FILE="$CERT_DIR/privkey.pem"
         setup_reload_hook
         case "$CERT_MODE" in
@@ -4717,7 +5278,13 @@ install_from_config() {
                 ;;
             manual)
                 CF_ZONE_NAME=""; rm -f "$CF_TOKEN_FILE" "$CF_ZONE_ID_FILE"
-                install_manual_cert "$TLS_DOMAIN"
+                if [ -n "${web_manual_cert_path:-}" ]; then
+                    install_manual_cert "$TLS_DOMAIN" "$web_manual_cert_path" "$web_manual_key_path"
+                elif [ -n "${web_cfg:-}" ] && [ ! -t 0 ]; then
+                    err '没有可复用的手动证书。请在网页填写 VPS 上的证书链和私钥路径。'
+                else
+                    install_manual_cert "$TLS_DOMAIN"
+                fi
                 ;;
         esac
     elif [ "$NEED_CERT" = 0 ] && { [ "${web_protocol_sync:-0}" = 0 ] || [ "${web_replace_config:-0}" = 1 ]; }; then
@@ -4725,6 +5292,7 @@ install_from_config() {
     fi
 
     if [ "$ENABLE_WS_ARGO" = 1 ]; then
+        install_progress 77 '安装并配置 Argo 隧道'
         web_argo_touched=1
         if [ "$ARGO_MODE" = fixed ]; then
             write_argo_token_file "$ARGO_TOKEN" || err '无法安全写入 Cloudflare Tunnel Token 文件；请检查 /etc/sing-box 权限。'
@@ -4733,6 +5301,7 @@ install_from_config() {
         create_cloudflared_service
     fi
 
+    install_progress 88 '校验配置并启动服务'
     if ! argo_installing=1 build_config; then
         if [ "${web_protocol_sync:-0}" = 0 ] && [ "$ENABLE_WS_ARGO" = 1 ]; then remove_cloudflared_local_service; fi
         err '配置未能成功应用，请检查 sing-box 或 Cloudflare Tunnel 日志。'
@@ -4748,6 +5317,7 @@ install_from_config() {
     fi
     web_sync_modified=0
 
+    install_progress 96 '生成客户端节点和配置'
     msg '安装完成。仅显示已选择的协议节点：'
     show_install_results
     msg '需要公网入站放行的 TCP 端口（Argo WS 不需要 NAT 入站端口）：'
@@ -4925,9 +5495,11 @@ apply_web_protocol_policy() {
             cloudflare|manual) cert_mode=$web_old_cert_mode ;;
             *) err '无法识别旧 TLS 证书模式；为避免影响保留节点，停止同步。' ;;
         esac
-        CF_ZONE_NAME=${CF_ZONE_NAME:-$web_old_cf_zone_name}
-        cf_token=${cf_token:-$web_old_cf_token}
-        zone_id=${zone_id:-$web_old_cf_zone_id}
+        CF_ZONE_NAME=$web_old_cf_zone_name
+        cf_token=$web_old_cf_token
+        zone_id=$web_old_cf_zone_id
+        web_manual_cert_path=""
+        web_manual_key_path=""
     fi
 
     # Reality SNI is shared by both Reality inbounds.
@@ -5036,11 +5608,12 @@ legacy_web_selection_matches() {
 
 install_web_config() {
     need_root
+    install_progress 28 '准备并读取网页配置'
     web_cfg=${1:-}
     [ -n "$web_cfg" ] && [ -s "$web_cfg" ] || err '请提供网页生成的 JSON 配置文件。'
     if ! command -v jq >/dev/null 2>&1; then
         if [ -f /etc/alpine-release ]; then apk add --no-cache jq curl openssl ca-certificates
-        elif [ -f /etc/debian_version ]; then apt-get update && DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y jq curl openssl ca-certificates
+        elif [ -f /etc/debian_version ]; then debian_install_packages --refresh jq curl openssl ca-certificates
         else err '网页配置安装仅支持 Debian/Ubuntu 和 Alpine。'; fi
     fi
     jq -e '
@@ -5056,7 +5629,7 @@ install_web_config() {
         (if .schema == 11 then (.node_ip_mode == "dual" or .node_ip_mode == "ipv4" or .node_ip_mode == "ipv6") else true end)
        else true end) and
       (.argo_mode == null or .argo_mode == "fixed" or (.schema == 11 and .argo_mode == "quick")) and
-      ([.origin_ipv4,.origin_ipv6,.ws_server,.argo_server,.ws_mode,.argo_host,.argo_tunnel_name,.argo_token,.tls_domain,.ws_host,.reality_sni,.node_label,.node_prefix,.snell_v6_mode,.node_ip_mode,.cert_mode,.cf_zone_name,.cf_token,.cf_email,.cf_zone_id]
+      ([.origin_ipv4,.origin_ipv6,.ws_server,.argo_server,.ws_mode,.argo_host,.argo_tunnel_name,.argo_token,.tls_domain,.ws_host,.reality_sni,.node_label,.node_prefix,.snell_v6_mode,.node_ip_mode,.cert_mode,.cf_zone_name,.cf_token,.cf_email,.cf_zone_id,.manual_cert_path,.manual_key_path]
         | all(. == null or text)) and
       (.ports | type == "object")
     ' "$web_cfg" >/dev/null 2>&1 || err '网页配置 JSON 格式不正确或版本不匹配，请刷新最新版 HTML 后重新生成命令。'
@@ -5144,12 +5717,19 @@ install_web_config() {
     ANYREALITY_PORT=$(web_port anytls_reality "${PREVIOUS_ANYREALITY_PORT:-}")
     cert_mode=$(web_string cert_mode); CF_ZONE_NAME=$(web_string cf_zone_name)
     cf_token=$(web_string cf_token); cert_email=$(web_string cf_email); zone_id=$(web_string cf_zone_id)
+    web_manual_cert_path=$(web_string manual_cert_path); web_manual_key_path=$(web_string manual_key_path)
     apply_web_protocol_policy
     case "$cert_mode" in cloudflare) CERT_MODE=cloudflare ;; http01) CERT_MODE=standalone ;; manual) CERT_MODE=manual ;; none|'') CERT_MODE=none ;; *) err '不支持的证书方式。' ;; esac
 
     selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6))
     [ "$selected_count" -gt 0 ] || err '请至少选择一种协议。'
     derive_runtime_needs
+    if [ "$NEED_CERT" = 1 ] && [ "$CERT_MODE" = manual ] && [ -n "$web_manual_cert_path$web_manual_key_path" ]; then
+        case "$web_manual_cert_path" in /*) ;; *) err '手动证书链必须使用 VPS 上的绝对路径。' ;; esac
+        case "$web_manual_key_path" in /*) ;; *) err '手动证书私钥必须使用 VPS 上的绝对路径。' ;; esac
+        [ -f "$web_manual_cert_path" ] && [ -r "$web_manual_cert_path" ] &&
+            [ -f "$web_manual_key_path" ] && [ -r "$web_manual_key_path" ] || err '无法读取 VPS 上的手动证书链或私钥文件。'
+    fi
     if [ "$NEED_CERT" = 1 ] && [ "$CERT_MODE" = cloudflare ] && [ -z "$cf_token" ]; then
         ask_secret 'Cloudflare DNS API Token（网页未提供；输入时不会显示）'; cf_token=$(trim_value "$REPLY")
     fi
@@ -5807,7 +6387,7 @@ change_ports() {
 }
 
 change_origin_addresses() {
-    [ "$NEED_ORIGIN" = 1 ] || { warn '当前已安装协议不需要源站地址。'; return 0; }
+    [ "$NEED_ORIGIN" = 1 ] || [ "$ENABLE_WS_TLS" = 1 ] || { warn '当前已安装协议不需要源站地址。'; return 0; }
     msg '源站 IPv4 / IPv6 是直连协议共用的连接地址；修改后会影响 AnyTLS、NaiveProxy、Reality 等使用源站地址的节点。'
     [ "$ENABLE_NAIVE" != 1 ] || msg '注意：NaiveProxy 客户端 server 必须使用 VPS 实际公网数值 IP；不要填写 Cloudflare 橙云域名，管理器不会把 TLS 域名解析成连接 IP。'
     msg '留空保持当前值；输入 - 清除此地址；输入 auto 重新自动检测该地址。'
@@ -5821,12 +6401,12 @@ change_origin_addresses() {
     if [ "$new_ipv4" = '-' ]; then new_ipv4=""; fi
     if [ "$new_ipv6" = '-' ]; then new_ipv6=""; fi
     if [ "$new_ipv4" = 'auto' ]; then
-        new_ipv4=$(detect_public_ip 4)
+        new_ipv4=$(detect_origin_ip 4 "$(native_route_source 4)")
         valid_ipv4_address "$new_ipv4" || new_ipv4=""
     fi
     if [ "$new_ipv6" = 'auto' ]; then
         if ipv6_kernel_enabled; then
-            new_ipv6=$(detect_public_ip 6)
+            new_ipv6=$(detect_origin_ip 6 "$(native_route_source 6)")
             valid_ipv6_address "$new_ipv6" || new_ipv6=""
         else new_ipv6=""; fi
     fi
@@ -7560,6 +8140,11 @@ sb-manager install-web-config /path/to/config.json'
     if [ "${1:-}" = nodes ]; then
         load_state
         show_nodes with-subscriptions
+        return 0
+    fi
+    if [ "${1:-}" = ws-check ] || [ "${1:-}" = ws-diagnose ]; then
+        [ "$#" -eq 1 ] || err '用法：sb-manager ws-check'
+        ws_diagnose
         return 0
     fi
     if [ "${1:-}" = subscription ]; then

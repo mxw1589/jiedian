@@ -1,6 +1,25 @@
-# Jiedian 管理器 1.5.16
+# Jiedian 管理器 1.5.19
 
 新版优先覆盖 PATH 中已有的 sb-manager，Argo 默认使用临时隧道。卸载会清理本管理器的端口记录、安装日志和更新备份。
+
+## 1.5.19 更新内容
+
+- 修复 VLESS WS TLS 在 IPv6-only VPS 上绑定单一源地址的问题：改为 IPv6 通配监听，避免地址变更或源地址选择不一致导致监听失败。
+- 双栈 VPS 检测 `net.ipv6.bindv6only`。若为 1，为公网协议生成 IPv4 / IPv6 独立监听，避免 IPv4 客户端无法连接 IPv6-only socket。
+- 直连 WS 节点同时输出 TLS 域名和可用源站 IP。TLS 域名开启 Cloudflare 橙云代理时，可作为 IPv4 / IPv6 边缘入口；DNS Only 仍受 A / AAAA 记录和客户端网络限制。
+- Cloudflare Quick / 固定 Tunnel 根据 VPS 原生出站路由选择 Edge IP 版本；IPv6-only 强制使用 IPv6 Edge，并默认使用 TCP/HTTP2，减少 UDP/QUIC 7844 被拦截导致 Argo 无法注册的问题。
+- 固定 Argo Tunnel 单独写入运行日志；启动时等待 Cloudflare Connector 注册确认，失败时输出日志尾部而不是只报告服务启动。
+- 新增 `sb-manager ws-check` 只读诊断：检查 sing-box 配置、WS TLS 证书、TCP 监听、本机 WebSocket Upgrade、Argo 本机入口、cloudflared 注册、IPv4 / IPv6 / NAT64 出站。
+- sing-box 重启后检查 VLESS WS TLS 和 Argo 本机端口是否由 sing-box 实际监听；未监听时停止后续流程并触发原有配置回滚。
+
+## 1.5.18 更新内容
+
+
+- 自动检测分别验证 IPv4 / IPv6 原生出站路由和客户端公网入口。双栈必须同时具备两种地址族的入口与原生出站；只有一族可用时自动降级为单栈。NAT VPS 可填写公网 IPv4 映射入口；NAT64 只报告 IPv4 出站能力，不冒充 IPv4 入站或原生 IPv4 路由。
+- 双栈直连服务继续使用双栈监听和双族节点配置；IPv6-only VPS 只生成 IPv6 入口 / 出站节点。NaiveProxy 客户端连接目标仍使用数值型源站 IP，并保留证书域名作为 TLS SNI。
+- HTTP-01 按本机实际地址族显式监听 IPv4、IPv6 或两者；双栈时检查并更新过旧的 acme.sh，避免 A / AAAA 验证只监听一个地址族。Cloudflare 521 会提示检查源站 TCP 80、AAAA 和安全组，或改用 DNS-01。
+- 等待界面显示阶段百分比、进度条和等待时间。百分比只随真实安装阶段推进，不按时间虚增；日志、阶段和退出码分别保存在 `/var/log/sb-manager-installer/`，SSH 断开后后台任务继续运行。
+- Debian 11 的过期 Backports / Security 仓库 404 使用临时隔离的软件源与索引重试，不修改用户的 APT 源文件。其他仓库错误、锁冲突或非预期 404 仍会明确失败，不盲目跳过。
 
 ## 1.5.16 更新内容
 
@@ -137,15 +156,15 @@ sha256sum sb-manager-debian-alpine.sh
 
 ### 节点 IP 类型选择
 
-网页新增三个互斥选项，第一个默认选中：
+网页提供三个选项。
 
-- **IPv4 + IPv6 双栈节点（默认）**：为直接使用 IP 的协议分别生成 IPv4 与 IPv6 节点；需要可用的两种源站地址。
-- **仅 IPv4 节点**：只生成 IPv4 地址节点。
-- **仅 IPv6 节点**：只生成 IPv6 地址节点。
+- **自动检测（默认）**。只有 IPv4 和 IPv6 两种公网入口及对应原生出站路由都可用时才启用双栈；否则按唯一可用地址族自动降级为单栈。
+- **仅 IPv4 节点**。直连服务监听 IPv4，直连出站使用 IPv4。
+- **仅 IPv6 节点**。直连服务监听本机 IPv6，直连出站使用 IPv6。
 
-该选项只影响节点链接和客户端配置文件中的连接地址，不修改 sing-box 服务端监听地址、协议入站、端口或防火墙。选择的地址族缺少对应源站地址时，安装器会停止并给出提示，不会生成一个不可连接的假节点。
+自动模式下，入口地址和出站路由分别检测；手动填写的 NAT 公网 IPv4 入口不能替代本机原生 IPv4 出站路由。NAT64 检测只报告 IPv4 出站能力，不会被当作公网 IPv4 入站地址。显式选择单栈但缺少该族入口或出站路由时，安装器会停止并说明缺项。
 
-NaiveProxy 使用源站数值型 IP 作为 `server`，并将证书域名保留在 `tls.server_name`；节点列表提供 sing-box JSON 配置路径，不再生成域名 URI。WS / Argo 域名节点仍以域名输出。若 WS / Argo 手动填写 IP 字面量，网页会检查它是否与所选地址族匹配。
+NaiveProxy 用源站数值型 IP 作为 `server`，证书域名保留在 `tls.server_name`。单栈直连 WS 优先使用相应的源站 IP。双栈直连 WS 同时提供证书域名和可用源站地址。也可手动指定优选地址。Argo 客户端通过 Cloudflare 域名连接，服务端的 WS 仅监听本机回环地址。
 
 节点 IP 类型会写入 `/etc/sing-box/manager.json`，后续管理器重新生成节点信息时继续沿用。旧版 manager.json 未记录该字段时默认双栈。
 
@@ -273,7 +292,7 @@ Snell v6 不需要 TLS 证书、TLS SNI、Reality SNI、Cloudflare Token 或单�
 1. 打开 <https://mxw1589.github.io/jiedian/>。
 2. 勾选 **Snell v6**。端口留空时自动分配。如果只需要 Snell，请取消默认预选的 Argo WS。
 3. 在“Snell v6 参数”中选择 `default`（推荐）或 `unshaped`。
-4. 在“节点 IP 类型”中选择双栈、仅 IPv4 或仅 IPv6。IPv6-only VPS 应选择“仅 IPv6”，并在源站 IPv6 项填写公网 IPv6；客户端网络必须具备 IPv6 连通性。双栈选项要求两种地址均可用。
+4. 在“节点 IP 类型”中保留默认的自动检测，或选定需要的单栈。源站地址留空时由 VPS 检测。连接纯 IPv6 节点需要客户端具备 IPv6 连通性。
 5. 复制网页自动生成的安装 / 同步命令，在 VPS root SSH 终端执行。
 6. 安装完成后执行 `/usr/local/sbin/sb-manager`，查看节点信息；管理器会输出 TCP 端口、PSK 和客户端 JSON 文件位置。
 7. 在 VPS 防火墙及服务商安全组放行该 TCP 端口。如果使用 NAT VPS，还需要把公网映射端口映射到该 VPS 的本机 TCP 监听端口。
@@ -360,23 +379,12 @@ sh tests/run-tests.sh
 
 在网页协议列表下方选择旧协议处理方式：
 
-1. **覆盖安装（默认）**：以本次勾选的协议、端口、节点地址、SNI 和其他网页参数重建配置。未勾选的旧节点会移除。端口留空时自动分配。需要继续使用某个 VPS 公网映射时，请填写对应的现有监听端口。
-2. **保留以前的协议**：未勾选的旧节点仍保持启用。勾选的协议可以新增或更新。
+1. **保留以前的协议（默认）**。未勾选的旧节点仍保持启用。勾选的协议可以新增或更新。
+2. **覆盖安装**。以本次勾选的协议、端口、节点地址和 SNI 重建配置，未勾选的节点会移除。需保留 VPS 公网端口映射时，请填写对应的现有监听端口。
 
 保留模式会尽量复用旧端口、密码、UUID、PSK、证书和 Argo 凭据。由于 AnyTLS、NaiveProxy、直连 WS 共用 TLS 域名 / 证书，两个 Reality 入站共用 Reality SNI，如果保留的旧协议依赖这些共享参数，安装器会阻止对其进行不兼容的更改。此时可恢复原参数，或选择替换模式后再修改。
 
 管理器按网页生成的 Schema 11 JSON 执行。覆盖时，继续启用的节点沿用服务端已生成的 UUID、密码和 PSK。现有订阅客户端刷新原地址即可取得更新后的节点列表。
-
-## 节点 IP 类型选择说明
-
-- **IPv4 + IPv6 双栈**（默认）：对 AnyTLS、Reality、Shadowsocks 2022、Snell v6 等直接使用源站 IP 的协议，分别生成 IPv4 和 IPv6 地址节点；相应源站地址必须都可用。
-- **仅 IPv4**：只输出 IPv4 IP 字面量节点。
-- **仅 IPv6**：只输出 IPv6 IP 字面量节点。
-
-选择只影响 `nodes.txt` 和相应客户端配置的连接地址，不改变服务端监听和网络栈。Naive sing-box JSON 的 `server` 使用明确配置的数值型源站 IP，而 `tls.server_name` 保留证书域名；节点列表不再输出无法分离 IP / SNI 的标准域名 URI。WS / Argo 等其他 TLS 域名节点继续由客户端 DNS 解析 A / AAAA。
-
-若所选模式需要 IPv4 或 IPv6，而 VPS 没有对应可用地址，安装器会提示补充地址或切换模式，不会把 NAT64 出口地址误当作 IPv4 入站地址。节点 IP 类型保存在 manager.json，旧安装默认按双栈显示。
-
 
 ## Cloudflare WARP 与自定义域名后缀分流（安全模式）
 

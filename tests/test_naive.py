@@ -69,8 +69,10 @@ with tempfile.TemporaryDirectory(prefix="jiedian-naive-test-") as td:
         + 'ENABLE_NAIVE=1\n'
         + 'write_naive_client_json\n'
         + 'test "$NAIVE_CLIENT_SERVER" = "203.0.113.44"\n'
+        + 'test -s "$APP_DIR/naive-client-ipv6.json" && test -s "$APP_DIR/naive-client-ipv6-uot.json"\n'
         + 'NODE_IP_MODE="ipv4"; test "$(naive_client_server_address)" = "203.0.113.44"\n'
         + 'NODE_IP_MODE="ipv6"; test "$(naive_client_server_address)" = "2001:db8::44"; write_naive_client_json; cp "$APP_DIR/naive-client.json" "$APP_DIR/naive-client-ipv6-test.json"\n'
+        + 'test ! -e "$APP_DIR/naive-client-ipv6.json" && test ! -e "$APP_DIR/naive-client-ipv6-uot.json"\n'
         + 'NODE_IP_MODE="dual"; ORIGIN_ADDR=""; test "$(naive_client_server_address)" = "2001:db8::44"\n'
         + 'ORIGIN_ADDR="origin.example.test"; ORIGIN_IPV6=""; if naive_client_server_address >/dev/null 2>&1; then exit 21; fi\n'
         + 'ORIGIN_ADDR=""; ORIGIN_IPV6=""; if naive_client_server_address >/dev/null 2>&1; then exit 22; fi\n'
@@ -109,5 +111,8 @@ with tempfile.TemporaryDirectory(prefix="jiedian-naive-test-") as td:
     assert ipv6_out["server"] == "2001:db8::44"
     assert ipv6_out["tls"]["server_name"] == "proxy.example.test"
     assert "insecure" not in ipv6_out["tls"]
+    dual_ipv6 = json.loads((app_dir / "naive-client-ipv6-uot.json").read_text())
+    assert dual_ipv6["outbounds"][0]["server"] == "2001:db8::44"
+    assert dual_ipv6["outbounds"][0]["udp_over_tcp"] == {"enabled": True, "version": 2}
 
 print("PASS: Naive JSON dials only configured origin IP, preserves domain SNI, rejects CDN/DNS fallback, omits insecure, and keeps TCP/UoT profiles private")

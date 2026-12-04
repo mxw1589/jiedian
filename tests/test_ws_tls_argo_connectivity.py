@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Regression tests for VLESS WS TLS direct and Cloudflare Argo reachability."""
+from pathlib import Path
+import json
+import os
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
+
+
+def extract(name, next_name=None):
+    start = SOURCE.index(f"{name}() {{")
+    if next_name:
+        end = SOURCE.index(f"\n{next_name}() {{", start)
+    else:
+        end = SOURCE.index("\n}\n", start) + 2
+    return SOURCE[start:end]
+
+
+# A pure IPv6 origin must still publish the TLS domain as an optional edge
+# endpoint, so a Cloudflare-proxied hostname can accept IPv4-only clients.
+helpers = "\n".join(extract(name) for name in (
+    "valid_ipv4_address", "node_mode_allows_ipv4", "node_mode_allows_ipv6",
+    "node_address_allowed", "ws_direct_node_addresses",
+))
+with tempfile.TemporaryDirectory(prefix="jiedian-ws-addresses-") as td:
+    harness = Path(td) / "addresses.sh"
+    body = """#!/bin/sh
+set -eu
+check() {
+  expected=$1
+  actual=$(ws_direct_node_addresses)
+  [ "$actual" = "$expected" ] || { printf 'expected:\\n%s\\nactual:\\n%s\\n' "$expected" "$actual" >&2; exit 1; }
+}
+NODE_IP_MODE=ipv6
+WS_SERVER=ws.example.test TLS_DOMAIN=ws.example.test ORIGIN_ADDR= ORIGIN_IPV6=2a01:4f9::10
+check 'ws.example.test
+2a01:4f9::10'
+NODE_IP_MODE=dual
+WS_SERVER=edge.example.test TLS_DOMAIN=ws.example.test ORIGIN_ADDR=198.51.100.10 ORIGIN_IPV6=2001:db8::10
+check 'edge.example.test
+ws.example.test
+198.51.100.10
+2001:db8::10'
+NODE_IP_MODE=ipv4
+WS_SERVER=ws.example.test TLS_DOMAIN=ws.example.test ORIGIN_ADDR=198.51.100.10 ORIGIN_IPV6=2001:db8::10
+check 'ws.example.test
+198.51.100.10'
+"""
+    harness.write_text("#!/bin/sh\n" + helpers + "\n" + body, encoding="utf-8")
+    subprocess.run(["sh", str(harness)], check=True)
+print("PASS: WS links include preferred endpoint, TLS domain and allowed origin IPs without duplicates")
+
+
+# Exercise the real build_config function with a synthetic sing-box checker.
+if subprocess.run(["sh", "-c", "command -v jq >/dev/null"], check=False).returncode == 0:
+    build = extract("build_config")
+    with tempfile.TemporaryDirectory(prefix="jiedian-ws-config-") as td:
+        work = Path(td)
+        (work / "test-core").write_text("#!/bin/sh\nexec jq -e . \"$3\" >/dev/null\n", encoding="utf-8")
+        (work / "test-core").chmod(0o700)
+        prelude = """#!/bin/sh
+set -eu
+APP_DIR=./app
+mkdir -p "$APP_DIR"
+chmod 0755 "$APP_DIR"
+CONFIG_FILE=./config.json
+STATE_FILE=./manager.json
+SB_BIN=./test-core
+NEED_ORIGIN=1
+ORIGIN_IPV6=2a01:4f9::10
+ORIGIN_ADDR=
+TLS_DOMAIN=ws.example.test
+CERT_FILE=/etc/sing-box/cert/fullchain.pem
+KEY_FILE=/etc/sing-box/cert/privkey.pem
+CERT_MODE=cloudflare
+CF_ZONE_NAME=example.test
+NODE_PREFIX=test
+NODE_IP_MODE=$1
+ENABLE_ANYTLS=0 ENABLE_WS_TLS=1 ENABLE_WS_ARGO=1 ENABLE_VLESS_REALITY=0 ENABLE_NAIVE=0 ENABLE_ANYTLS_REALITY=0 ENABLE_SS2022=0 ENABLE_SNELL_V6=0
+ANYTLS_PASSWORD= ANYTLS_PORT= WS_PORT=2053 WS_UUID=11111111-1111-4111-8111-111111111111 WS_PATH=/ws-test
+REALITY_SNI= REALITY_UUID= REALITY_PRIVATE= REALITY_PUBLIC= REALITY_SID= REALITY_PORT=
+NAIVE_PORT= NAIVE_USERNAME= NAIVE_PASSWORD= ANYREALITY_PORT= ANYREALITY_PASSWORD= ANYREALITY_PRIVATE= ANYREALITY_SID=
+SS2022_PORT= SS2022_METHOD= SS2022_PASSWORD= SNELL_V6_PORT= SNELL_V6_PSK= SNELL_V6_MODE=default
+ARGO_PORT=25000 ARGO_UUID=22222222-2222-4222-8222-222222222222 ARGO_PATH=/argo-test
+WARP_STATE_FILE=/no-warp-state WARP_PROXY_PORT=40000
+msg() { :; }
+warn() { printf '%s\\n' "$*" >&2; }
+chown() { :; }
+service_restart() { :; }
+save_state() { :; }
+ipv6_kernel_enabled() { return 0; }
+cat() {
+  if [ "${1:-}" = /proc/sys/net/ipv6/bindv6only ]; then printf '%s\\n' "${TEST_BINDV6ONLY:-0}";
+  else command cat "$@"; fi
+}
+"""
+        harness = work / "build.sh"
+        harness.write_text(prelude + "\n" + build + "\nbuild_config\n", encoding="utf-8")
+        for mode, bindv6only, expected_ws in (
+            ("ipv6", "0", [("vless-ws-tls-in", "::", 2053)]),
+            ("dual", "0", [("vless-ws-tls-in", "::", 2053)]),
+            ("dual", "1", [("vless-ws-tls-in-ipv4", "0.0.0.0", 2053), ("vless-ws-tls-in-ipv6", "::", 2053)]),
+        ):
+            subprocess.run(["sh", str(harness), mode], cwd=work, env=dict(os.environ, TEST_BINDV6ONLY=bindv6only), check=True)
+            cfg = json.loads((work / "config.json").read_text())
+            ws = [(i["tag"], i["listen"], i["listen_port"]) for i in cfg["inbounds"] if i["tag"].startswith("vless-ws-tls-in")]
+            assert ws == expected_ws, (mode, bindv6only, ws)
+            argo = next(i for i in cfg["inbounds"] if i["tag"] == "vless-ws-argo-in")
+            assert argo["listen"] == "127.0.0.1" and argo["listen_port"] == 25000
+            assert argo["transport"] == {"type": "ws", "path": "/argo-test"}
+            if mode == "ipv6":
+                assert cfg["route"]["default_domain_resolver"]["strategy"] == "ipv6_only"
+                assert cfg["route"]["rules"] == [{"ip_cidr": ["0.0.0.0/0"], "action": "reject"}]
+        print("PASS: sing-box config creates IPv6 wildcard WS listener, preserves Argo loopback, and splits dual listeners when bindv6only=1")
+
+
+# Verify both quick and fixed service wrappers explicitly select IPv6 Edge on
+# IPv6-only servers and use TCP/HTTP2 rather than relying on QUIC/UDP egress.
+create = extract("create_cloudflared_service", "argo_quick_process_matches_port")
+create = create.replace('"/etc/systemd/system/$CLOUDFLARED_SERVICE.service"', '"./cloudflared.service"')
+create = create.replace('"/etc/init.d/$CLOUDFLARED_SERVICE"', '"./cloudflared-openrc"')
+with tempfile.TemporaryDirectory(prefix="jiedian-argo-wrapper-") as td:
+    work = Path(td)
+    (work / "run").mkdir()
+    (work / "config.json").write_text(json.dumps({"inbounds": [{"tag": "vless-ws-argo-in", "listen": "127.0.0.1", "listen_port": 25000}]}))
+    bin_dir = work / "bin"
+    bin_dir.mkdir()
+    ip_stub = bin_dir / "ip"
+    ip_stub.write_text("#!/bin/sh\ncase \"$*\" in '-4 route get 1.1.1.1') exit 1;; '-6 route get 2606:4700:4700::1111') exit 0;; esac\nexit 1\n")
+    ip_stub.chmod(0o755)
+    cf_stub = bin_dir / "cloudflared"
+    cf_stub.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$CF_ARGS_FILE\"\n")
+    cf_stub.chmod(0o755)
+    harness = work / "service.sh"
+    body = """#!/bin/sh
+set -eu
+chown() { :; }
+systemctl() { :; }
+PATH="$PWD/bin:$PATH"
+export PATH
+CLOUDFLARED_BIN="$PWD/bin/cloudflared"
+CLOUDFLARED_RUN="$PWD/connector"
+CLOUDFLARED_SERVICE=cloudflared-sb-tunnel
+CLOUDFLARED_RUNTIME="$PWD/run"
+CONFIG_FILE="$PWD/config.json"
+ARGO_TOKEN_FILE="$PWD/token"
+ARGO_MODE=quick
+ARGO_PORT=25000
+SERVICE_KIND=systemd
+create_cloudflared_service
+sh -n connector
+CF_ARGS_FILE="$PWD/quick.args" ./connector
+ARGO_MODE=fixed
+printf token > token
+create_cloudflared_service
+sh -n connector
+CF_ARGS_FILE="$PWD/fixed.args" ./connector
+"""
+    harness.write_text("#!/bin/sh\nset -eu\n" + create + "\n" + body, encoding="utf-8")
+    env = dict(os.environ, PATH=f"{bin_dir}:{os.environ.get('PATH','')}")
+    subprocess.run(["sh", str(harness)], cwd=work, env=env, check=True)
+    for name in ("quick.args", "fixed.args"):
+        args = (work / name).read_text()
+        assert "--edge-ip-version 6" in args, args
+        assert "--protocol http2" in args, args
+    print("PASS: Quick and fixed Cloudflare Tunnel wrappers use IPv6 Edge and TCP/HTTP2 on IPv6-only VPS")
+
+assert "WEB_WS_TLS_ARGO_CONNECTIVITY=1" in SOURCE
+assert "sb-manager ws-check" in SOURCE
+print("PASS: manager includes read-only ws-check diagnostics and installation feature marker")

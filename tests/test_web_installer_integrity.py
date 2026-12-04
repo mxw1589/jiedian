@@ -2,6 +2,7 @@
 """The browser installer must pin the exact Shell artifact before replacement."""
 from pathlib import Path
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -34,6 +35,7 @@ assert 'sh "$SH" install-web-config "$CFG"' in html
 assert 'mv -f "$manager_stage" "$manager_target"' in manager
 assert 'mv -f "$manager_backup" "$manager_target"' in manager
 assert 'WEB_INSTALL_INTEGRITY=1' in html and 'WEB_MANAGER_LOCK=1' in html
+assert "require_marker 'WEB_INSTALL_PROGRESS=1'" in html
 assert 'CF_DIAGNOSTICS=1' in html and 'WARP_BACKEND_SELECTION=1' in html
 assert "require_marker 'WEB_IP_SUBSCRIPTIONS=1'" in html
 assert "require_marker 'SUBSCRIPTION_DEFAULT_NODE=1'" in html
@@ -57,6 +59,47 @@ for marker in re.findall(r"^require_marker '([^']+)'$", html, re.M):
 
 # Render the actual command template and parse it with POSIX sh.
 if shutil.which("node"):
+    browser_script = """
+const fs = require("fs");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const ui = html.split("<script>\\n")[1].split("\\nids.forEach(id=>{")[0];
+const fields = {};
+const document = {
+  getElementById(id) {
+    return fields[id] ||= {value: "", checked: false, addEventListener() {}};
+  }
+};
+eval(ui + `
+for(const id of ["pAnytls","pWs","pArgo","pSS2022","pReality","pNaive","pAnyReality","pSnell"]) fields[id].checked=true;
+fields.argoMode.value="quick";
+fields.tlsDomain.value="edge.example.com";
+fields.snellMode.value="default";
+fields.certMode.value="http01";
+const http=validate(cfgFromForm());
+fields.certMode.value="cloudflare";
+fields.cfZone.value="example.com";
+fields.cfToken.value="fixture-token";
+const dns=validate(cfgFromForm());
+fields.certMode.value="manual";
+fields.manualCertPath.value="/etc/ssl/fullchain.pem";
+fields.manualKeyPath.value="/etc/ssl/privkey.pem";
+const manual=validate(cfgFromForm());
+fields.manualKeyPath.value="relative.pem";
+let relativePathRejected=false;
+try { validate(cfgFromForm()); } catch { relativePathRejected=true; }
+process.stdout.write(JSON.stringify({http,dns,manual,relativePathRejected}));`);
+"""
+    configs = json.loads(subprocess.check_output(
+        ["node", "-e", browser_script, str(ROOT / "index.html")], encoding="utf-8"
+    ))
+    assert configs["http"]["cert_mode"] == "http01"
+    assert configs["http"]["protocol_policy"] == "preserve" and configs["http"]["node_ip_mode"] == "dual"
+    assert len(configs["http"]["protocols"]) == 8 and all(configs["http"]["protocols"].values())
+    assert configs["dns"]["cf_zone_name"] == "example.com" and configs["dns"]["cf_token"] == "fixture-token"
+    assert configs["manual"]["manual_cert_path"] == "/etc/ssl/fullchain.pem"
+    assert configs["manual"]["manual_key_path"] == "/etc/ssl/privkey.pem"
+    assert not configs["manual"]["cf_token"] and configs["relativePathRejected"]
+
     with tempfile.TemporaryDirectory(prefix="jiedian-web-command-") as td:
         generated = Path(td) / "generated-install.sh"
         node_script = """
@@ -141,6 +184,8 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
             f"# PROJECT_VERSION={version.group(1).decode()}\n"
             + "".join(f"# {marker}\n" for marker in markers)
             + 'test "$1" = install-web-config && test -s "$2" || exit 99\n'
+            + 'printf "65%% 准备 TLS 证书\\n" > "$SB_INSTALL_PROGRESS_FILE.tmp"\n'
+            + 'mv "$SB_INSTALL_PROGRESS_FILE.tmp" "$SB_INSTALL_PROGRESS_FILE"\n'
             + ': > "$READY"\n'
             + 'while [ ! -f "$GATE" ]; do sleep 0.05; done\n'
             + 'exit "$FIXTURE_RESULT"\n'
@@ -166,21 +211,28 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
             )
             rendered += '\nresult=$?\nprintf "login shell available\\n"\nexit "$result"\n'
             generated.write_bytes(rendered.encode())
-            with subprocess.Popen(
+            stdout_path, stderr_path = case / "stdout", case / "stderr"
+            with stdout_path.open("wb") as out, stderr_path.open("wb") as err, subprocess.Popen(
                 ["sh", "-c", 'PATH="$PWD/bin:$PATH"; export PATH; exec sh ./generated-install.sh'],
                 cwd=td, env=dict(env, READY=f"{name}/ready", GATE=f"{name}/gate", FIXTURE_RESULT=str(result)),
-                encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                stdout=out, stderr=err,
                 start_new_session=interrupt is not None
             ) as launcher:
                 try:
                     wait_until(lambda: ready.exists() or launcher.poll() is not None, "installer start")
-                    assert ready.exists(), launcher.communicate(timeout=10)
+                    assert ready.exists(), stderr_path.read_text(encoding="utf-8")
                     status, = (case / "logs").glob("*.exit")
+                    progress, = (case / "logs").glob("*.progress")
                     assert status.read_text(encoding="utf-8").strip() == "running"
                     assert launcher.poll() is None, "launcher returned before install completed"
+                    wait_until(
+                        lambda: "65% 准备 TLS 证书" in stdout_path.read_text(encoding="utf-8"),
+                        "live progress in the waiting terminal"
+                    )
+                    assert "100%" not in stdout_path.read_text(encoding="utf-8")
                     if interrupt is not None:
                         os.killpg(launcher.pid, interrupt)
-                        launcher.communicate(timeout=10)
+                        launcher.wait(timeout=10)
                         assert launcher.returncode != 0
                         assert status.read_text(encoding="utf-8").strip() == "running"
                     gate.touch()
@@ -188,11 +240,13 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
                         lambda: status.read_text(encoding="utf-8").strip() == str(result),
                         "installer exit status"
                     )
+                    assert progress.read_text(encoding="utf-8").strip().startswith("100%" if result == 0 else "65%")
                     if interrupt is None:
-                        stdout, stderr = launcher.communicate(timeout=10)
+                        launcher.wait(timeout=10)
+                        stdout, stderr = (path.read_text(encoding="utf-8") for path in (stdout_path, stderr_path))
                         assert launcher.returncode == result, (stdout, stderr)
                         assert "login shell available" in stdout
-                        assert ("安装完成。" in stdout if result == 0 else f"退出码：{result}" in stderr)
+                        assert ("100% 安装完成。" in stdout if result == 0 else f"退出码：{result}" in stderr)
                 finally:
                     gate.touch()
 
@@ -203,4 +257,4 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
             run_launcher("interrupt", 0, signal.SIGINT)
 
 
-print("PASS: web installer pins the artifact, waits with its original exit status, and survives SSH disconnect")
+print("PASS: web installer forms, artifact integrity, staged progress, exact exit status, and SSH disconnect")

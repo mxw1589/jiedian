@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Check quick and fixed Argo config generation without contacting Cloudflare."""
+import gzip
+import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -83,9 +86,10 @@ ARGO_PORT=24800
 SERVICE_KIND=systemd
 create_cloudflared_service
 sh -n connector
-grep -q -- 'tunnel --no-autoupdate --loglevel info --url' connector
+grep -q -- 'tunnel --edge-ip-version \"\$edge_ip_version\" --protocol http2 --no-autoupdate --loglevel info --url' connector
 ! grep -q -- '--token-file' connector
 grep -q 'RuntimeDirectory=cloudflared-sb-tunnel' cloudflared.service
+grep -q 'RuntimeDirectoryPreserve=yes' cloudflared.service
 ! argo_quick_hostname
 printf '%s\n' 'INF Registered tunnel connection connIndex=0 protocol=quic' >> run/quick.log
 [ "$(argo_quick_hostname)" = new-tunnel.trycloudflare.com ]
@@ -99,7 +103,8 @@ ARGO_MODE=fixed
 printf '%s\n' synthetic > token
 create_cloudflared_service
 sh -n connector
-grep -q -- 'tunnel --no-autoupdate run --token-file' connector
+grep -q -- 'tunnel --edge-ip-version \"\$edge_ip_version\" --protocol http2 --no-autoupdate --loglevel info run --token-file' connector
+grep -q 'fixed.log' connector
 ! grep -q -- '--url' connector
 STATE_FILE=quick.json
 manager_state_is_valid
@@ -114,7 +119,53 @@ STATE_FILE=invalid.json
     rc_update = stub_bin / "rc-update"
     rc_update.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     rc_update.chmod(0o755)
-    test_env = dict(__import__("os").environ, PATH=f"{stub_bin}:{__import__('os').environ.get('PATH', '')}")
+    test_env = dict(os.environ, PATH=f"{stub_bin}:{os.environ.get('PATH', '')}")
     subprocess.run(["sh", "./harness.sh"], cwd=tmp, check=True, env=test_env)
 
 print("PASS: fixed and quick Argo input, service command, hostname registration, and state compatibility")
+
+with tempfile.TemporaryDirectory(prefix="jiedian-cloudflared-package-") as tmp:
+    work = Path(tmp)
+    binary = b"synthetic cloudflared payload\n"
+    digest = hashlib.sha256(binary).hexdigest()
+    package = "pool/main/c/cloudflared/cloudflared_2026.12.0_amd64.deb"
+    index = gzip.compress((f"Package: cloudflared\nArchitecture: amd64\n"
+                           f"Filename: {package}\nSHA256: {digest}\n").encode())
+    (work / "Packages.gz").write_bytes(index)
+    (work / "Release").write_bytes((f"SHA256:\n {hashlib.sha256(index).hexdigest()} "
+                                    f"{len(index)} main/binary-amd64/Packages.gz\n").encode())
+    (work / "package.deb").write_bytes(binary)
+    dpkg = work / "dpkg-deb"
+    dpkg.write_bytes(b'#!/bin/sh\n[ "$1" = -x ] || exit 1\nmkdir -p "$3/usr/bin"\ncp "$2" "$3/usr/bin/cloudflared"\n')
+    dpkg.chmod(0o755)
+    function = SOURCE.split("download_cloudflared_package() (", 1)[1].split("\n)\n", 1)[0]
+    harness = r'''
+OS_FAMILY=debian
+PATH="$PWD:$PATH"
+curl() {
+    while [ "$1" != -o ]; do url=$1; shift; done
+    case "$url" in
+        *cloudflare-main.gpg|*InRelease) touch "$2" ;;
+        *Packages.gz) cp "$PWD/Packages.gz" "$2" ;;
+        */pool/main/c/cloudflared/cloudflared_2026.12.0_amd64.deb) cp "$PWD/package.deb" "$2" ;;
+        *) return 7 ;;
+    esac
+}
+gpgv() {
+    [ "$1" = --keyring ] && [ "$3" = --output ] && [ "${BAD_SIGNATURE:-0}" = 0 ] || return 1
+    cp "$PWD/Release" "$4"
+}
+'''
+    (work / "harness.sh").write_bytes(("set -eu\n" + harness + "\ndownload_cloudflared_package() (" + function + "\n)\n"
+        + "download_cloudflared_package amd64 ./cloudflared\n").encode())
+    command = ["sh", "./harness.sh"]
+    subprocess.run(command, cwd=tmp, check=True)
+    assert (work / "cloudflared").read_bytes() == binary
+    (work / "cloudflared").unlink()
+    assert subprocess.run(command, cwd=tmp, env=dict(os.environ, BAD_SIGNATURE="1")).returncode != 0
+    assert not (work / "cloudflared").exists()
+    (work / "package.deb").write_bytes(b"wrong payload")
+    assert subprocess.run(command, cwd=tmp, stderr=subprocess.DEVNULL).returncode != 0
+    assert not (work / "cloudflared").exists()
+
+print("PASS: Cloudflare package fallback verifies the signed index and rejects a bad signature or package hash")

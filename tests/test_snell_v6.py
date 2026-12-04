@@ -99,6 +99,7 @@ APP_DIR="{app}"
 CONFIG_FILE="{config_path}"
 STATE_FILE="{state_path}"
 SB_BIN="{core_stub}"
+NODE_IP_MODE=dual
 ENABLE_ANYTLS=0
 ENABLE_WS_TLS=0
 ENABLE_WS_ARGO=0

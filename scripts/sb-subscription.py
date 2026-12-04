@@ -99,7 +99,8 @@ def installed_nodes(state):
     ip_mode = state.get("node_ip_mode", "dual")
     origin = state.get("origin_addr")
     origin6 = state.get("origin_ipv6")
-    origins = [host for host in dict.fromkeys((origin, origin6)) if allowed_host(host, ip_mode)]
+    origin_candidates = {"ipv4": (origin,), "ipv6": (origin6,)}.get(ip_mode, (origin, origin6))
+    origins = [host for host in dict.fromkeys(origin_candidates) if allowed_host(host, ip_mode)]
     snell_origins = {"ipv4": [origin], "ipv6": [origin6]}.get(ip_mode, origins)
     snell_psk = state.get("snell_v6_psk")
     snell_mode = state.get("snell_v6_mode") or "default"
@@ -151,16 +152,26 @@ def installed_nodes(state):
     legacy_argo = "enabled_ws_argo" not in state and state.get("ws_mode") == "argo"
     if legacy_argo and state.get("enabled_ws_tls", True):
         host = state.get("argo_host")
-        add_ws("vless+ws+tls-argo", preferred or host, 443, state.get("ws_uuid"), state.get("ws_path"), host, host)
+        server = preferred if allowed_host(preferred, ip_mode) else host
+        add_ws("vless+ws+tls-argo", server, 443, state.get("ws_uuid"), state.get("ws_path"), host, host)
     elif state.get("enabled_ws_tls", True):
-        add_ws("vless+ws+tls", preferred or tls_domain, state.get("ws_port"),
-               state.get("ws_uuid"), state.get("ws_path"), tls_domain, state.get("ws_host") or tls_domain)
+        server = preferred or tls_domain
+        if server != tls_domain and allowed_host(server, ip_mode):
+            servers = [server]
+        elif ip_mode == "dual":
+            servers = [tls_domain, *origins]
+        else:
+            servers = origins or [tls_domain]
+        for host in dict.fromkeys(servers):
+            add_ws("vless+ws+tls", host, state.get("ws_port"),
+                   state.get("ws_uuid"), state.get("ws_path"), tls_domain, state.get("ws_host") or tls_domain)
     if state.get("enabled_ws_argo"):
         if state.get("argo_mode") == "quick":
             host = server = quick_hostname(state.get("argo_port"))
         else:
             host = state.get("argo_host")
-            server = state.get("argo_server") or host
+            preferred_argo = state.get("argo_server")
+            server = preferred_argo if allowed_host(preferred_argo, ip_mode) else host
         add_ws("vless+ws+tls-argo", server, 443, state.get("argo_uuid"), state.get("argo_path"), host, host)
     return nodes
 

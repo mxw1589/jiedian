@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 from pathlib import Path
-import re, collections, subprocess, sys
+import re, collections, subprocess, sys, json, hashlib
 
 root = Path(__file__).resolve().parents[1]
 html = (root / "index.html").read_text(encoding="utf-8")
@@ -28,6 +28,16 @@ for ref in re.findall(r'"([^"]+)"', ids_arr.group(1)):
 
 assert 'v1.5.4' in html
 version = re.search(r'^# PROJECT_VERSION=(\S+)$', shell, re.M).group(1)
+manifest = json.loads((root / "release.json").read_text(encoding="utf-8"))
+manager_sha = hashlib.sha256((root / "sb-manager-debian-alpine.sh").read_bytes()).hexdigest()
+assert manifest["version"] == version
+assert manifest["sha256"] == manager_sha
+assert f'const EXPECTED_SHA256="{manager_sha}";' in html
+assert "WEB_ADDRESS_FAMILY_AUTO=1" in shell and "WEB_HTTP01_DUAL_LISTEN=1" in shell
+assert "WEB_DEBIAN_APT_RECOVERY=1" in shell
+assert "require_marker 'WEB_ADDRESS_FAMILY_AUTO=1'" in html
+assert "require_marker 'WEB_HTTP01_DUAL_LISTEN=1'" in html
+assert "require_marker 'WEB_DEBIAN_APT_RECOVERY=1'" in html
 assert f'<meta name="application-version" content="{version}">' in html
 assert f'<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v{version}</strong>' in html
 assert html.index('<div class="version-banner">') < html.index('<div class="wrap">')
@@ -41,10 +51,15 @@ assert 'sh "$SH" install-web-config "$CFG"' in html
 assert 'run_manager_install install_web_config "$2"' in shell
 assert '--retry 2 --retry-delay 2 --connect-timeout 10 --max-time 180 "$RAW_URL"' in html and 'wget -q -T 180' in html
 assert 'nohup sh "$RUNNER"' in html and "trap '' HUP" in html
+assert "PROGRESS_BAR=$(awk" in html and "已等待 %s 秒" in html
+run_tests = (root / "tests/run-tests.sh").read_text(encoding="utf-8")
+assert "printf '%s\\n' '#!/bin/sh' 'exit 0' > \"$probe_file\"" in run_tests
 assert "EXPECTED_SHA256='${EXPECTED_SHA256}'" in html
 assert 'STATUS_FILE="$STATUS"' in html
-assert 'cert_mode:certMode' in html and 'const certMode=certNeeded?"http01":"none"' in html
-assert 'id="cfZone"' not in html and 'id="cfToken"' not in html
+assert 'cert_mode:certMode' in html
+assert all(f'<option value="{mode}">' in html for mode in ("http01", "cloudflare", "manual"))
+assert 'id="cfZone"' in html and 'id="cfToken" type="password"' in html
+assert 'manual_cert_path:manualCert' in html and 'manual_key_path:manualCert' in html
 assert 'id="nodePrefix"' in html and 'node_prefix:v("nodePrefix")' in html
 assert "require_marker 'WEB_CONFIG_SCHEMA=11'" in html
 assert "WEB_PROTOCOL_POLICY=1" in shell
@@ -88,7 +103,7 @@ assert "require_marker 'WEB_NAIVE_H2_ALPN=1'" in html
 assert "require_marker 'WEB_NAIVE_UOT_CLIENT=1'" in html
 assert "require_marker 'WEB_NAIVE_DIAGNOSTICS=1'" in html
 print("PASS: HTML IDs and JavaScript DOM references")
-print("PASS: schema 11 + HTTP-01 no-CF-credentials config + Snell v6")
+print("PASS: schema 11, certificate methods and Snell v6")
 print("PASS: node-prefix field and prefix-first server naming")
 print("PASS: Shadowsocks 2022 SIP002 URL construction")
 print("PASS: schema 11 strict port handling + rollback-safe ACME cert installation")

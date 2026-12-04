@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f3f6fb">
-<meta name="application-version" content="1.5.16">
-<!-- Jiedian Manager release: v1.5.16 -->
-<title>sing-box Linux 安装与管理面板 v1.5.16</title>
+<meta name="application-version" content="1.5.19">
+<!-- Jiedian Manager release: v1.5.19 -->
+<title>sing-box Linux 安装与管理面板 v1.5.19</title>
 <style>
 :root{color-scheme:light;--bg:#f3f6fb;--surface:#fff;--soft:#f8faff;--line:#dce4ef;--line2:#c8d5e5;--text:#17243a;--muted:#64748b;--blue:#2563eb;--green:#15803d;--greenbg:#f0fdf4;--amber:#92400e;--amberbg:#fffbeb;--red:#b91c1c}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:13px/1.55 Inter,"Segoe UI","Microsoft YaHei",system-ui,sans-serif}.version-banner{display:flex;align-items:center;gap:10px;min-height:34px;padding:6px max(14px,calc((100vw - 1160px)/2 + 16px));background:#17243a;color:#eaf1fb;font-size:11px;letter-spacing:.04em}.version-banner strong{display:inline-block;padding:2px 9px;border-radius:999px;background:#dbeafe;color:#1d4ed8;font-size:11px}.version-banner .version-note{color:#c5d2e4;letter-spacing:0}a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}.wrap{max-width:1160px;margin:auto;padding:16px 16px 30px}header{padding:15px 18px;margin-bottom:12px;background:#fff;border:1px solid var(--line);border-radius:14px}h1{font-size:23px;line-height:1.25;margin:0 0 5px}.sub,.small,.hint{color:var(--muted)}.sub{font-size:12px}.legend{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:9px;font-size:11px;color:var(--muted)}.mark{display:inline-block;border-radius:5px;padding:1px 6px;font-size:10px;font-style:normal;font-weight:700;vertical-align:middle;margin-left:4px}.req{color:#b91c1c;background:#fef2f2;border:1px solid #fecaca}.opt{color:#475569;background:#f1f5f9;border:1px solid #e2e8f0}.def{color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe}.layout{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.panel{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:15px}.panelhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}.panel h2{font-size:15px;line-height:1.3;margin:0}.panel h3{font-size:12px;margin:10px 0 7px;color:#33445d}.badge{font-size:10px;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;border-radius:99px;padding:2px 7px;white-space:nowrap;font-weight:650}.protocols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.protocol-row{display:grid;grid-template-columns:minmax(0,1fr) 108px;align-items:center;gap:5px;min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--soft);padding:5px 7px;transition:border-color .15s,background .15s}.protocol-row.active{border-color:#9bbcf7;background:#f2f7ff}.policy-panel{margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fbfdff}.policy-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.policy-btn{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;text-align:left;white-space:normal;background:#fff;border:1px solid var(--line2);color:#33445d;padding:8px 10px}.policy-btn b{font-size:11px;line-height:1.35}.policy-btn small{font-size:10px;line-height:1.4;font-weight:450;color:var(--muted)}.policy-btn.active{background:#eff6ff;border-color:#60a5fa;color:#1d4ed8;box-shadow:0 0 0 2px #3b82f61a}.policy-btn.active small{color:#375985}.ipmode-panel{margin-top:10px}.ipmode-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.ipmode-btn{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;text-align:left;white-space:normal;background:#fff;border:1px solid var(--line2);color:#33445d;padding:8px 9px}.ipmode-btn b{font-size:11px;line-height:1.35}.ipmode-btn small{font-size:10px;line-height:1.4;color:var(--muted);font-weight:450}.ipmode-btn.active{background:#eff6ff;border-color:#60a5fa;color:#1d4ed8;box-shadow:0 0 0 2px #3b82f61a}.ipmode-btn.active small{color:#375985}.protocol-choice{display:flex;align-items:center;gap:7px;min-width:0;cursor:pointer}.protocol-choice input{width:15px;height:15px;flex:0 0 auto;accent-color:var(--blue)}.protocol-copy{display:block;min-width:0}.protocol-copy b{font-size:11px;display:block;line-height:1.35}.protocol-copy small{display:block;font-size:9px;color:var(--muted);line-height:1.3;margin-top:1px}.port-cell{display:flex;align-items:center;justify-content:flex-end;gap:4px;min-width:0}.port-kind{font-size:9px;color:var(--muted);white-space:nowrap}.protocol-port{width:72px;min-width:0;border:1px solid var(--line2);border-radius:6px;padding:5px 5px;background:#fff;color:var(--text);font-family:inherit;font-size:11px;line-height:1.2;text-align:center;outline:none}.protocol-port:focus{border-color:#60a5fa;box-shadow:0 0 0 2px #3b82f61f}.protocol-port:disabled{background:#f1f5f9;color:#a0aec0;cursor:not-allowed}.subpanel{margin-top:11px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fbfdff}.subhead{font-size:12px;font-weight:750;margin-bottom:7px;color:#263b59}.field{display:grid;grid-template-columns:175px minmax(0,1fr);align-items:center;gap:8px;margin:7px 0}.field label{font-size:11px;font-weight:650;color:#33445d}.field input,.field select{width:100%;min-width:0;background:#fff;border:1px solid var(--line2);border-radius:7px;padding:7px 9px;color:var(--text);font-family:inherit;font-size:12px;line-height:1.3;outline:none}.field input:focus,.field select:focus,.protocol-port:focus{border-color:#60a5fa;box-shadow:0 0 0 2px #3b82f61f}.field input:disabled,.field select:disabled,.protocol-port:disabled{background:#f1f5f9;color:#94a3b8;cursor:not-allowed}.field input::placeholder{color:#94a3b8}.hint{grid-column:2;font-size:10px;line-height:1.35;margin-top:-4px}.divider{height:1px;background:var(--line);margin:10px 0}.portgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.port{border:1px solid var(--line);border-radius:8px;padding:7px;background:var(--soft);min-width:0}.port label{display:block;font-size:10px;font-weight:650;color:#33445d;margin-bottom:4px}.port input{width:100%;border:1px solid var(--line2);border-radius:6px;padding:6px;color:var(--text);font-family:inherit;font-size:12px;min-width:0}.notice{margin-top:9px;padding:8px 10px;border:1px solid #f5d48a;background:var(--amberbg);color:#854d0e;border-radius:8px;font-size:11px;line-height:1.5}.notice.ok{border-color:#bbf7d0;background:var(--greenbg);color:#166534}.notice.error{border-color:#fecaca;background:#fef2f2;color:#991b1b}.hidden{display:none!important}.advanced{margin-top:7px;border-top:1px dashed var(--line2);padding-top:7px}.advanced summary,details summary{cursor:pointer;color:#1d4ed8;font-size:11px;font-weight:650}.actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}button{border:1px solid var(--blue);background:#2563eb;color:white;border-radius:7px;padding:7px 11px;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer}button.secondary{background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8}button.ghost{background:white;border-color:var(--line2);color:#33445d}button:disabled{opacity:.45;cursor:not-allowed}.commands{margin-top:12px}.commandgrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(260px,.65fr);gap:10px}.commandcard{min-width:0;border:1px solid var(--line);border-radius:10px;padding:10px;background:#fff}.commandhead{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:6px;font-size:12px;font-weight:750}.commandhead span{font-size:10px;font-weight:500;color:var(--muted)}.command{display:block;width:100%;min-height:138px;resize:vertical;background:#f8fafc;color:#17243a;border:1px solid var(--line2);border-radius:7px;padding:9px;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;overflow:auto}.command.short{min-height:72px}.status{font-size:11px;margin:5px 0;color:var(--muted)}.status.ok{color:var(--green)}.status.error{color:var(--red)}.help{margin-top:10px}.help details{border:1px solid var(--line);border-radius:9px;background:#fff;padding:9px 11px}.help ol{margin:7px 0 0 18px;padding:0}.footer{text-align:center;color:#718096;font-size:10px;padding-top:15px}.footnote{font-size:10px;color:var(--muted);margin-top:7px;line-height:1.45}
@@ -17,7 +17,7 @@
 </style>
 </head>
 <body>
-<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.16</strong><span class="version-note">Argo 隧道 · WARP 域名分流</span></div>
+<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.19</strong><span class="version-note">Argo 隧道 · WARP 域名分流</span></div>
 <div class="wrap">
 <header>
   <h1>⚡ sing-box Linux 安装与管理</h1>
@@ -35,7 +35,7 @@
   <div class="panelhead"><h2>① 选择协议</h2><span class="badge">可单选 / 多选</span></div>
   <div class="notice">
     <b>域名填写说明</b><br>
-    Argo 固定隧道使用 Cloudflare Public Hostname 和 Tunnel Token，临时隧道自动获得域名。直连 TLS 协议使用 Let's Encrypt HTTP-01，证书域名须解析到 VPS，公网 TCP 80 须可访问。
+    Argo 固定隧道使用 Cloudflare Public Hostname 和 Tunnel Token，临时隧道自动获得域名。直连 TLS 协议可使用 HTTP-01、Cloudflare DNS-01 或 VPS 上已有的证书。
   </div>
   <div class="protocols">
     <div class="protocol-row" id="portAnytlsWrap"><label class="protocol-choice" for="pAnytls"><input type="checkbox" id="pAnytls"><span class="protocol-copy"><b>AnyTLS</b><small>TLS 证书 · TCP</small></span></label><div class="port-cell"><span class="port-kind">TCP</span><input class="protocol-port" id="portAnytls" type="number" min="1024" max="65535" placeholder="自动" disabled></div></div>
@@ -50,18 +50,18 @@
   <div class="policy-panel">
     <div class="subhead">已有安装的更新方式</div>
     <div class="policy-actions" role="group" aria-label="已有安装的更新方式">
-      <button type="button" id="replaceOldProtocols" class="policy-btn active" aria-pressed="true">
-        <b>覆盖安装（默认）</b>
+      <button type="button" id="replaceOldProtocols" class="policy-btn" aria-pressed="false">
+        <b>覆盖安装</b>
         <small>应用本次参数，移除未勾选的旧协议。</small>
       </button>
-      <button type="button" id="keepOldProtocols" class="policy-btn" aria-pressed="false">
-        <b>保留以前的协议</b>
+      <button type="button" id="keepOldProtocols" class="policy-btn active" aria-pressed="true">
+        <b>保留以前的协议（默认）</b>
         <small>本次勾选项新增或更新，未勾选的旧协议继续启用。</small>
       </button>
     </div>
-    <div id="protocolPolicyHint" class="footnote">在现有服务上应用本次配置。需要继续使用的协议，请在本次勾选。</div>
+    <div id="protocolPolicyHint" class="footnote">保留模式下，未勾选的旧协议、端口和凭据继续使用。</div>
   </div>
-  <div id="portHint" class="footnote">覆盖安装时，留空的端口自动分配。需要沿用当前端口时，请填入端口号。</div>
+  <div id="portHint" class="footnote">保留模式下，端口留空会优先沿用上次端口，否则自动分配。</div>
   <div id="selectionHint" class="notice ok">默认选择 VLESS + WebSocket + Argo。只会显示当前选择需要的参数。</div>
 
   <div id="wsSection" class="subpanel">
@@ -81,13 +81,13 @@
     <div id="directWsFields" class="hidden">
       <div class="notice">直连模式需要你自己的 TLS 域名和证书；若使用 HTTP-01，还必须确保公网 TCP 80 可访问。</div>
       <label id="shareWsAddressField" class="hidden"><input id="shareWsAddress" type="checkbox" checked> 直连 WS 与 Argo 共用优选域名 / IP，只填一次</label>
-      <div class="field"><label for="wsServer"><span id="wsServerLabel">直连 WS 优选域名 / IP</span> <i class="mark opt">可选</i></label><input id="wsServer" placeholder="默认使用 TLS 证书域名"></div>
+      <div class="field"><label for="wsServer"><span id="wsServerLabel">直连 WS 优选域名 / IP</span> <i class="mark opt">可选</i></label><input id="wsServer" placeholder="留空自动使用源站地址"></div>
       <details class="advanced">
         <summary>直连 WS 高级设置</summary>
         <div class="field"><label for="directWsHost">自定义 WS HTTP Host <i class="mark opt">可选</i></label><input id="directWsHost" placeholder="默认使用 TLS 证书域名"></div>
       </details>
     </div>
-    <div class="footnote">优选域名 / IP 是客户端的连接地址。请填写域名、IPv4 或裸 IPv6。覆盖安装留空会使用各自的默认域名。保留模式留空会沿用原值，填 <code>-</code> 可恢复默认。Argo 公网端口为 443。</div>
+    <div class="footnote">直连 WS 会同时生成 TLS 域名和可用源站 IP 节点。若域名已开启 Cloudflare 橙云代理，可用域名节点为 IPv4 / IPv6 客户端提供边缘入口；若 DNS Only，则客户端必须能访问源站对应地址族。Argo 固定隧道的 Public Hostname Service 必须指向 <code>http://127.0.0.1:本机Argo端口</code>，并启用 WebSockets。客户端连接地址可填域名、IPv4 或裸 IPv6。保留模式留空会沿用原值，填 <code>-</code> 可恢复自动选择。Argo 公网端口为 443。</div>
   </div>
 </section>
 
@@ -100,7 +100,7 @@
     <div class="subhead">节点 IP 类型</div>
     <div class="ipmode-actions" role="group" aria-label="节点 IP 类型">
       <button type="button" id="nodeIpDual" class="ipmode-btn active" aria-pressed="true">
-        <b>IPv4 + IPv6</b><small>双栈节点（默认）</small>
+        <b>自动检测</b><small>双栈 VPS 启用 IPv4 + IPv6</small>
       </button>
       <button type="button" id="nodeIpV4" class="ipmode-btn" aria-pressed="false">
         <b>仅 IPv4</b><small>只输出 IPv4 地址节点</small>
@@ -109,14 +109,14 @@
         <b>仅 IPv6</b><small>只输出 IPv6 地址节点</small>
       </button>
     </div>
-    <div id="nodeIpModeHint" class="footnote">双栈模式需要 IPv4 / 域名地址和 IPv6 地址。该选项只筛选明确的 IP 地址；域名型节点保留域名，由客户端 DNS 解析 A / AAAA。</div>
+    <div id="nodeIpModeHint" class="footnote">自动检测优先启用双栈：必须同时检测到 IPv4 / IPv6 原生出站路由和对应公网入口；只有一个地址族可用时自动降级为单栈。NAT64 仅作为 IPv4 出站诊断，不会冒充 IPv4 入口。</div>
   </div>
 
   <div id="originFields" class="subpanel hidden">
     <div class="subhead">源站地址 <i class="mark opt">可选，自动检测</i></div>
-    <div class="field"><label for="originIPv4">源站 IPv4 / 域名</label><input id="originIPv4" placeholder="留空自动检测 IPv4"></div>
-    <div class="field"><label for="originIPv6">源站 IPv6</label><input id="originIPv6" placeholder="留空自动检测 IPv6"></div>
-    <div class="footnote">这里填能直达 VPS 的公网 IP 或 DNS-only 解析域名，所选的普通 AnyTLS、NaiveProxy、Reality、Shadowsocks 2022 和 Snell v6 共用，不用分别填。别填 Cloudflare 优选地址或 Tunnel 域名；两项留空时由 VPS 自动检测。</div>
+    <div class="field"><label for="originIPv4">IPv4 公网入口 / 映射地址</label><input id="originIPv4" placeholder="留空自动检测；NAT VPS 填公网映射 IPv4"></div>
+    <div class="field"><label for="originIPv6">IPv6 公网入口</label><input id="originIPv6" placeholder="留空自动检测 IPv6"></div>
+    <div class="footnote">这里填写客户端连接 VPS 的公网入口地址；VPS 出站路由会独立检测。双栈要求 IPv4 和 IPv6 均有可用入口及原生出站路由。NAT VPS 请填写服务商提供的公网 IPv4 映射地址；NAT64 共享出口不算 IPv4 入站。NaiveProxy 需要数值型公网 IP。</div>
   </div>
 
   <div id="snellFields" class="subpanel hidden">
@@ -133,8 +133,20 @@
   <div id="certFields" class="subpanel hidden">
     <div class="subhead">TLS 证书（仅 AnyTLS / Naive / 直连 WS 需要）</div>
     <div class="field"><label for="tlsDomain">TLS 证书域名 / SNI <i id="tlsDomainMark" class="mark req">必填</i></label><input id="tlsDomain" placeholder="例如 direct.example.com" aria-errormessage="tlsDomainError"><span id="tlsDomainError" class="hint field-error hidden">请填写 TLS 证书域名。</span></div>
-    <div class="footnote">填写证书要覆盖的完整域名，并将其 A/AAAA 记录解析到 VPS。AnyTLS、NaiveProxy 和直连 WS 共用此值；直连 WS 的 Host 默认也用它。不填优选域名/IP；建议与 Tunnel 绑定域名不同。</div>
-    <div class="notice ok">证书自动使用 Let's Encrypt HTTP-01 签发和续期，不需要 Cloudflare 根域名、DNS API Token 或 Zone ID。请确保域名解析到 VPS，且公网 TCP 80 可访问。</div>
+    <div class="footnote">填写证书要覆盖的完整域名。AnyTLS、NaiveProxy 和直连 WS 共用此值；直连 WS 的 Host 默认使用这个域名。</div>
+    <div class="field"><label for="certMode">证书方式</label><select id="certMode"><option value="http01">Let's Encrypt HTTP-01</option><option value="cloudflare">Cloudflare DNS-01</option><option value="manual">使用 VPS 上已有证书</option></select></div>
+    <div id="http01Fields" class="notice ok">请让 A / AAAA 记录直接解析到 VPS，并开放公网 TCP 80。若 Cloudflare 使用橙云代理且返回 HTTP 521，表示边缘无法连接源站；请检查 AAAA、源站 IPv6 入站和 TCP 80，或改用 Cloudflare DNS-01。</div>
+    <div id="cloudflareCertFields" class="hidden">
+      <div class="field"><label for="cfZone">Cloudflare 区域域名 <i class="mark req">必填</i></label><input id="cfZone" placeholder="例如 example.com"></div>
+      <div class="field"><label for="cfToken">Cloudflare DNS API Token <i class="mark req">必填</i></label><input id="cfToken" type="password" autocomplete="off"></div>
+      <div class="field"><label for="cfZoneId">Cloudflare Zone ID <i class="mark opt">可选</i></label><input id="cfZoneId" maxlength="32"></div>
+      <div class="field"><label for="cfEmail">ACME 账户邮箱 <i class="mark opt">可选</i></label><input id="cfEmail" type="email"></div>
+      <div class="footnote">Token 需要目标区域的 DNS 编辑和区域读取权限。Token 会写入安装命令，网页不会将它保存到历史或导出的 JSON。</div>
+    </div>
+    <div id="manualCertFields" class="hidden">
+      <div class="field"><label for="manualCertPath">VPS 上的证书链路径 <i class="mark req">必填</i></label><input id="manualCertPath" placeholder="/etc/ssl/example/fullchain.pem"></div>
+      <div class="field"><label for="manualKeyPath">VPS 上的证书私钥路径 <i class="mark req">必填</i></label><input id="manualKeyPath" placeholder="/etc/ssl/example/privkey.pem"></div>
+    </div>
   </div>
 
 
@@ -154,7 +166,7 @@
   <div class="commandgrid">
     <div class="commandcard">
       <div class="commandhead">安装命令 <span>配置完整后自动生成</span></div>
-      <div class="footnote">已有安装时，默认使用这次的勾选和参数覆盖服务配置。</div>
+      <div class="footnote">在 VPS 上运行后会显示安装阶段和百分比。断开 SSH 后后台安装继续。</div>
       <div id="formStatus" class="status" role="status">正在等待配置。</div>
       <textarea id="commandOutput" class="command" rows="7" readonly placeholder="选择协议并填写必填项后，安装命令会自动显示在这里。"></textarea>
       <div class="actions">
@@ -228,27 +240,28 @@
 </div>
 <script>
 "use strict";
-const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.16";
-const EXPECTED_VERSION="1.5.16";
-const EXPECTED_SHA256="9da67a7c4ff6f6ce01db8aa08cbc0df40ae1e7d42dcce9890b712cc885d4eed0";
+const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.19";
+const EXPECTED_VERSION="1.5.19";
+const EXPECTED_SHA256="e087ea24340273f02ab6b991ac133ae44c0d088ade802f95271de0d10e72879a";
 const UNINSTALL_COMMAND="sb-manager uninstall";
 const INVALID_PORT_MESSAGE="已启用协议的手动端口必须是 1024–65535 的整数。";
 const $=id=>document.getElementById(id);
-let protocolPolicy="replace";
+let protocolPolicy="preserve";
 let nodeIpMode="dual";
-const ids=["pAnytls","pWs","pArgo","pSS2022","pReality","pNaive","pAnyReality","pSnell","argoMode","argoServer","argoHost","argoTunnelName","argoToken","directWsHost","wsServer","shareWsAddress","nodePrefix","originIPv4","originIPv6","realitySni","tlsDomain","portAnytls","portWs","portArgo","portSS2022","portReality","portNaive","portAnyReality","portSnell","snellMode"];
+const ids=["pAnytls","pWs","pArgo","pSS2022","pReality","pNaive","pAnyReality","pSnell","argoMode","argoServer","argoHost","argoTunnelName","argoToken","directWsHost","wsServer","shareWsAddress","nodePrefix","originIPv4","originIPv6","realitySni","tlsDomain","certMode","cfZone","cfToken","cfZoneId","cfEmail","manualCertPath","manualKeyPath","portAnytls","portWs","portArgo","portSS2022","portReality","portNaive","portAnyReality","portSnell","snellMode"];
 const v=id=>$(id).value.trim();
 const tunnelName=()=>v("argoTunnelName").replace(/ {2,}/g," ");
 const protocolLabels={anytls:"AnyTLS",ws_tls:"直连 WS TLS",ws_argo:"Argo WS TLS",ss2022:"Shadowsocks 2022",vless_reality:"VLESS + Reality",naive:"NaiveProxy",anytls_reality:"AnyTLS + Reality",snell_v6:"Snell v6"};
 const selectedNames=p=>Object.entries(protocolLabels).filter(([key])=>p[key]).map(([,label])=>label).join("、");
 function selected(){return {anytls:$("pAnytls").checked,ws_tls:$("pWs").checked,ws_argo:$("pArgo").checked,ss2022:$("pSS2022").checked,vless_reality:$("pReality").checked,naive:$("pNaive").checked,anytls_reality:$("pAnyReality").checked,snell_v6:$("pSnell").checked};}
 function needsCert(p){return p.anytls||p.naive||p.ws_tls;}
-function needsOrigin(p){return p.anytls||p.vless_reality||p.naive||p.anytls_reality||p.ss2022||p.snell_v6;}
+function needsOrigin(p){return p.ws_tls||p.anytls||p.vless_reality||p.naive||p.anytls_reality||p.ss2022||p.snell_v6;}
 function sharesWsAddress(p){return p.ws_tls&&p.ws_argo&&v("argoMode")==="fixed"&&$("shareWsAddress").checked;}
 function b64(s){return btoa(unescape(encodeURIComponent(s)));}
 function cfgFromForm(){
   const p=selected(),certNeeded=needsCert(p);
-  const certMode=certNeeded?"http01":"none";
+  const certMode=certNeeded?v("certMode"):"none";
+  const dnsCert=certMode==="cloudflare",manualCert=certMode==="manual";
   const tlsDomain=certNeeded?v("tlsDomain"):"";
   const argoMode=p.ws_argo?v("argoMode"):"fixed",fixedArgo=p.ws_argo&&argoMode==="fixed";
   const wsHost=p.ws_tls?v("directWsHost"):"";
@@ -264,7 +277,9 @@ function cfgFromForm(){
     reality_sni:(p.vless_reality||p.anytls_reality)?(v("realitySni")||"www.bing.com"):"",
     node_prefix:v("nodePrefix"),snell_v6_mode:p.snell_v6?v("snellMode"):"default",
     ports:{snell_v6:p.snell_v6?v("portSnell"):"",anytls:p.anytls?v("portAnytls"):"",ws_tls:p.ws_tls?v("portWs"):"",ws_argo:p.ws_argo?v("portArgo"):"",ss2022:p.ss2022?v("portSS2022"):"",vless_reality:p.vless_reality?v("portReality"):"",naive:p.naive?v("portNaive"):"",anytls_reality:p.anytls_reality?v("portAnyReality"):""},
-    cert_mode:certMode,cf_zone_name:"",cf_zone_id:"",cf_email:"",cf_token:""
+    cert_mode:certMode,cf_zone_name:dnsCert?v("cfZone"):"",cf_zone_id:dnsCert?v("cfZoneId"):"",
+    cf_email:dnsCert?v("cfEmail"):"",cf_token:dnsCert?v("cfToken"):"",
+    manual_cert_path:manualCert?v("manualCertPath"):"",manual_key_path:manualCert?v("manualKeyPath"):""
   };
 }
 const domainRe=/^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[A-Za-z]{2,63}$/;
@@ -286,7 +301,7 @@ const historyValidators={
 };
 for(const id of ids){
   const field=$(id);
-  if(!["text","number"].includes(field.type)||historyFields[id])continue;
+  if(!["text","number"].includes(field.type)||historyFields[id]||["manualCertPath","manualKeyPath"].includes(id))continue;
   const list=document.createElement("datalist");
   list.id="history-"+id;
   field.after(list);
@@ -351,8 +366,16 @@ function validate(c){
     if(p.naive&&c.node_ip_mode==="ipv4"&&c.origin_ipv4&&!isIPv4(c.origin_ipv4))throw Error("NaiveProxy 使用仅 IPv4 时，请填写实际公网 IPv4，或留空让 VPS 自动检测。");
   }
   if(needsCert(p)){
-    if(c.cert_mode!=="http01")throw Error("当前网页仅使用 HTTP-01 自动证书方式。");
+    if(!["http01","cloudflare","manual"].includes(c.cert_mode))throw Error("请选择证书方式。");
     if(!domainRe.test(c.tls_domain)||/^(?:www\.)?(?:bing|microsoft)\.com$/i.test(c.tls_domain))throw Error("请填写指向 VPS 的 TLS 证书域名；不要填优选 IP、通配符或 Reality 示例域名。");
+    if(c.cert_mode==="cloudflare"){
+      const zone=c.cf_zone_name.toLowerCase(),hostname=c.tls_domain.toLowerCase();
+      if(!domainRe.test(zone)||(hostname!==zone&&!hostname.endsWith("."+zone)))throw Error("TLS 证书域名必须属于填写的 Cloudflare 区域。");
+      if(!c.cf_token||/\s/.test(c.cf_token))throw Error("请填写完整的 Cloudflare DNS API Token。");
+      if(c.cf_zone_id&&!/^[0-9a-f]{32}$/i.test(c.cf_zone_id))throw Error("Cloudflare Zone ID 必须是 32 位十六进制字符串。");
+      if(c.cf_email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.cf_email))throw Error("请检查 ACME 账户邮箱格式。");
+    }
+    if(c.cert_mode==="manual"&&![c.manual_cert_path,c.manual_key_path].every(path=>/^\/[^\r\n\0]+$/.test(path)))throw Error("请填写 VPS 上证书链和证书私钥的绝对路径。");
   }
   return c;
 }
@@ -364,7 +387,7 @@ function oneCommandText(c){
   const encoded=b64(JSON.stringify(c));
   return `# 本次勾选：${selectedNames(c.protocols)}
 # 旧协议处理：${c.protocol_policy==="preserve"?"保留以前的协议（未勾选旧协议继续保留）":"覆盖安装（仅启用本次勾选的协议并应用本次参数）"}
-# 节点 IP 类型：${c.node_ip_mode==="dual"?"IPv4 + IPv6 双栈":c.node_ip_mode==="ipv4"?"仅 IPv4":"仅 IPv6"}
+# 节点 IP 类型：${c.node_ip_mode==="dual"?"自动检测（双栈优先，缺少一个地址族时自动降级单栈）":c.node_ip_mode==="ipv4"?"仅 IPv4":"仅 IPv6"}
 # 等待 VPS 安装结果。SSH 断开后，后台任务会继续。
 sh -eu <<'SB_LAUNCH'
 [ "$(id -u)" -eq 0 ] || { echo '请以 root 用户执行此安装命令。'; exit 1; }
@@ -375,6 +398,7 @@ install -d -m 0700 "$LOG_DIR" || { echo "无法准备安装日志目录：$LOG_D
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 LOG="$LOG_DIR/install-$STAMP.log"
 STATUS="$LOG_DIR/install-$STAMP.exit"
+PROGRESS="$LOG_DIR/install-$STAMP.progress"
 RUNNER=''
 RUNNER_STARTED=0
 cleanup_launcher() {
@@ -389,6 +413,7 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 printf '%s\\n' running > "$STATUS"
+printf '%s\\n' '0% 准备安装' > "$PROGRESS"
 RUNNER="$(mktemp)"
 
 cat > "$RUNNER" <<'SB_INSTALL'
@@ -399,8 +424,10 @@ EXPECTED_VERSION='${EXPECTED_VERSION}'
 EXPECTED_SHA256='${EXPECTED_SHA256}'
 RAW_URL='${RAW_URL}'
 WORK=''
+BOOTSTRAP_APT_DIR=''
 cleanup() {
   cleanup_rc=$?
+  if [ -n "$BOOTSTRAP_APT_DIR" ]; then rm -rf "$BOOTSTRAP_APT_DIR" || true; fi
   if [ -n "$WORK" ]; then rm -rf "$WORK" || true; fi
   if [ -n "$STATUS_FILE" ]; then
     printf '%s\\n' "$cleanup_rc" > "$STATUS_FILE.tmp"
@@ -415,6 +442,34 @@ trap '' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+write_install_progress() {
+  [ -n "\${SB_INSTALL_PROGRESS_FILE:-}" ] || return 0
+  if printf '%s%% %s\\n' "$1" "$2" > "$SB_INSTALL_PROGRESS_FILE.tmp"; then
+    mv -f "$SB_INSTALL_PROGRESS_FILE.tmp" "$SB_INSTALL_PROGRESS_FILE" || true
+  fi
+}
+
+prepare_debian_downloader() {
+  if (LC_ALL=C apt-get update &&
+      LC_ALL=C DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y --no-upgrade curl ca-certificates) > "$WORK/bootstrap-apt.log" 2>&1; then
+    cat "$WORK/bootstrap-apt.log"
+    return 0
+  fi
+  cat "$WORK/bootstrap-apt.log" >&2
+  grep -Fxq 'VERSION_CODENAME=bullseye' /etc/os-release &&
+    grep -Eq "E: The repository 'https?://deb\\.debian\\.org/debian/? bullseye-backports Release' (does not have|no longer has) a Release file|E: Failed to fetch https?://(deb|security)\\.debian\\.org/debian-security/[^ ]+ .*404 +Not Found" "$WORK/bootstrap-apt.log" || return 1
+  echo 'Debian 11 的旧软件源无法下载，使用临时 Bullseye 主仓库安装下载工具。'
+  BOOTSTRAP_APT_DIR=$(mktemp -d) || return 1
+  chmod 0755 "$BOOTSTRAP_APT_DIR" || return 1
+  install -d -m 0755 "$BOOTSTRAP_APT_DIR/lists" || return 1
+  printf '%s\\n' 'deb http://deb.debian.org/debian bullseye main' > "$BOOTSTRAP_APT_DIR/sources.list" || return 1
+  chmod 0644 "$BOOTSTRAP_APT_DIR/sources.list" || return 1
+  set -- -o "Dir::Etc::sourcelist=$BOOTSTRAP_APT_DIR/sources.list" -o Dir::Etc::sourceparts=- -o "Dir::State::lists=$BOOTSTRAP_APT_DIR/lists"
+  apt-get "$@" update &&
+    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get "$@" install -y --no-upgrade curl ca-certificates
+}
+
+write_install_progress 5 '准备下载工具'
 WORK=$(mktemp -d)
 CFG="$WORK/config.json"
 SH="$WORK/sb-manager-debian-alpine.sh"
@@ -422,7 +477,7 @@ printf '%s' '${encoded}' | base64 -d > "$CFG"
 chmod 600 "$CFG"
 if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
   if [ -f /etc/alpine-release ]; then apk add --no-cache curl
-  elif [ -f /etc/debian_version ]; then apt-get update && DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y curl
+  elif [ -f /etc/debian_version ]; then prepare_debian_downloader
   else echo '需要 curl 或 wget 才能下载安装脚本。'; exit 1; fi
 fi
 fail_preflight() {
@@ -435,6 +490,7 @@ require_marker() {
     fail_preflight "远端 Shell 缺少必要功能标记：$marker。请刷新网页并重新生成安装命令。"
   fi
 }
+write_install_progress 10 '下载管理脚本'
 if command -v curl >/dev/null 2>&1; then
   curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 180 "$RAW_URL" -o "$SH" ||
     fail_preflight "无法从 GitHub raw 下载管理脚本：$RAW_URL"
@@ -442,6 +498,7 @@ else
   wget -q -T 180 -O "$SH" "$RAW_URL" ||
     fail_preflight "无法从 GitHub raw 下载管理脚本：$RAW_URL"
 fi
+write_install_progress 18 '校验版本、功能与 SHA-256'
 [ -s "$SH" ] || fail_preflight '下载的管理脚本为空。请检查 GitHub 文件路径和网络连接。'
 if ! head -n 1 "$SH" | grep -qx '#!/bin/sh'; then
   fail_preflight '下载内容不是 POSIX Shell 脚本；可能拿到了 GitHub 错误页面或 HTML。'
@@ -462,6 +519,11 @@ require_marker 'WEB_CERT_ROLLBACK=1'
 require_marker 'WEB_SERVICE_MANAGER_DETECT=1'
 require_marker 'WEB_SECURE_TMPFILES=1'
 require_marker 'WEB_INSTALL_INTEGRITY=1'
+require_marker 'WEB_INSTALL_PROGRESS=1'
+require_marker 'WEB_ADDRESS_FAMILY_AUTO=1'
+require_marker 'WEB_HTTP01_DUAL_LISTEN=1'
+require_marker 'WEB_DEBIAN_APT_RECOVERY=1'
+require_marker 'WEB_WS_TLS_ARGO_CONNECTIVITY=1'
 require_marker 'WEB_CRON_OWNERSHIP=1'
 require_marker 'WEB_ACME_CREDENTIAL_ROLLBACK=1'
 require_marker 'WEB_MANAGER_LOCK=1'
@@ -503,7 +565,9 @@ if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
 fi
 echo "[安装预检通过] 版本 $EXPECTED_VERSION、功能标记、Shell 语法及 SHA-256 全部匹配。"
 
+write_install_progress 24 '启动管理器并检查安装锁'
 if sh "$SH" install-web-config "$CFG"; then
+  write_install_progress 100 '安装完成'
   echo '管理器安装和网页配置应用成功。'
 else
   install_rc=$?
@@ -515,14 +579,34 @@ SB_INSTALL
 chmod 700 "$RUNNER"
 trap '' HUP INT
 RUNNER_STARTED=1
-RUNNER_FILE="$RUNNER" STATUS_FILE="$STATUS" nohup sh "$RUNNER" > "$LOG" 2>&1 < /dev/null &
+RUNNER_FILE="$RUNNER" STATUS_FILE="$STATUS" SB_INSTALL_PROGRESS_FILE="$PROGRESS" nohup sh "$RUNNER" > "$LOG" 2>&1 < /dev/null &
 PID=$!
 trap 'exit 129' HUP
 trap 'echo "已停止等待。后台安装继续运行，请查看日志和结果状态。" >&2; exit 130' INT
 echo "后台安装任务已启动，PID=$PID。正在等待安装完成。"
 echo "安装日志：tail -f '$LOG'"
 echo "结果状态：cat '$STATUS'"
+echo "阶段进度：cat '$PROGRESS'"
 echo '按 Ctrl+C 或断开 SSH 可离开当前等待，后台任务继续运行。'
+STARTED_AT=$(date +%s)
+LAST_PROGRESS=''
+LAST_UPDATE=-5
+while [ "$(cat "$STATUS")" = running ] && kill -0 "$PID" 2>/dev/null; do
+  CURRENT_PROGRESS=$(cat "$PROGRESS" 2>/dev/null || printf '0%% 准备安装')
+  ELAPSED=$(($(date +%s) - STARTED_AT))
+  if [ "$CURRENT_PROGRESS" != "$LAST_PROGRESS" ] || [ "$((ELAPSED - LAST_UPDATE))" -ge 5 ]; then
+    CURRENT_PERCENT=\${CURRENT_PROGRESS%%\\%*}
+    case "$CURRENT_PERCENT" in ''|*[!0-9]*) CURRENT_PERCENT=0 ;; esac
+    PROGRESS_BAR=$(awk -v p="$CURRENT_PERCENT" 'BEGIN {
+      n=int(p/5); if (n<0) n=0; if (n>20) n=20;
+      for (i=0; i<20; i++) printf "%s", (i<n ? "#" : "-")
+    }')
+    printf '[安装进度] %s [%s]（已等待 %s 秒）\\n' "$CURRENT_PROGRESS" "$PROGRESS_BAR" "$ELAPSED"
+    LAST_PROGRESS=$CURRENT_PROGRESS
+    LAST_UPDATE=$ELAPSED
+  fi
+  sleep 1
+done
 RESULT=0
 wait "$PID" || RESULT=$?
 if [ "$(cat "$STATUS")" = running ]; then
@@ -530,7 +614,7 @@ if [ "$(cat "$STATUS")" = running ]; then
   printf '%s\\n' "$RESULT" > "$STATUS"
 fi
 if [ "$RESULT" -eq 0 ]; then
-  echo '安装完成。可运行 sb-manager 打开管理菜单。'
+  echo '[安装进度] 100% 安装完成。可运行 sb-manager 打开管理菜单。'
 else
   echo "安装已结束，退出码：$RESULT" >&2
   tail -n 30 "$LOG" >&2 || true
@@ -542,6 +626,7 @@ SB_LAUNCH
 function setEnabled(id,on){$(id).disabled=!on;}
 function syncUI(){
   const p=selected(),ws=p.ws_tls,argo=p.ws_argo,cert=needsCert(p),origin=needsOrigin(p),reality=p.vless_reality||p.anytls_reality,any=Object.values(p).some(Boolean);
+  const certMode=v("certMode"),dnsCert=cert&&certMode==="cloudflare",manualCert=cert&&certMode==="manual";
   const fixedArgo=argo&&v("argoMode")==="fixed",bothWs=ws&&fixedArgo,shared=sharesWsAddress(p);
   $("wsSection").classList.toggle("hidden",!ws&&!argo);
   $("argoFields").classList.toggle("hidden",!argo);$("directWsFields").classList.toggle("hidden",!ws);
@@ -555,7 +640,13 @@ function syncUI(){
   setEnabled("wsServer",ws);setEnabled("directWsHost",ws);
   $("originFields").classList.toggle("hidden",!origin);["originIPv4","originIPv6"].forEach(id=>setEnabled(id,origin));
   $("realityFields").classList.toggle("hidden",!reality);setEnabled("realitySni",reality);
-  $("certFields").classList.toggle("hidden",!cert);setEnabled("tlsDomain",cert);
+  $("certFields").classList.toggle("hidden",!cert);
+  ["tlsDomain","certMode"].forEach(id=>setEnabled(id,cert));
+  $("http01Fields").classList.toggle("hidden",certMode!=="http01");
+  $("cloudflareCertFields").classList.toggle("hidden",!dnsCert);
+  $("manualCertFields").classList.toggle("hidden",!manualCert);
+  ["cfZone","cfToken","cfZoneId","cfEmail"].forEach(id=>setEnabled(id,dnsCert));
+  ["manualCertPath","manualKeyPath"].forEach(id=>setEnabled(id,manualCert));
   $("tlsDomainMark").textContent="必填";$("tlsDomainMark").className="mark req";
   const portMap=[["portAnytls","portAnytlsWrap",p.anytls],["portWs","portWsWrap",ws],["portArgo","portArgoWrap",argo],["portSS2022","portSS2022Wrap",p.ss2022],["portReality","portRealityWrap",p.vless_reality],["portNaive","portNaiveWrap",p.naive],["portAnyReality","portAnyRealityWrap",p.anytls_reality],["portSnell","portSnellWrap",p.snell_v6]];
   portMap.forEach(([id,wrap,on])=>{setEnabled(id,on);$(wrap).classList.toggle("active",on);});
@@ -578,7 +669,7 @@ function syncUI(){
     $(id).setAttribute("aria-pressed",nodeIpMode===mode?"true":"false");
   });
   $("nodeIpModeHint").textContent=nodeIpMode==="dual"
-    ?"双栈模式：直连 IP 节点会分别生成 IPv4 和 IPv6 地址；需要两种源站地址。域名节点保留域名，由客户端 DNS 解析 A / AAAA。"
+    ?"自动检测优先启用双栈：必须同时检测到 IPv4 / IPv6 原生出站路由和对应公网入口；只有一个地址族可用时自动降级为单栈。NAT64 仅作为 IPv4 出站诊断，不会冒充 IPv4 入口。"
     :nodeIpMode==="ipv4"
       ?"IPv4 模式：只生成 IPv4 字面量节点；域名节点仍使用域名，由客户端 DNS 解析。"
       :"IPv6 模式：只生成 IPv6 字面量节点；域名节点仍使用域名，由客户端 DNS 解析。";
@@ -625,8 +716,8 @@ function render(){
     if(missing.length)throw Error(`请填写 ${missing.join("、")}。`);
     validateForm(config);
     const policyText=config.protocol_policy==="preserve"?"保留以前的协议":"覆盖安装";
-    const ipModeText=config.node_ip_mode==="dual"?"IPv4 + IPv6":config.node_ip_mode==="ipv4"?"仅 IPv4":"仅 IPv6";
-    command="# 安装 / 同步命令（以 root 执行）\n# 旧协议处理："+policyText+"\n# 节点 IP 类型："+ipModeText+"\n# 该命令包含敏感 Token，不要公开分享。\n\n"+oneCommandText(config);
+    const ipModeText=config.node_ip_mode==="dual"?"自动检测":config.node_ip_mode==="ipv4"?"仅 IPv4":"仅 IPv6";
+    command="# 安装 / 同步命令（以 root 执行）\n# 有 Token 时请妥善保管此命令。\n\n"+oneCommandText(config);
     message=`本次勾选：${selectedNames(config.protocols)}；旧协议处理：${policyText}；节点 IP 类型：${ipModeText}。`;
   }catch(error){
     message=error.message;

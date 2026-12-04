@@ -1,12 +1,25 @@
-Jiedian 管理器 1.5.15 更新包
+Jiedian 管理器 1.5.19 更新包
 
-本 ZIP 不包含 .git 目录，避免覆盖你电脑上已有的本地提交历史。
-请将 ZIP 内的文件解压并覆盖到原来的 jiedian Git 仓库根目录，保留原有 .git 文件夹。
+本 ZIP 包含完整项目源文件、网页安装器、Shell 管理脚本、订阅工具、测试和文档；不包含 .git 目录，避免覆盖你电脑上的本地提交历史。
+请将 ZIP 内文件解压并覆盖到原来的 jiedian Git 仓库根目录，保留原有 .git 文件夹。
 
-已有 VPS 可执行 sb-manager update && sb-manager install，按保存的节点状态覆盖安装。订阅程序可通过菜单 25 或 sb-manager subscription update 更新。菜单 26 和 sb-manager subscription rotate 会生成新地址并撤销旧链接。
+本版本重点修复 VLESS WS TLS 与 Cloudflare Argo 的连接链路：
+- IPv6-only 使用 IPv6 通配监听；双栈检查 bindv6only 并在必要时分开监听。
+- 直连 WS 同时生成域名和源站 IP 节点；Cloudflare 橙云域名可提供双族边缘入口。
+- Argo 根据原生路由选择 Cloudflare Edge IP 版本，IPv6-only 使用 IPv6，并使用 TCP/HTTP2。
+- 等待 Cloudflare Connector 注册，新增 sb-manager ws-check 只读诊断。
 
-Snell v6 支持 sing-box 1.14.0 及以上版本。Mihomo 1.19.34 及以上版本可订阅 mihomo.yaml 或导入管理器生成的 snell-v6-mihomo.yaml。
+本版本同时保留 1.5.18 的 IPv4 / IPv6、HTTP-01、进度和 Debian 11 APT 修复：
+- 自动区分 IPv4 / IPv6 公网入口和原生出站路由；纯 IPv6 自动使用 IPv6，双栈必须同时具备两种地址族。
+- NAT64 只作为 IPv4 出站诊断，不冒充公网 IPv4 入站地址。
+- HTTP-01 按本机 IPv4 / IPv6 地址族监听；双栈检查 acme.sh 双监听支持。
+- 安装等待显示真实阶段百分比、进度条和等待时间；SSH 断开后后台安装继续。
+- Debian 11 旧 Backports / Security 404 使用临时隔离 APT 源重试，不直接改写用户的软件源。
+
+已有 VPS 先确认网页协议选择为“保留以前的协议”，再复制网页生成的命令。不要为了让安装通过而把 NAT64 出口填写成公网 IPv4，也不要在纯 IPv6 VPS 上强选双栈。
 
 覆盖文件后运行：一键push到github.bat
+
+推送前建议先检查 git status、git diff 和 release.json。可用 SHA256SUMS.txt 校验关键文件；index.html 的版本 / SHA-256、release.json 和 sb-manager-debian-alpine.sh 必须保持一致。
 
 注意：若 GitHub 和本地都改动了同一段代码，冲突解决策略会保留本地版本；推送前建议检查 Git 输出和 git diff。

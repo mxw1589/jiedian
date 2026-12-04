@@ -12,6 +12,7 @@ def extract(name, next_name):
     return SOURCE[start:end]
 
 HINT = extract("http01_failure_hint", "run_http01_issue_logged")
+DUAL = extract("acme_supports_dual_listener", "acme_conf_value")
 LOGGED = extract("run_http01_issue_logged", "issue_http_cert")
 ISSUE = extract("issue_http_cert", "check_cert_pair")
 CHECK = extract("check_cert_pair", "install_acme_cert_pair")
@@ -28,7 +29,8 @@ def make_cert(base: Path, domain: str, stem: str):
     return cert, key
 
 def run_case(status: int, cert_domain: str = "cert.example.test", include_key=True,
-             port80_busy=False, mismatch_key=False, install_fail=False, existing_pair=False):
+             port80_busy=False, mismatch_key=False, install_fail=False, existing_pair=False,
+             local_ipv4=True, local_ipv6=True):
     with tempfile.TemporaryDirectory(prefix="jiedian-http01-") as td:
         base = Path(td)
         acme_home = base / "acme"
@@ -50,9 +52,10 @@ def run_case(status: int, cert_domain: str = "cert.example.test", include_key=Tr
         acme = acme_home / "acme.sh"
         acme_home.mkdir(exist_ok=True)
         acme.write_text('''#!/bin/sh
+# Le_Listen_V4 Le_Listen_V6 ipv6only=1
 case "$1" in
   --set-default-ca) exit 0 ;;
-  --issue) exit "${MOCK_ISSUE_STATUS:-2}" ;;
+  --issue) printf '%s\\n' "$@" > "$MOCK_ISSUE_ARGS"; exit "${MOCK_ISSUE_STATUS:-2}" ;;
   --install-cert)
     key=""; cert=""
     while [ "$#" -gt 0 ]; do
@@ -83,6 +86,7 @@ exit 10
             (out / "fullchain.pem").write_bytes(old_cert)
             (out / "privkey.pem").write_bytes(old_key)
         install_log = base / "install.log"
+        issue_args = base / "issue.args"
         harness = base / "harness.sh"
         harness.write_text(f'''#!/bin/sh
 set -eu
@@ -99,7 +103,16 @@ port_listening() {{ [ "${{MOCK_PORT80_BUSY:-0}}" = 1 ]; }}
 install_acme() {{ return 0; }}
 run_with_timeout() {{ shift; "$@"; }}
 chown() {{ return 0; }}
+ip() {{
+    case "$2" in
+        -4) [ "$MOCK_LOCAL_IPV4" = 0 ] || echo 'inet 192.0.2.10/24' ;;
+        -6) [ "$MOCK_LOCAL_IPV6" = 0 ] || echo 'inet6 2001:db8::10/64' ;;
+    esac
+}}
+native_route_source() {{ [ "$1" = 6 ] && [ "$MOCK_LOCAL_IPV6" = 1 ] && printf '%s\\n' 2001:db8::10; }}
+detect_origin_ip() {{ [ "$1" = 6 ] && [ "$MOCK_LOCAL_IPV6" = 1 ] && printf '%s\\n' 2001:db8::10; }}
 {HINT}
+{DUAL}
 {LOGGED}
 {ISSUE}
 {CHECK}
@@ -110,6 +123,9 @@ if issue_http_cert cert.example.test; then exit 0; else exit 1; fi
         env.update({
             "PATH": f"{fakebin}:{env.get('PATH','')}",
             "MOCK_ISSUE_STATUS": str(status),
+            "MOCK_ISSUE_ARGS": str(issue_args),
+            "MOCK_LOCAL_IPV4": "1" if local_ipv4 else "0",
+            "MOCK_LOCAL_IPV6": "1" if local_ipv6 else "0",
             "MOCK_PORT80_BUSY": "1" if port80_busy else "0",
             "MOCK_SOURCE_CERT": str(source_cert),
             "MOCK_SOURCE_KEY": str(source_key),
@@ -117,6 +133,9 @@ if issue_http_cert cert.example.test; then exit 0; else exit 1; fi
             "MOCK_INSTALL_FAIL": "1" if install_fail else "0",
         })
         proc = subprocess.run(["sh", str(harness)], env=env, text=True, capture_output=True)
+        args = issue_args.read_text().splitlines()
+        assert ("--listen-v4" in args) == local_ipv4
+        assert ("--listen-v6" in args) == local_ipv6
         outputs_exist = (out / "fullchain.pem").is_file() and (out / "privkey.pem").is_file()
         installed = install_log.exists()
         restored = None
@@ -132,11 +151,20 @@ assert outputs_exist
 assert "复用现有证书" in p.stdout and installed
 print("PASS: HTTP-01 acme.sh exit 2 reuses a valid, matching certificate/key")
 
-# Fresh issuance (exit 0) still installs and validates the cert.
-p, outputs_exist, installed, _ = run_case(0)
+# Fresh issuance on dual-stack hosts must explicitly bind both families.
+p, outputs_exist, installed, _ = run_case(0, local_ipv4=True, local_ipv6=True)
 assert p.returncode == 0, p.stdout + p.stderr
 assert outputs_exist and installed
-print("PASS: HTTP-01 acme.sh exit 0 installs a newly issued certificate")
+print("PASS: HTTP-01 binds both IPv4 and IPv6 TCP/80 on dual-stack hosts")
+
+# IPv6-only hosts bind IPv6; IPv4-only hosts bind IPv4.
+p, outputs_exist, installed, _ = run_case(0, local_ipv4=False, local_ipv6=True)
+assert p.returncode == 0, p.stdout + p.stderr
+assert outputs_exist and installed
+p, outputs_exist, installed, _ = run_case(0, local_ipv4=True, local_ipv6=False)
+assert p.returncode == 0, p.stdout + p.stderr
+assert outputs_exist and installed
+print("PASS: HTTP-01 selects the correct listener family on IPv6-only and IPv4-only hosts")
 
 # A real ACME error must fail closed and must not install a certificate.
 p, outputs_exist, installed, _ = run_case(1)
@@ -168,3 +196,27 @@ print("PASS: HTTP-01 rejects a certificate/private-key mismatch")
 p, outputs_exist, installed, restored = run_case(0, install_fail=True, existing_pair=True)
 assert p.returncode != 0 and outputs_exist and not installed and restored, p.stdout + p.stderr
 print("PASS: failed/partial ACME certificate install rolls back the previous pair")
+
+
+# Existing older acme.sh must be upgraded before a dual-family standalone challenge.
+with tempfile.TemporaryDirectory(prefix="jiedian-acme-dual-") as td:
+    acme = Path(td) / "acme.sh"
+    acme.write_text("""#!/bin/sh
+if [ "$1" = --upgrade ]; then
+    printf '%s\\n' '# Le_Listen_V4 Le_Listen_V6 ipv6only=1' >> "$0"
+    exit 0
+fi
+exit 9
+""", encoding="utf-8")
+    acme.chmod(0o755)
+    harness = Path(td) / "dual.sh"
+    harness.write_text(
+        "#!/bin/sh\nset -eu\n"
+        "msg() { :; }\nwarn() { printf '%s\\n' \"$*\" >&2; }\n"
+        "run_with_timeout() { shift; \"$@\"; }\n"
+        + DUAL + "\nensure_acme_dual_listener_support \"$1\"\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["sh", str(harness), str(acme)], check=True)
+    assert "ipv6only=1" in acme.read_text(encoding="utf-8")
+print("PASS: legacy acme.sh is upgraded before dual-stack HTTP-01")

@@ -11,12 +11,12 @@ SOURCE = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
 
 assert 'id="keepOldProtocols"' in HTML
 assert 'id="replaceOldProtocols"' in HTML
-assert 'let protocolPolicy="replace"' in HTML
+assert 'let protocolPolicy="preserve"' in HTML
 assert 'schema:11,protocol_policy:protocolPolicy' in HTML
 assert "WEB_PROTOCOL_POLICY=1" in SOURCE
 assert "manual) CERT_MODE=manual" in SOURCE
 assert '.protocol_policy == "preserve" or .protocol_policy == "replace"' in SOURCE
-assert '保留以前的协议' in HTML and '覆盖安装（默认）' in HTML
+assert '保留以前的协议（默认）' in HTML and '覆盖安装' in HTML
 
 start = SOURCE.index("apply_web_protocol_policy() {")
 end = SOURCE.index("\n}\n\nrestore_web_file()", start) + 2
@@ -148,6 +148,8 @@ create_service() { :; }
 setup_reload_hook() { :; }
 issue_http_cert() { :; }
 ipv6_kernel_enabled() { return 1; }
+native_route_source() { if [ "$1" = 4 ]; then printf '%s\\n' 10.0.0.2; fi; }
+detect_origin_ip() { :; }
 manual_port_available() { :; }
 pick_random_ws_port() { printf '%s\\n' 2087; }
 chown() { :; }

@@ -62,6 +62,17 @@ nodes = SUB["installed_nodes"](dict(STATE, node_ip_mode="ipv6"))
 assert all("192.0.2." not in node["server"] for node in nodes)
 assert any(node["server"] == "edge.example.com" for node in nodes)
 assert next(node for node in nodes if node["type"] == "naive")["server"] == "2001:db8::20"
+default_ws = dict(STATE, ws_server=STATE["tls_domain"])
+assert [node["server"] for node in SUB["installed_nodes"](default_ws) if node["tag"].endswith("ws+tls")] == [
+    STATE["tls_domain"], STATE["origin_addr"], STATE["origin_ipv6"],
+]
+ipv6_ws = dict(default_ws, node_ip_mode="ipv6", origin_addr="ipv4.example.test", ws_server="192.0.2.30")
+assert [node["server"] for node in SUB["installed_nodes"](ipv6_ws) if node["tag"].endswith("ws+tls")] == [
+    STATE["origin_ipv6"],
+]
+assert [node["server"] for node in SUB["installed_nodes"](dict(ipv6_ws, origin_ipv6="")) if node["tag"].endswith("ws+tls")] == [
+    STATE["tls_domain"],
+]
 legacy = dict(STATE, ws_mode="argo")
 legacy.pop("enabled_ws_argo")
 legacy_nodes = SUB["installed_nodes"](legacy)
@@ -405,7 +416,10 @@ SUBSCRIPTION_BIN=./helper.py
 SUBSCRIPTION_SHA256='{helper_hash}'
 MANAGER_RAW_BASE=https://example.invalid
 warn() {{ printf '%s\\n' "$*" >&2; }}
-detect_public_ip() {{ if [ "$1" = 6 ]; then printf '2606:4700:4700::1111'; else printf '1.1.1.1'; fi; }}
+node_mode_allows_ipv4() {{ [ "${{NODE_IP_MODE:-dual}}" != ipv6 ]; }}
+node_mode_allows_ipv6() {{ [ "${{NODE_IP_MODE:-dual}}" != ipv4 ]; }}
+native_route_source() {{ :; }}
+detect_origin_ip() {{ if [ "$1" = 6 ]; then printf '2606:4700:4700::1111'; else printf '1.1.1.1'; fi; }}
 valid_port() {{ [ "$1" -ge 1024 ] && [ "$1" -le 65535 ]; }}
 port_is_available() {{ [ "$1" != 8443 ]; }}
 pick_random_range_port() {{ printf '24443'; }}
@@ -468,6 +482,7 @@ printf '#!/bin/sh\nexit 0\n' > bin/apt-get
 chmod 0700 bin/apt-get
 PATH="$PWD/bin:$PATH"
 export PATH
+debian_install_packages() { apt-get install -y "$@"; }
 install_acme() { :; }
 msg() { :; }
 run_with_timeout() {

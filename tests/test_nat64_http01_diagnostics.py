@@ -23,7 +23,7 @@ assert "curl -6" in NAT64
 assert "ipv4.icanhazip.com" in NAT64 and "v4.ident.me" in NAT64
 assert "NAT64 出站测试：成功" in SOURCE
 assert "不能填写为源站 IPv4" in SOURCE
-assert "apt-get install -y --no-install-recommends cron" in SOURCE
+assert "debian_install_packages --no-install-recommends cron" in SOURCE
 assert "Invalid response.*: *521" in HINT
 assert "NAT64 出站成功不代表公网 IPv4 入站可用" in HINT
 assert "DNS only" in HINT and "Cloudflare DNS-01" in HINT

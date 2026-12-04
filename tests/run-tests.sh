@@ -10,7 +10,7 @@ cleanup() {
 trap cleanup EXIT HUP INT TERM
 probe_dir="${TMPDIR:-/tmp}"
 probe_file="$probe_dir/.jiedian-exec-probe-$$"
-if ( : > "$probe_file" && chmod 0700 "$probe_file" && "$probe_file" ) 2>/dev/null; then
+if ( printf '%s\n' '#!/bin/sh' 'exit 0' > "$probe_file" && chmod 0700 "$probe_file" && "$probe_file" ) 2>/dev/null; then
   rm -f "$probe_file"
 else
   rm -f "$probe_file" 2>/dev/null || true
@@ -61,6 +61,7 @@ python3 "$ROOT/tests/test_manager_lock.py"
 python3 "$ROOT/tests/test_service_manager.py"
 python3 "$ROOT/tests/test_web_installer_integrity.py"
 python3 "$ROOT/tests/test_argo_tunnel.py"
+python3 "$ROOT/tests/test_ws_tls_argo_connectivity.py"
 python3 "$ROOT/tests/test_ip_subscription.py"
 python3 "$ROOT/tests/test_subscription_update.py"
 
@@ -71,6 +72,7 @@ python3 "$ROOT/tests/test_tcp_tune.py"
 
 python3 "$ROOT/tests/test_manager_update.py"
 python3 "$ROOT/tests/test_core_update.py"
+python3 "$ROOT/tests/test_debian_apt.py"
 
 python3 "$ROOT/tests/test_wireproxy_backend.py"
 

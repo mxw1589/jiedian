@@ -26,7 +26,7 @@ def make_cert(base: Path, domain: str, name: str):
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return cert, key
 
-def run_case(fail_move=False, mismatch=False):
+def run_case(fail_move=False, mismatch=False, explicit_paths=False):
     with tempfile.TemporaryDirectory(prefix="jiedian-manual-cert-") as td:
         base = Path(td)
         out = base / "cert-dir"
@@ -46,6 +46,7 @@ def run_case(fail_move=False, mismatch=False):
   command mv "$@"
 }
 ''' if fail_move else ""
+        install = 'install_manual_cert cert.example.test "$SRC_CERT" "$SRC_KEY"\n[ "$ask_count" = 0 ]' if explicit_paths else 'install_manual_cert cert.example.test'
         harness.write_text(f'''#!/bin/sh
 set -eu
 CERT_DIR={str(out)!r}
@@ -62,7 +63,7 @@ chown() {{ return 0; }}
 {mv_stub}
 {CHECK}
 {INSTALL}
-install_manual_cert cert.example.test
+{install}
 ''', encoding="utf-8")
         proc = subprocess.run(["sh", str(harness)], text=True, capture_output=True)
         final_pair = ((out / "fullchain.pem").read_bytes(), (out / "privkey.pem").read_bytes())
@@ -73,6 +74,11 @@ assert p.returncode == 0, p.stdout + p.stderr
 assert final_pair == (new_cert_bytes, new_key_bytes)
 assert not restored
 print("PASS: valid manual certificate pair replaces old pair after staging and validation")
+
+p, restored, final_pair, new_cert_bytes, new_key_bytes = run_case(explicit_paths=True)
+assert p.returncode == 0 and not restored, p.stdout + p.stderr
+assert final_pair == (new_cert_bytes, new_key_bytes)
+print("PASS: web-supplied manual certificate paths install without prompting")
 
 p, restored, *_ = run_case(mismatch=True)
 assert p.returncode != 0 and restored, p.stdout + p.stderr

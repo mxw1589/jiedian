@@ -19,10 +19,12 @@ def function(name):
 DOWNLOAD = function("acme_download_official_source")
 INSTALL_DIR = function("acme_install_from_source_dir")
 INSTALL_PACKAGE = function("acme_install_from_system_package")
+APT_WRAPPER = SOURCE[SOURCE.index("apt_bullseye_missing_suite() {"):SOURCE.index("install_debian_core_package() {")]
+APT_WRAPPER = APT_WRAPPER.replace("/etc/os-release", "/dev/null")
 
 assert "https://github.com/acmesh-official/acme.sh/archive/refs/heads/master.tar.gz" in DOWNLOAD
 assert "https://codeload.github.com/acmesh-official/acme.sh/tar.gz/refs/heads/master" in DOWNLOAD
-assert "apt-get install -y --no-install-recommends acme.sh" in INSTALL_PACKAGE
+assert "debian_install_packages --no-install-recommends acme.sh" in INSTALL_PACKAGE
 assert "apk add --no-cache acme.sh" in INSTALL_PACKAGE
 assert "/usr/share/acme.sh" in INSTALL_PACKAGE
 assert "--home /root/.acme.sh --nocron" in INSTALL_DIR
@@ -43,16 +45,14 @@ with tempfile.TemporaryDirectory(prefix="jiedian-acme-bootstrap-") as td:
     )
     (pkg / "acme.sh").chmod(0o755)
 
-    # Debian package fallback: apt-cache sees the package; apt-get installs it.
-    (fakebin / "apt-cache").write_text('#!/bin/sh\n[ "$1" = show ] && [ "$2" = acme.sh ]\n', encoding="utf-8")
+    # Debian package fallback invokes the shared installer.
     (fakebin / "apt-get").write_text('#!/bin/sh\nprintf "%s\\n" "$@" >> "$APT_LOG"\nexit 0\n', encoding="utf-8")
-    for name in ("apt-cache", "apt-get"):
-        (fakebin / name).chmod(0o755)
+    (fakebin / "apt-get").chmod(0o755)
 
     home = base / "home"
     args_file = base / "args"
     apt_log = base / "apt.log"
-    code = INSTALL_DIR + "\n" + INSTALL_PACKAGE
+    code = APT_WRAPPER + INSTALL_DIR + "\n" + INSTALL_PACKAGE
     code = code.replace("/root/.acme.sh", str(home)).replace("/usr/share/acme.sh", str(pkg))
     harness = base / "debian-test.sh"
     harness.write_text(
@@ -135,7 +135,8 @@ with tempfile.TemporaryDirectory(prefix="jiedian-acme-bootstrap-") as td:
         'printf "%s\\n" "$url" >> "$CURL_LOG"\n'
         'case "$url" in\n'
         ' *github.com/acmesh-official/acme.sh/archive*) exit 7;;\n'
-        ' *codeload.github.com/acmesh-official/acme.sh/tar.gz*) cp "$FIXTURE_TAR" "$out"; exit 0;;\n'
+        ' *codeload.github.com/acmesh-official/acme.sh/tar.gz*) [ "${RAW_ONLY:-0}" = 0 ] || exit 7; cp "$FIXTURE_TAR" "$out";;\n'
+        ' *raw.githubusercontent.com/acmesh-official/acme.sh/3.1.7/*) printf "#!/bin/sh\\nexit 0\\n" > "$out";;\n'
         ' *) exit 22;;\n'
         'esac\n',
         encoding="utf-8"
@@ -162,4 +163,7 @@ with tempfile.TemporaryDirectory(prefix="jiedian-acme-bootstrap-") as td:
     assert "github.com/acmesh-official/acme.sh/archive" in curl_log
     assert "codeload.github.com/acmesh-official/acme.sh/tar.gz" in curl_log
 
-print("PASS: ACME bootstrap retries official source host and falls back to Debian APT / Alpine APK")
+    subprocess.run(["/bin/sh", str(download_harness)], env=dict(env3, RAW_ONLY="1"), check=True)
+    assert (download_tmp / "acme.sh-raw" / "dnsapi" / "dns_cf.sh").is_file()
+
+print("PASS: ACME bootstrap retries official hosts, downloads IPv6-accessible sources, and supports Debian APT / Alpine APK")
