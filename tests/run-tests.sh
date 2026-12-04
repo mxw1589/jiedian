@@ -21,8 +21,6 @@ else
   export TMPDIR
 fi
 sh -n "$ROOT/sb-manager-debian-alpine.sh"
-sh -n "$ROOT/scripts/install-manager-lock-hotfix.sh"
-echo "PASS: lock hotfix installer POSIX sh syntax"
 echo "PASS: POSIX sh syntax"
 if command -v busybox >/dev/null 2>&1; then
   busybox sh -n "$ROOT/sb-manager-debian-alpine.sh"
@@ -55,6 +53,7 @@ python3 "$ROOT/tests/test_nat64_http01_diagnostics.py"
 python3 "$ROOT/tests/test_naive.py"
 python3 "$ROOT/tests/test_snell_v6.py"
 python3 "$ROOT/tests/test_protocol_policy.py"
+python3 "$ROOT/tests/test_node_batches.py"
 python3 "$ROOT/tests/test_node_ip_mode.py"
 python3 "$ROOT/tests/test_cron_management.py"
 python3 "$ROOT/tests/test_manager_lock.py"

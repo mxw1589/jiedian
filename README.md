@@ -1,6 +1,14 @@
-# Jiedian 管理器 1.5.19
+# Jiedian 管理器 1.5.20
 
 新版优先覆盖 PATH 中已有的 sb-manager，Argo 默认使用临时隧道。卸载会清理本管理器的端口记录、安装日志和更新备份。
+
+## 1.5.20 更新内容
+
+- 主菜单 18 和 19 支持按编号批量添加或删除协议。输入多个编号时可用空格、逗号或分号分隔。命令行也可运行 `sb-manager nodes add 2 6` 或 `sb-manager nodes remove 2 6`。
+- 主菜单 27 或 `sb-manager nodes regenerate` 为全部已部署协议轮换凭据及 WS 路径。操作完成后刷新原订阅，或重新导入分享链接。
+- 主菜单 28 检查更新，25 安装并应用更新。旧版 VPS 可执行 `sb-manager update && sb-manager update --apply`。更新沿用当前协议、端口、凭据及订阅地址。
+- 每条 HTTPS 订阅地址单独占一行。直连 WS 订阅提供优选地址、TLS 域名和可用源站入口。固定 Argo 同时提供优选入口和 Public Hostname。两类 WS 使用 HTTP/1.1 完成 WebSocket 握手。
+- 网页把直连 WS 与固定 Argo 的优选地址分开填写。只有主动勾选共用并填入一个地址才会共用。菜单 29 或 `sb-manager ws-check` 可检查本机和公网 WS 握手。
 
 ## 1.5.19 更新内容
 
@@ -174,7 +182,7 @@ NaiveProxy 用源站数值型 IP 作为 `server`，证书域名保留在 `tls.se
 
 订阅服务从 VPS 的 `/etc/sing-box/manager.json` 读取已安装节点。三个客户端使用同一个 VPS IP 和不同的订阅路径。每次拉取都会读取当前状态，包括端口、凭据和协议开关。节点的连接地址、证书 SNI 和 WebSocket Host 沿用管理器设置。
 
-安装完成时先显示订阅链接，再显示节点。主菜单 `1` 或 `sb-manager nodes` 可再次查看。每条链接会分别显示公网 IP、端口、安全路径和完整地址，格式为 `https://公网IP:端口/sub/随机令牌/客户端配置`，IPv6 地址自动加方括号。
+安装完成时先显示订阅链接，再显示节点。主菜单 `1` 或 `sb-manager nodes` 可再次查看。每个客户端名称下方会单独显示完整链接，格式为 `https://公网IP:端口/sub/随机令牌/客户端配置`，IPv6 地址自动加方括号。
 
 自动安装优先使用节点配置中的公网 IP，必要时检测 VPS 公网地址。默认使用 TCP 8443，若已占用则选一个其他空闲端口。请按安装输出放行或映射实际订阅端口。首次签发和续期 Let's Encrypt IP 证书时，公网 TCP 443 必须能到达本机且未被占用。证书通过独立的定时任务自动续期。[Let's Encrypt IP 证书说明](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)
 
@@ -201,7 +209,7 @@ python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
 
 订阅链接含随机访问令牌，响应含节点凭据。仅在自己的客户端使用链接。令牌保存于权限为 `0600` 的 `/etc/sing-box/subscription.token`，重复安装会沿用已有令牌。主菜单 `26` 或 `sb-manager subscription rotate` 会生成新令牌并撤销旧地址；轮换后必须在所有客户端重新导入新链接。
 
-主菜单 `25` 或 `sb-manager subscription update` 会更新订阅生成程序。更新会验证 SHA-256 和 Python 语法，并在服务重启后检查各订阅地址的 HTTPS 响应。更新保留节点端口、凭据和订阅安全路径。
+主菜单 `25` 在应用管理器更新时同步更新订阅生成程序。只更新订阅生成程序时可执行 `sb-manager subscription update`。更新会验证 SHA-256，并检查各订阅地址的 HTTPS 响应。
 
 如需废弃所有旧订阅链接并重新生成，在 VPS 上执行：
 
@@ -520,7 +528,7 @@ sb-manager core update --check
 sb-manager core update
 ```
 
-管理器从原项目 GitHub 地址读取 `release.json`，旧版脚本备份保存在实际安装路径旁的 `sb-manager.backup.*`。既有 VPS 可以执行 `sb-manager update && sb-manager install`，按 VPS 保存的节点状态应用新版。要用网页上的最新参数覆盖旧配置，刷新网页，保留默认的覆盖安装选项，再运行新生成的命令。如果 VPS 已有 `sb-manager` 但丢失了 `manager.json`，请先从备份恢复管理状态。
+管理器从原项目 GitHub 地址读取 `release.json`，旧版脚本备份保存在实际安装路径旁的 `sb-manager.backup.*`。既有 VPS 可以执行 `sb-manager update && sb-manager update --apply`，按 VPS 保存的节点状态应用新版。要用网页上的最新参数覆盖旧配置，刷新网页，主动选择覆盖安装，再运行新生成的命令。如果 VPS 已有 `sb-manager` 但丢失了 `manager.json`，请先从备份恢复管理状态。
 
 内核升级从 SagerNet 官方稳定发布下载，沿用当前节点端口、凭据、证书和分流配置。
 

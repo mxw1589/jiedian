@@ -68,7 +68,7 @@ assert [node["server"] for node in SUB["installed_nodes"](default_ws) if node["t
 ]
 ipv6_ws = dict(default_ws, node_ip_mode="ipv6", origin_addr="ipv4.example.test", ws_server="192.0.2.30")
 assert [node["server"] for node in SUB["installed_nodes"](ipv6_ws) if node["tag"].endswith("ws+tls")] == [
-    STATE["origin_ipv6"],
+    STATE["tls_domain"], STATE["origin_ipv6"],
 ]
 assert [node["server"] for node in SUB["installed_nodes"](dict(ipv6_ws, origin_ipv6="")) if node["tag"].endswith("ws+tls")] == [
     STATE["tls_domain"],
@@ -76,7 +76,7 @@ assert [node["server"] for node in SUB["installed_nodes"](dict(ipv6_ws, origin_i
 legacy = dict(STATE, ws_mode="argo")
 legacy.pop("enabled_ws_argo")
 legacy_nodes = SUB["installed_nodes"](legacy)
-assert [node["server"] for node in legacy_nodes if "transport" in node] == ["edge.example.com"]
+assert [node["server"] for node in legacy_nodes if "transport" in node] == ["edge.example.com", "argo.example.com"]
 assert not any("-argo" in node["tag"] for node in SUB["installed_nodes"](dict(STATE, argo_mode="quick", argo_port=None)))
 
 with TemporaryDirectory(prefix="jiedian-subscription-") as work:
@@ -88,9 +88,10 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
     assert SUB["create_token"](token_file) == token and len(token) == 43
     with redirect_stdout(StringIO()) as output:
         SUB["print_urls"](ip_address("2001:db8::20"), 18443, token)
-    assert {urlsplit(line.split()[-1]).netloc for line in output.getvalue().splitlines()} == {"[2001:db8::20]:18443"}
-    assert all("公网 IP：2001:db8::20" in line and "端口：18443" in line and
-               f"安全路径：/sub/{token}/" in line for line in output.getvalue().splitlines())
+    assert output.getvalue().strip().split("\n\n") == [
+        f"{client}\nhttps://[2001:db8::20]:18443/sub/{token}/{filename}"
+        for filename, (client, *_rest) in SUB["FORMATS"].items()
+    ]
     if os.name == "posix":
         assert token_file.stat().st_mode & 0o777 == 0o600
     cert, key = work / "cert.pem", work / "key.pem"
@@ -139,7 +140,7 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 config = json.loads(data)
                 selectable = config["outbounds"][0]["outbounds"]
                 assert config["outbounds"][0]["default"] == selectable[0]
-                assert len(set(selectable)) == 14
+                assert len(set(selectable)) == 18
                 assert selectable == [node["tag"] for node in config["outbounds"][1:-1]]
                 assert not any(node["type"] == "urltest" for node in config["outbounds"])
                 assert "gstatic.com/generate_204" not in json.dumps(config)
@@ -167,11 +168,12 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 assert records[-1]["proxies"] == [proxy["name"] for proxy in records[:-1]]
             with opener.open(f"{origin}/v2rayn.txt?refresh=1", timeout=5) as response:
                 links = [urlsplit(link) for link in base64.b64decode(response.read()).decode("utf-8").splitlines()]
-                assert len(links) == 10
+                assert len(links) == 14
                 ipv6_ss = next(link for link in links if link.scheme == "ss" and link.hostname == "2001:db8::20")
                 assert unquote(ipv6_ss.password) == "abc+/=="
                 argo = next(link for link in links if link.hostname == "192.0.2.30")
                 assert argo.port == 443 and parse_qs(argo.query)["host"] == ["argo.example.com"]
+                assert parse_qs(argo.query)["alpn"] == ["http/1.1"]
                 anytls = next(link for link in links if link.scheme == "anytls" and link.port == 24443)
                 assert parse_qs(anytls.query)["security"] == ["tls"]
             updated = work / "updated.json"
@@ -239,10 +241,9 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             with patch.dict(scope, {"os": os}), redirect_stdout(StringIO()) as displayed:
                 SUB["main"](["urls"])
             assert installed.getvalue() == displayed.getvalue()
-            assert [urlsplit(line.split()[-1]).path.rsplit("/", 1)[-1]
-                    for line in displayed.getvalue().splitlines()] == ["v2rayn.txt", "sing-box.json", "clash.yaml", "mihomo.yaml"]
-            assert all(urlsplit(line.split()[-1]).netloc == "127.0.0.1:18443"
-                       for line in displayed.getvalue().splitlines())
+            urls = [urlsplit(line) for line in displayed.getvalue().splitlines() if line.startswith("https://")]
+            assert [url.path.rsplit("/", 1)[-1] for url in urls] == list(SUB["FORMATS"])
+            assert all(url.netloc == "127.0.0.1:18443" for url in urls)
             source = (ROOT / "scripts/sb-subscription.py").read_bytes()
             assert installed_script.read_bytes() == source.replace(b"\r\n", b"\n")
             assert unit.read_text(encoding="utf-8") == "test unit\n"
@@ -349,14 +350,14 @@ print("PASS: authenticated HTTPS IP subscriptions, client formats, live state re
 
 manager = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
 assert "1) show_nodes with-subscriptions ;;" in manager
-assert "25) manager_update install && subscription_update ;;" in manager
+assert "25) update_and_apply || true ;;" in manager
 assert "26) rotate_subscription_address || true ;;" in manager
 assert 'sb-manager subscription {setup|update|rotate}' in manager
 assert "SUBSCRIPTION_DEFAULT_NODE=1" in manager
 assert "SUBSCRIPTION_TOKEN_ROTATION=1" in manager
 assert "SUBSCRIPTION_FORMAT_UPDATER=1" in manager
 assert "ensure_subscription_rotation_support" in manager
-assert 'if [ "${1:-}" = nodes ]; then\n        load_state\n        show_nodes with-subscriptions' in manager
+assert 'load_state; show_nodes with-subscriptions; return $?' in manager
 display = manager[manager.index("show_subscription_links() {"):manager.index("\noverlay_install() {")]
 with TemporaryDirectory(prefix="jiedian-node-subscriptions-") as work:
     work = Path(work)

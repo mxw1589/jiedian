@@ -13,7 +13,8 @@ helper = ROOT / "scripts/sb-subscription.py"
 helper_bytes = helper.read_bytes()
 helper_hash = hashlib.sha256(helper_bytes).hexdigest()
 assert f"SUBSCRIPTION_SHA256='{helper_hash}'" in manager
-assert "25) manager_update install && subscription_update ;;" in manager
+assert "25) update_and_apply || true ;;" in manager
+assert 'exec sh "$manager_target" install' in manager
 assert "26) rotate_subscription_address || true ;;" in manager
 assert "python3 -m py_compile \"$candidate\"" in manager
 assert 'python3 "$candidate" install --quiet' in manager

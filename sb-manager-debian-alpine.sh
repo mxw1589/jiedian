@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.19
+# PROJECT_VERSION=1.5.20
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -29,7 +29,7 @@
 # WEB_DEBIAN_APT_RECOVERY=1; retry retired Bullseye suites with isolated temporary APT indexes
 # WEB_WS_TLS_ARGO_CONNECTIVITY=1; family-safe WS listeners, Cloudflare HTTP/2 edge, handshake checks and diagnostics
 # Manager menu 18 / sb-manager add: additive installation of missing protocol nodes
-# Manager menu 19: remove one protocol; menu 20: protocol-scoped SNI/IP/Cloudflare/port/credential editor
+# Manager menu 19: batch protocol removal; menu 27: rotate all installed node credentials
 # Node labels accept Unicode (including Chinese); URI fragments are percent-encoded
 set -eu
 
@@ -55,7 +55,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='c6fccfea6657c3496cfa5320559c5de3303cee41c08354faf54df22405d3e075'
+SUBSCRIPTION_SHA256='0a879aa3574fed4a7b32a060169941fc66e409547e02fbefcbe3c927ca6e9321'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_PROXY_PORT=40000
 MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
@@ -1135,6 +1135,14 @@ sb-manager update [--check]'
     printf '%s\n' '使用新版管理器覆盖应用现有节点配置：sb-manager install'
     printf '%s\n' '检查 WARP 分流状态：sb-manager warp diagnose'
 )
+
+update_and_apply() {
+    manager_state_is_valid || { warn '需要有效的 manager.json 才能应用更新。'; return 1; }
+    manager_target=$(manager_command_path) || return 1
+    manager_update install || return 1
+    release_manager_lock
+    exec sh "$manager_target" install
+}
 
 valid_domain() {
     v=$1
@@ -3139,6 +3147,20 @@ start_cloudflared_service() {
     msg 'Cloudflare 固定 Tunnel 已确认注册。请确认 Public Hostname 的 Service 指向 http://127.0.0.1:本机Argo端口。'
 }
 
+ws_public_upgrade() {
+    ws_check_server=$1 ws_check_port=$2 ws_check_sni=$3 ws_check_host=$4 ws_check_path=$5
+    ws_check_result=$(curl --noproxy '*' --http1.1 -sS -o /dev/null -w '%{http_code}' \
+        --connect-timeout 4 --max-time 6 \
+        --connect-to "$ws_check_sni:$ws_check_port:$(uri_host "$ws_check_server"):$ws_check_port" \
+        -H "Host: $ws_check_host" -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+        -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Version: 13' \
+        "https://$ws_check_sni:$ws_check_port$ws_check_path" 2>&1) || true
+    case "$ws_check_result" in
+        *101) msg "公网 WS 握手：$(uri_host "$ws_check_server"):$ws_check_port → HTTP 101" ;;
+        *) warn "从 VPS 访问 $(uri_host "$ws_check_server"):$ws_check_port 未完成公网 WS 握手（${ws_check_result:-无响应}）。检查 TLS 证书、端口、DNS、优选地址或 Cloudflare 路由。" ;;
+    esac
+}
+
 ws_diagnose() {
     need_root
     [ -s "$STATE_FILE" ] || err '找不到 manager.json；请先完成节点安装。'
@@ -3176,6 +3198,9 @@ ws_diagnose() {
         esac
         ws_domain_answers=$(getent ahosts "$TLS_DOMAIN" 2>/dev/null | awk '!seen[$1]++ {printf "%s ",$1}' || true)
         msg "TLS 域名 DNS 结果：${ws_domain_answers:-无法解析}"
+        ws_direct_node_addresses | while IFS= read -r ws_check_address; do
+            ws_public_upgrade "$ws_check_address" "$WS_PORT" "$TLS_DOMAIN" "${WS_HOST:-$TLS_DOMAIN}" "$WS_PATH"
+        done
     else
         msg 'VLESS WS TLS：未安装'
     fi
@@ -3202,6 +3227,7 @@ ws_diagnose() {
             msg "Quick Tunnel 域名：${argo_diag_host:-尚未注册}"
             argo_diag_log="$CLOUDFLARED_RUNTIME/quick.log"
         else
+            argo_diag_host=$ARGO_HOST
             msg "固定 Tunnel 域名：$ARGO_HOST；客户端连接地址：${ARGO_SERVER:-$ARGO_HOST}"
             argo_diag_log="$CLOUDFLARED_RUNTIME/fixed.log"
         fi
@@ -3210,7 +3236,13 @@ ws_diagnose() {
         else
             warn "未在 cloudflared 日志中发现 Registered tunnel connection：$argo_diag_log"
         fi
-        msg '固定 Tunnel 必须在 Cloudflare Zero Trust 中把 Public Hostname 的 Service 设置为 http://127.0.0.1:本机Argo端口，并启用 WebSockets。'
+        if [ -n "$argo_diag_host" ]; then
+            ws_public_upgrade "$argo_diag_host" 443 "$argo_diag_host" "$argo_diag_host" "$ARGO_PATH"
+            if [ "$ARGO_MODE" = fixed ] && [ "$ARGO_SERVER" != "$argo_diag_host" ] && node_address_allowed "$ARGO_SERVER"; then
+                ws_public_upgrade "$ARGO_SERVER" 443 "$argo_diag_host" "$argo_diag_host" "$ARGO_PATH"
+            fi
+        fi
+        msg "固定 Tunnel 的 Public Hostname 应启用 WebSockets，Service URL 应为 http://127.0.0.1:$ARGO_PORT。"
         tail -n 12 "$argo_diag_log" 2>/dev/null || true
     else
         msg 'VLESS WS TLS Argo：未安装'
@@ -3506,7 +3538,7 @@ build_config() {
       --argjson enable_anytls_reality "$([ "$ENABLE_ANYTLS_REALITY" = 1 ] && printf true || printf false)" \
       '{log:{level:"info",timestamp:true},dns:{servers:[{type:"local",tag:"system-dns"}],final:"system-dns"},inbounds:[
         (if $enable_anytls then {type:"anytls",tag:"anytls-in",listen:$listen_addr,listen_port:($anytls_port|tonumber),users:[{name:"primary",password:$anytls_password}],tls:{enabled:true,server_name:$tls_domain,certificate_path:$cert_file,key_path:$key_file}} else empty end),
-        (if $enable_ws_tls then {type:"vless",tag:"vless-ws-tls-in",listen:$listen_addr,listen_port:($ws_port|tonumber),users:[{uuid:$ws_uuid}],tls:{enabled:true,server_name:$tls_domain,certificate_path:$cert_file,key_path:$key_file},transport:{type:"ws",path:$ws_path}} else empty end),
+        (if $enable_ws_tls then {type:"vless",tag:"vless-ws-tls-in",listen:$listen_addr,listen_port:($ws_port|tonumber),users:[{uuid:$ws_uuid}],tls:{enabled:true,server_name:$tls_domain,alpn:["http/1.1"],certificate_path:$cert_file,key_path:$key_file},transport:{type:"ws",path:$ws_path}} else empty end),
         (if $enable_ss2022 then {type:"shadowsocks",tag:"ss2022-in",listen:$listen_addr,listen_port:($ss2022_port|tonumber),method:$ss2022_method,password:$ss2022_password} else empty end),
         (if $enable_snell_v6 then {type:"snell",tag:"snell-v6-in",listen:$listen_addr,listen_port:($snell_v6_port|tonumber),version:6,psk:$snell_v6_psk,mode:$snell_v6_mode} else empty end),
         (if $enable_ws_argo then {type:"vless",tag:"vless-ws-argo-in",listen:"127.0.0.1",listen_port:($argo_port|tonumber),users:[{name:"primary",uuid:$argo_uuid}],transport:{type:"ws",path:$argo_path}} else empty end),
@@ -3949,7 +3981,9 @@ ws_direct_node_addresses() {
     # even if the origin VPS itself is IPv6-only. DNS-only domains still obey
     # their published A/AAAA records. Avoid duplicate links.
     ws_seen='|'
-    for ws_candidate in "$WS_SERVER" "$TLS_DOMAIN" "$ORIGIN_ADDR" "$ORIGIN_IPV6"; do
+    ws_origin4=''
+    if node_mode_allows_ipv4; then ws_origin4=$ORIGIN_ADDR; fi
+    for ws_candidate in "$WS_SERVER" "$TLS_DOMAIN" "$ws_origin4" "$ORIGIN_IPV6"; do
         [ -n "$ws_candidate" ] || continue
         node_address_allowed "$ws_candidate" || continue
         case "$ws_seen" in *"|$ws_candidate|"*) continue ;; esac
@@ -4214,7 +4248,7 @@ show_nodes() {
     if ! write_snell_v6_client_json; then
         warn 'Snell v6 客户端配置生成失败；请检查所选源站地址和配置目录。'
     fi
-    WS_PATH_ENC=$(printf '%s' "$WS_PATH" | sed 's#/#%2F#g')
+    WS_PATH_ENC=$(jq -nr --arg path "$WS_PATH" '$path | @uri')
     nodes_tmp=$(umask 077; mktemp "$APP_DIR/nodes.txt.tmp.XXXXXX") || { warn '无法创建安全的节点信息临时文件。'; return 1; }
     {
         printf 'sing-box 节点信息（仅显示已安装协议）\n节点前缀：%s\n节点 IP 类型：%s\n' "${NODE_PREFIX:-未设置}" "$(node_ip_mode_label)"
@@ -4246,7 +4280,7 @@ show_nodes() {
             ws_direct_node_addresses | while IFS= read -r ws_node_server; do
                 ws_server_uri=$(uri_host "$ws_node_server")
                 tag=$(node_tag_single vless+ws+tls "$ws_node_server"); tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
-                WS_LINK="vless://${WS_UUID}@${ws_server_uri}:${WS_PORT}?encryption=none&security=tls&sni=${TLS_DOMAIN}&type=ws&host=${WS_HOST}&path=${WS_PATH_ENC}#${tag_uri}"
+                WS_LINK="vless://${WS_UUID}@${ws_server_uri}:${WS_PORT}?encryption=none&security=tls&sni=${TLS_DOMAIN}&alpn=http%2F1.1&type=ws&host=${WS_HOST:-$TLS_DOMAIN}&path=${WS_PATH_ENC}#${tag_uri}"
                 printf '[%s] VLESS + WebSocket + TLS（直连） | 端口：%s\n%s\n\n' "$tag" "$WS_PORT" "$WS_LINK"
             done
         fi
@@ -4255,11 +4289,16 @@ show_nodes() {
                 printf 'Argo 临时隧道尚无可用域名。注册完成后执行
 sb-manager nodes\n\n'
             elif node_address_allowed "$argo_node_server"; then
-                argo_server_uri=$(uri_host "$argo_node_server")
                 argo_path_enc=$(jq -nr --arg path "$ARGO_PATH" '$path | @uri')
-                tag=$(node_tag_single vless+ws+tls-argo "$argo_node_server"); tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
-                ARGO_LINK="vless://${ARGO_UUID}@${argo_server_uri}:443?encryption=none&security=tls&sni=${argo_node_host}&type=ws&host=${argo_node_host}&path=${argo_path_enc}#${tag_uri}"
-                printf '[%s] VLESS + WebSocket + TLS（Argo） | 客户端端口：443 | 本机端口：%s\n%s\n\n' "$tag" "$ARGO_PORT" "$ARGO_LINK"
+                argo_previous_endpoint=''
+                for argo_endpoint in "$argo_node_server" "$argo_node_host"; do
+                    [ "$argo_endpoint" != "$argo_previous_endpoint" ] || continue
+                    argo_previous_endpoint=$argo_endpoint
+                    argo_server_uri=$(uri_host "$argo_endpoint")
+                    tag=$(node_tag_single vless+ws+tls-argo "$argo_endpoint"); tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
+                    ARGO_LINK="vless://${ARGO_UUID}@${argo_server_uri}:443?encryption=none&security=tls&sni=${argo_node_host}&alpn=http%2F1.1&type=ws&host=${argo_node_host}&path=${argo_path_enc}#${tag_uri}"
+                    printf '[%s] VLESS + WebSocket + TLS（Argo） | 客户端端口：443 | 本机端口：%s\n%s\n\n' "$tag" "$ARGO_PORT" "$ARGO_LINK"
+                done
             fi
         fi
 
@@ -4393,16 +4432,29 @@ apply_overlay_config() {
     if [ "$NEED_CERT" = 1 ]; then setup_reload_hook; fi
     create_service
     if [ "$ENABLE_WS_ARGO" = 1 ]; then
+        web_argo_touched=1
         install_cloudflared
         create_cloudflared_service
     fi
-    web_protocol_sync=1 argo_installing=1 build_config || err '覆盖安装未能应用当前所选协议配置。'
+    web_protocol_sync=1 argo_installing=$(argo_restart_needed) build_config || err '覆盖安装未能应用当前所选协议配置。'
     web_sync_modified=0
     if [ "$ENABLE_WS_ARGO" = 1 ]; then
         argo_connection_info
     fi
     msg '覆盖升级完成：保留原有已选协议、UUID、密码、密钥、端口和节点路径。'
     show_install_results
+}
+
+argo_restart_needed() {
+    if [ "$ENABLE_WS_ARGO" = 0 ]; then
+        printf 0
+    elif [ "$ARGO_MODE" = quick ] && [ -n "${web_backup:-}" ] &&
+        cmp -s "$web_backup/cloudflared-run" "$CLOUDFLARED_RUN" &&
+        argo_quick_hostname >/dev/null; then
+        printf 0
+    else
+        printf 1
+    fi
 }
 
 add_pick_port() {
@@ -4622,7 +4674,51 @@ prepare_add_certificate() {
         err '新节点使用的 TLS 证书校验失败；没有继续修改 sing-box 配置。'
 }
 
-add_missing_protocols() {
+select_protocols() (
+    protocol_filter=$1
+    shift
+    set -f
+    protocol_status="$ENABLE_ANYTLS $ENABLE_WS_TLS $ENABLE_VLESS_REALITY $ENABLE_NAIVE $ENABLE_ANYTLS_REALITY $ENABLE_WS_ARGO $ENABLE_SS2022 $ENABLE_SNELL_V6"
+    protocol_labels='AnyTLS|VLESS WS TLS 直连|VLESS + Reality|NaiveProxy|AnyTLS + Reality|VLESS WS TLS Argo|Shadowsocks 2022|Snell v6'
+    protocol_available=''
+    protocol_number=0
+    for protocol_enabled in $protocol_status; do
+        protocol_number=$((protocol_number + 1))
+        protocol_label=${protocol_labels%%|*}
+        protocol_labels=${protocol_labels#*|}
+        if [ "$protocol_enabled" = "$protocol_filter" ]; then
+            protocol_available="$protocol_available $protocol_number"
+            [ "$#" -ne 0 ] || printf '%s. %s\n' "$protocol_number" "$protocol_label" >&2
+        fi
+    done
+    if [ -z "$protocol_available" ]; then
+        [ "$#" -ne 0 ] || { msg '没有可选协议。' >&2; return 0; }
+    fi
+    if [ "$#" -eq 0 ]; then
+        printf '输入编号（空格、逗号或分号分隔），0 返回：' >&2
+        IFS= read -r protocol_input || return 0
+    else
+        protocol_input=$*
+    fi
+    protocol_input=$(printf '%s' "$protocol_input" | tr ',;' '  ')
+    set -- $protocol_input
+    [ "$#" -gt 0 ] && [ "$*" != 0 ] || return 0
+    protocol_selected=''
+    for protocol_number do
+        case "$protocol_available " in
+            *" $protocol_number "*) ;;
+            *) warn "编号 $protocol_number 不在本次可选协议中。"; return 1 ;;
+        esac
+        case "$protocol_selected " in
+            *" $protocol_number "*) ;;
+            *) protocol_selected="$protocol_selected $protocol_number" ;;
+        esac
+    done
+    printf '%s\n' "${protocol_selected# }"
+)
+
+add_missing_protocols() (
+    set -e
     need_root
     [ -s "$STATE_FILE" ] || err '找不到现有 manager.json；请先完成首次安装。'
     manager_state_is_valid || err '现有 manager.json 无效；为避免覆盖或丢失节点凭据，停止增量添加。'
@@ -4644,6 +4740,8 @@ add_missing_protocols() {
     add_old_snell_v6=$ENABLE_SNELL_V6
     add_old_snell_v6_port=$SNELL_V6_PORT
     add_old_anyreality_port=$ANYREALITY_PORT
+    add_old_argo=$ENABLE_WS_ARGO
+    capture_web_state
 
     add_anytls=0
     add_argo=0
@@ -4668,44 +4766,20 @@ add_missing_protocols() {
         "$([ "$ENABLE_SS2022" = 1 ] && printf 已安装 || printf 未安装)" \
         "$([ "$ENABLE_SNELL_V6" = 1 ] && printf 已安装 || printf 未安装)"
 
-    if [ "$ENABLE_ANYTLS" = 0 ]; then
-        ask_value '添加普通 AnyTLS？(y/N)' 'n'
-        case "$REPLY" in y|Y|yes|YES) add_anytls=1; ENABLE_ANYTLS=1 ;; esac
-    fi
-    if [ "$ENABLE_SS2022" = 0 ]; then
-        ask_value '添加 Shadowsocks 2022？(y/N)' 'n'
-        case "$REPLY" in y|Y|yes|YES) add_ss2022=1; ENABLE_SS2022=1 ;; esac
-    fi
-    if [ "$ENABLE_WS_ARGO" = 0 ]; then
-        ask_value '添加 VLESS + WS + TLS Argo？(y/N)' 'n'
-        case "$REPLY" in y|Y|yes|YES) add_argo=1; ENABLE_WS_ARGO=1 ;; esac
-    fi
-    if [ "$ENABLE_WS_TLS" = 0 ]; then
-        ask_value '添加 VLESS + WS + TLS 直连？(y/N)' 'n'
-        case "$REPLY" in y|Y|yes|YES) add_ws=1; ENABLE_WS_TLS=1 ;; esac
-    fi
-    if [ "$ENABLE_VLESS_REALITY" = 0 ]; then
-        ask_value '添加 VLESS + Reality？(y/N)' 'n'
-        case "$REPLY" in y|Y|yes|YES) add_reality=1; ENABLE_VLESS_REALITY=1 ;; esac
-    fi
-    if [ "$ENABLE_NAIVE" = 0 ]; then
-        ask_value '添加 NaiveProxy？(y/N)' 'n'
-        case "$REPLY" in y|Y|yes|YES) add_naive=1; ENABLE_NAIVE=1 ;; esac
-    fi
-    if [ "$ENABLE_ANYTLS_REALITY" = 0 ]; then
-        ask_value '添加 AnyTLS + Reality？(y/N)' 'n'
-        case "$REPLY" in y|Y|yes|YES) add_anyreality=1; ENABLE_ANYTLS_REALITY=1 ;; esac
-    fi
-    if [ "$ENABLE_SNELL_V6" = 0 ]; then
-        ask_value '添加 Snell v6？(y/N)' 'n'
-        case "$REPLY" in y|Y|yes|YES) add_snell_v6=1; ENABLE_SNELL_V6=1 ;; esac
-    fi
-
-    add_selected=$((add_anytls + add_ws + add_argo + add_reality + add_naive + add_anyreality + add_ss2022 + add_snell_v6))
-    if [ "$add_selected" -eq 0 ]; then
-        msg '没有选择新增协议，现有配置保持不变。'
-        return 0
-    fi
+    add_selection=$(select_protocols 0 "$@") || return 1
+    [ -n "$add_selection" ] || return 0
+    for add_choice in $add_selection; do
+        case "$add_choice" in
+            1) add_anytls=1; ENABLE_ANYTLS=1 ;;
+            2) add_ws=1; ENABLE_WS_TLS=1 ;;
+            3) add_reality=1; ENABLE_VLESS_REALITY=1 ;;
+            4) add_naive=1; ENABLE_NAIVE=1 ;;
+            5) add_anyreality=1; ENABLE_ANYTLS_REALITY=1 ;;
+            6) add_argo=1; ENABLE_WS_ARGO=1 ;;
+            7) add_ss2022=1; ENABLE_SS2022=1 ;;
+            8) add_snell_v6=1; ENABLE_SNELL_V6=1 ;;
+        esac
+    done
 
     [ "$add_argo" -eq 0 ] || ask_argo_install_fields
     if [ "$add_ws" -eq 1 ]; then
@@ -4733,12 +4807,17 @@ add_missing_protocols() {
         ORIGIN_IPV6=$(trim_value "$REPLY")
     fi
 
-    install_dependencies_and_core
-    ensure_service_account
+    web_previous_argo=$add_old_argo
+    apply_existing_install apply_added_protocols
+)
+
+apply_added_protocols() {
+    install_dependencies_and_core || err '新增协议所需的系统依赖安装失败。'
+    web_sync_modified=1
+    ensure_service_account || err '无法准备 sing-box 服务账户。'
     enable_bbr
     SB_BIN=$(resolve_sing_box_binary 2>/dev/null || printf '%s' "$SB_BIN")
     [ -x "$SB_BIN" ] || err '找不到可执行的 sing-box。'
-
     if [ "$NEED_CERT" = 1 ]; then
         prepare_add_certificate
         resolve_install_domains
@@ -4797,7 +4876,6 @@ add_missing_protocols() {
     if [ "$add_ss2022" -eq 1 ]; then
         ask_value '新增 Shadowsocks 2022 TCP/UDP 端口（留空自动分配）' ''
         SS2022_PORT=$(add_pick_port "$(trim_value "$REPLY")" 'Shadowsocks 2022' ss2022 "$add_reserved_ports" ss2022)
-        SS2022_PASSWORD=$(openssl rand -base64 16)
         add_reserved_ports="$add_reserved_ports $SS2022_PORT"
     fi
     if [ "$add_snell_v6" -eq 1 ]; then
@@ -4807,52 +4885,12 @@ add_missing_protocols() {
         ask_value 'Snell v6 流量整形模式（default/unshaped）' 'default'
         SNELL_V6_MODE=$(trim_value "$REPLY")
         case "$SNELL_V6_MODE" in default|unshaped) ;; *) err 'Snell v6 模式只允许 default 或 unshaped。' ;; esac
-        SNELL_V6_PSK=$(openssl rand -hex 32)
     fi
-    if [ "$add_anytls" -eq 1 ]; then
-        ANYTLS_PASSWORD=$(openssl rand -hex 24)
-    fi
-    if [ "$add_argo" -eq 1 ]; then
-        ARGO_UUID=$("$SB_BIN" generate uuid)
-        ARGO_PATH="/ws-$(openssl rand -hex 8)"
-    fi
-    if [ "$add_ws" -eq 1 ]; then
-        WS_UUID=$("$SB_BIN" generate uuid)
-        WS_PATH="/ws-$(openssl rand -hex 8)"
-    fi
-    if [ "$add_reality" -eq 1 ]; then
-        REALITY_UUID=$("$SB_BIN" generate uuid)
-        add_reality_keypair=$("$SB_BIN" generate reality-keypair)
-        REALITY_PRIVATE=$(printf '%s\n' "$add_reality_keypair" | awk '/PrivateKey/ {print $2}')
-        REALITY_PUBLIC=$(printf '%s\n' "$add_reality_keypair" | awk '/PublicKey/ {print $2}')
-        REALITY_SID=$("$SB_BIN" generate rand --hex 8)
-        [ -n "$REALITY_PRIVATE" ] && [ -n "$REALITY_PUBLIC" ] && [ -n "$REALITY_SID" ] ||
-            err 'VLESS Reality 密钥生成失败。'
-    fi
-    if [ "$add_naive" -eq 1 ]; then
-        NAIVE_USERNAME="naive-$(openssl rand -hex 6)"
-        NAIVE_PASSWORD=$(openssl rand -hex 24)
-    fi
-    if [ "$add_anyreality" -eq 1 ]; then
-        ANYREALITY_PASSWORD=$(openssl rand -hex 24)
-        add_anyreality_keypair=$("$SB_BIN" generate reality-keypair)
-        ANYREALITY_PRIVATE=$(printf '%s\n' "$add_anyreality_keypair" | awk '/PrivateKey/ {print $2}')
-        ANYREALITY_PUBLIC=$(printf '%s\n' "$add_anyreality_keypair" | awk '/PublicKey/ {print $2}')
-        ANYREALITY_SID=$("$SB_BIN" generate rand --hex 8)
-        [ -n "$ANYREALITY_PRIVATE" ] && [ -n "$ANYREALITY_PUBLIC" ] && [ -n "$ANYREALITY_SID" ] ||
-            err 'AnyTLS + Reality 密钥生成失败。'
-    fi
+    generate_install_credentials
 
-    add_argo_token_backup=""
-    add_argo_token_had_old=0
     if [ "$add_argo" -eq 1 ]; then
+        web_argo_touched=1
         install_cloudflared
-        if [ -s "$ARGO_TOKEN_FILE" ]; then
-            add_argo_token_backup="${ARGO_TOKEN_FILE}.add-backup.$$"
-            cp -p "$ARGO_TOKEN_FILE" "$add_argo_token_backup" ||
-                err '无法备份现有 Tunnel Token；为避免丢失凭据，停止添加。'
-            add_argo_token_had_old=1
-        fi
         if [ "$ARGO_MODE" = fixed ]; then
             write_argo_token_file "$ARGO_TOKEN" || err '无法安全保存 Cloudflare Tunnel Token。'
         fi
@@ -4860,29 +4898,13 @@ add_missing_protocols() {
 
     create_service
     [ "$add_argo" -eq 0 ] || create_cloudflared_service
-    if ! argo_installing=$add_argo build_config; then
-        if [ "$add_argo" -eq 1 ]; then
-            remove_cloudflared_local_service
-            if [ "$add_argo_token_had_old" -eq 1 ]; then
-                cp -p "$add_argo_token_backup" "$ARGO_TOKEN_FILE"
-                chown root:sing-box "$ARGO_TOKEN_FILE" 2>/dev/null || true
-                chmod 0640 "$ARGO_TOKEN_FILE" 2>/dev/null || true
-            else
-                rm -f "$ARGO_TOKEN_FILE"
-            fi
-            rm -f "$add_argo_token_backup"
-        fi
-        load_state
-        derive_runtime_needs
-        warn '新增协议未能通过配置检查或启动检查；原有 manager.json 和 sing-box 配置已回滚。'
-        return 0
-    fi
+    web_protocol_sync=1 argo_installing=$add_argo build_config || err '新增协议未能通过配置检查或启动检查。'
 
     if [ "$add_argo" -eq 1 ]; then
-        rm -f "$add_argo_token_backup"
         [ "$ARGO_MODE" = fixed ] || rm -f "$ARGO_TOKEN_FILE"
         argo_connection_info
     fi
+    web_sync_modified=0
 
     msg '增量添加完成。旧节点参数保持不变；以下为当前全部已安装节点：'
     show_install_results
@@ -5145,38 +5167,52 @@ resolve_install_addresses() {
 }
 
 generate_install_credentials() {
+    if [ "${1:-}" = rotate ]; then
+        PREVIOUS_ANYTLS_PORT= PREVIOUS_SS2022_PORT= PREVIOUS_SNELL_V6_PORT=
+        PREVIOUS_WS_PORT= PREVIOUS_ARGO_PORT= PREVIOUS_NAIVE_PORT=
+        PREVIOUS_REALITY_PORT= PREVIOUS_ANYREALITY_PORT=
+    fi
     if [ "$ENABLE_ANYTLS" = 0 ]; then ANYTLS_PASSWORD=""
-    elif [ -z "${PREVIOUS_ANYTLS_PORT:-}" ]; then ANYTLS_PASSWORD=$(openssl rand -hex 24); fi
+    elif [ -z "${PREVIOUS_ANYTLS_PORT:-}" ]; then ANYTLS_PASSWORD=$(openssl rand -hex 24) || err 'AnyTLS 密码生成失败。'; fi
     if [ "$ENABLE_SS2022" = 0 ]; then SS2022_PASSWORD=""
-    elif [ -z "${PREVIOUS_SS2022_PORT:-}" ]; then SS2022_PASSWORD=$(openssl rand -base64 16); fi
+    elif [ -z "${PREVIOUS_SS2022_PORT:-}" ]; then SS2022_PASSWORD=$(openssl rand -base64 16) || err 'Shadowsocks 2022 密码生成失败。'; fi
     if [ "$ENABLE_SNELL_V6" = 0 ]; then SNELL_V6_PSK=""; SNELL_V6_MODE=default
-    elif [ -z "${PREVIOUS_SNELL_V6_PORT:-}" ]; then SNELL_V6_PSK=$(openssl rand -hex 32); fi
+    elif [ -z "${PREVIOUS_SNELL_V6_PORT:-}" ]; then SNELL_V6_PSK=$(openssl rand -hex 32) || err 'Snell v6 PSK 生成失败。'; fi
     case "$SNELL_V6_MODE" in default|unshaped) ;; *) err 'Snell v6 模式只允许 default 或 unshaped。' ;; esac
     if [ "$ENABLE_SNELL_V6" = 1 ]; then
         snell_psk_bytes=$(printf '%s' "$SNELL_V6_PSK" | wc -c)
         [ "$snell_psk_bytes" -ge 12 ] && [ "$snell_psk_bytes" -le 255 ] || err 'Snell v6 PSK 长度必须为 12–255 字节。'
     fi
     if [ "$ENABLE_WS_TLS" = 0 ]; then WS_UUID=""; WS_PATH=""
-    elif [ -z "${PREVIOUS_WS_PORT:-}" ]; then WS_UUID=$("$SB_BIN" generate uuid); WS_PATH="/ws-$(openssl rand -hex 8)"; fi
+    elif [ -z "${PREVIOUS_WS_PORT:-}" ]; then
+        WS_UUID=$("$SB_BIN" generate uuid) && ws_path_suffix=$(openssl rand -hex 8) || err '直连 WS 凭据生成失败。'
+        WS_PATH="/ws-$ws_path_suffix"
+    fi
     if [ "$ENABLE_WS_ARGO" = 0 ]; then ARGO_UUID=""; ARGO_PATH=""; ARGO_HOST=""; ARGO_TUNNEL_NAME=""
-    elif [ -z "${PREVIOUS_ARGO_PORT:-}" ]; then ARGO_UUID=$("$SB_BIN" generate uuid); ARGO_PATH="/ws-$(openssl rand -hex 8)"; fi
+    elif [ -z "${PREVIOUS_ARGO_PORT:-}" ]; then
+        ARGO_UUID=$("$SB_BIN" generate uuid) && ws_path_suffix=$(openssl rand -hex 8) || err 'Argo WS 凭据生成失败。'
+        ARGO_PATH="/ws-$ws_path_suffix"
+    fi
     if [ "$ENABLE_NAIVE" = 0 ]; then NAIVE_USERNAME=""; NAIVE_PASSWORD=""
-    elif [ -z "${PREVIOUS_NAIVE_PORT:-}" ]; then NAIVE_USERNAME="naive-$(openssl rand -hex 6)"; NAIVE_PASSWORD=$(openssl rand -hex 24); fi
+    elif [ -z "${PREVIOUS_NAIVE_PORT:-}" ]; then
+        naive_suffix=$(openssl rand -hex 6) && NAIVE_PASSWORD=$(openssl rand -hex 24) || err 'NaiveProxy 凭据生成失败。'
+        NAIVE_USERNAME="naive-$naive_suffix"
+    fi
 
     if [ "$ENABLE_VLESS_REALITY" = 0 ]; then REALITY_UUID=""; REALITY_PRIVATE=""; REALITY_PUBLIC=""; REALITY_SID=""
     elif [ -z "${PREVIOUS_REALITY_PORT:-}" ]; then
-        REALITY_UUID=$("$SB_BIN" generate uuid); keypair=$("$SB_BIN" generate reality-keypair)
+        REALITY_UUID=$("$SB_BIN" generate uuid) && keypair=$("$SB_BIN" generate reality-keypair) || err 'VLESS Reality 密钥生成失败。'
         REALITY_PRIVATE=$(printf '%s\n' "$keypair" | awk '/PrivateKey/ {print $2}')
         REALITY_PUBLIC=$(printf '%s\n' "$keypair" | awk '/PublicKey/ {print $2}')
-        REALITY_SID=$("$SB_BIN" generate rand --hex 8)
+        REALITY_SID=$("$SB_BIN" generate rand --hex 8) || err 'VLESS Reality Short ID 生成失败。'
         [ -n "$REALITY_PRIVATE" ] && [ -n "$REALITY_PUBLIC" ] && [ -n "$REALITY_SID" ] || err 'VLESS Reality 密钥生成失败。'
     fi
     if [ "$ENABLE_ANYTLS_REALITY" = 0 ]; then ANYREALITY_PASSWORD=""; ANYREALITY_PRIVATE=""; ANYREALITY_PUBLIC=""; ANYREALITY_SID=""
     elif [ -z "${PREVIOUS_ANYREALITY_PORT:-}" ]; then
-        ANYREALITY_PASSWORD=$(openssl rand -hex 24); anyreality_keypair=$("$SB_BIN" generate reality-keypair)
+        ANYREALITY_PASSWORD=$(openssl rand -hex 24) && anyreality_keypair=$("$SB_BIN" generate reality-keypair) || err 'AnyTLS + Reality 密钥生成失败。'
         ANYREALITY_PRIVATE=$(printf '%s\n' "$anyreality_keypair" | awk '/PrivateKey/ {print $2}')
         ANYREALITY_PUBLIC=$(printf '%s\n' "$anyreality_keypair" | awk '/PublicKey/ {print $2}')
-        ANYREALITY_SID=$("$SB_BIN" generate rand --hex 8)
+        ANYREALITY_SID=$("$SB_BIN" generate rand --hex 8) || err 'AnyTLS + Reality Short ID 生成失败。'
         [ -n "$ANYREALITY_PRIVATE" ] && [ -n "$ANYREALITY_PUBLIC" ] && [ -n "$ANYREALITY_SID" ] || err 'AnyTLS + Reality 密钥生成失败。'
     fi
 }
@@ -5302,11 +5338,12 @@ install_from_config() {
     fi
 
     install_progress 88 '校验配置并启动服务'
-    if ! argo_installing=1 build_config; then
+    if ! argo_installing=$(argo_restart_needed) build_config; then
         if [ "${web_protocol_sync:-0}" = 0 ] && [ "$ENABLE_WS_ARGO" = 1 ]; then remove_cloudflared_local_service; fi
         err '配置未能成功应用，请检查 sing-box 或 Cloudflare Tunnel 日志。'
     fi
     if [ "${web_previous_argo:-0}" = 1 ] && [ "$ENABLE_WS_ARGO" = 0 ]; then
+        web_argo_touched=1
         remove_cloudflared_local_service
         msg '已移除本机 Argo 服务；Cloudflare 控制台中的 Tunnel 和 DNS 路由未更改。'
     fi
@@ -5558,7 +5595,7 @@ restore_web_sync() {
         fi
         if [ -n "$SERVICE_KIND" ]; then
             load_state
-            argo_installing=1 service_restart || web_restore_failed=1
+            argo_installing=$web_argo_touched service_restart || web_restore_failed=1
         fi
         if [ "$web_restore_failed" = 1 ]; then warn "未能完全恢复服务；原文件备份位于 $web_backup。"; fi
     fi
@@ -5731,7 +5768,9 @@ install_web_config() {
             [ -f "$web_manual_key_path" ] && [ -r "$web_manual_key_path" ] || err '无法读取 VPS 上的手动证书链或私钥文件。'
     fi
     if [ "$NEED_CERT" = 1 ] && [ "$CERT_MODE" = cloudflare ] && [ -z "$cf_token" ]; then
-        ask_secret 'Cloudflare DNS API Token（网页未提供；输入时不会显示）'; cf_token=$(trim_value "$REPLY")
+        [ -t 0 ] || err '缺少 Cloudflare DNS API Token。请重新生成网页命令，或在 VPS 终端手动运行配置文件。'
+        ask_secret 'Cloudflare DNS API Token（网页未提供；输入时不会显示）'
+        cf_token=$(trim_value "$REPLY")
     fi
     if [ "$web_protocol_sync" = 1 ]; then
         apply_web_selection
@@ -6620,62 +6659,60 @@ remove_cloudflared_local_service() {
     rm -f "$CLOUDFLARED_RUN" "$ARGO_TOKEN_FILE"
 }
 
-remove_protocol() {
+remove_protocol() (
+    set -e
     need_root
     removed_argo=0
     load_state
     derive_runtime_needs
     msg '========== 删除已安装协议 =========='
-    printf '1. AnyTLS              %s\n' "$([ "$ENABLE_ANYTLS" = 1 ] && printf 已安装 || printf 未安装)"
-    printf '2. VLESS WS TLS 直连   %s\n' "$([ "$ENABLE_WS_TLS" = 1 ] && printf 已安装 || printf 未安装)"
-    printf '3. VLESS + Reality     %s\n' "$([ "$ENABLE_VLESS_REALITY" = 1 ] && printf 已安装 || printf 未安装)"
-    printf '4. NaiveProxy          %s\n' "$([ "$ENABLE_NAIVE" = 1 ] && printf 已安装 || printf 未安装)"
-    printf '5. AnyTLS + Reality    %s\n' "$([ "$ENABLE_ANYTLS_REALITY" = 1 ] && printf 已安装 || printf 未安装)"
-    printf '6. VLESS WS TLS Argo   %s\n' "$([ "$ENABLE_WS_ARGO" = 1 ] && printf 已安装 || printf 未安装)"
-    printf '7. Shadowsocks 2022    %s\n' "$([ "$ENABLE_SS2022" = 1 ] && printf 已安装 || printf 未安装)"
-    printf '8. Snell v6            %s\n' "$([ "$ENABLE_SNELL_V6" = 1 ] && printf 已安装 || printf 未安装)"
-    printf '0. 返回\n'
-    printf '选择要删除的协议：'
-    IFS= read -r remove_choice || remove_choice=0
-    case "$remove_choice" in
-        1) [ "$ENABLE_ANYTLS" = 1 ] || { warn 'AnyTLS 当前未安装。'; return 0; }; ENABLE_ANYTLS=0; ANYTLS_PORT=""; ANYTLS_PASSWORD="" ;;
-        2) [ "$ENABLE_WS_TLS" = 1 ] || { warn '直连 WS 当前未安装。'; return 0; }; ENABLE_WS_TLS=0; WS_PORT=""; WS_UUID=""; WS_PATH=""; WS_SERVER=""; WS_HOST=""; PREFERRED_IP=""; PREFERRED_IPV6="" ;;
-        6) [ "$ENABLE_WS_ARGO" = 1 ] || { warn 'Argo WS 当前未安装。'; return 0; }; ENABLE_WS_ARGO=0; removed_argo=1; ARGO_PORT=""; ARGO_UUID=""; ARGO_PATH=""; ARGO_SERVER=""; ARGO_HOST=""; ARGO_TUNNEL_NAME=""; ARGO_TOKEN="" ;;
-        7) [ "$ENABLE_SS2022" = 1 ] || { warn 'Shadowsocks 2022 当前未安装。'; return 0; }; ENABLE_SS2022=0; SS2022_PORT=""; SS2022_PASSWORD="" ;;
-        8) [ "$ENABLE_SNELL_V6" = 1 ] || { warn 'Snell v6 当前未安装。'; return 0; }; ENABLE_SNELL_V6=0; SNELL_V6_PORT=""; SNELL_V6_PSK=""; SNELL_V6_MODE=default ;;
-        3) [ "$ENABLE_VLESS_REALITY" = 1 ] || { warn 'VLESS + Reality 当前未安装。'; return 0; }; ENABLE_VLESS_REALITY=0; REALITY_PORT=""; REALITY_UUID=""; REALITY_PRIVATE=""; REALITY_PUBLIC=""; REALITY_SID="" ;;
-        4) [ "$ENABLE_NAIVE" = 1 ] || { warn 'NaiveProxy 当前未安装。'; return 0; }; ENABLE_NAIVE=0; NAIVE_PORT=""; NAIVE_USERNAME=""; NAIVE_PASSWORD="" ;;
-        5) [ "$ENABLE_ANYTLS_REALITY" = 1 ] || { warn 'AnyTLS + Reality 当前未安装。'; return 0; }; ENABLE_ANYTLS_REALITY=0; ANYREALITY_PORT=""; ANYREALITY_PASSWORD=""; ANYREALITY_PRIVATE=""; ANYREALITY_PUBLIC=""; ANYREALITY_SID="" ;;
-        0) return 0 ;;
-        *) warn '无效选择。'; return 0 ;;
-    esac
+    remove_selection=$(select_protocols 1 "$@") || return 1
+    [ -n "$remove_selection" ] || return 0
+    for remove_choice in $remove_selection; do
+        case "$remove_choice" in
+            1) ENABLE_ANYTLS=0; ANYTLS_PORT=""; ANYTLS_PASSWORD="" ;;
+            2) ENABLE_WS_TLS=0; WS_PORT=""; WS_UUID=""; WS_PATH=""; WS_SERVER=""; WS_HOST=""; PREFERRED_IP=""; PREFERRED_IPV6="" ;;
+            3) ENABLE_VLESS_REALITY=0; REALITY_PORT=""; REALITY_UUID=""; REALITY_PRIVATE=""; REALITY_PUBLIC=""; REALITY_SID="" ;;
+            4) ENABLE_NAIVE=0; NAIVE_PORT=""; NAIVE_USERNAME=""; NAIVE_PASSWORD="" ;;
+            5) ENABLE_ANYTLS_REALITY=0; ANYREALITY_PORT=""; ANYREALITY_PASSWORD=""; ANYREALITY_PRIVATE=""; ANYREALITY_PUBLIC=""; ANYREALITY_SID="" ;;
+            6) ENABLE_WS_ARGO=0; removed_argo=1; ARGO_PORT=""; ARGO_UUID=""; ARGO_PATH=""; ARGO_SERVER=""; ARGO_HOST=""; ARGO_TUNNEL_NAME=""; ARGO_TOKEN="" ;;
+            7) ENABLE_SS2022=0; SS2022_PORT=""; SS2022_PASSWORD="" ;;
+            8) ENABLE_SNELL_V6=0; SNELL_V6_PORT=""; SNELL_V6_PSK=""; SNELL_V6_MODE=default ;;
+        esac
+    done
 
     remaining_protocols=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6))
     if [ "$remaining_protocols" -eq 0 ]; then
-        load_state
-        derive_runtime_needs
         warn '不能删除最后一个协议。若要移除整个 sing-box 安装，请使用菜单 11 或执行
 sb-manager uninstall'
-        return 0
+        return 1
     fi
     if [ "$ENABLE_VLESS_REALITY" = 0 ] && [ "$ENABLE_ANYTLS_REALITY" = 0 ]; then REALITY_SNI=www.bing.com; fi
-    msg '即将只删除所选协议；其他协议的 UUID、密码、密钥、端口和证书配置保持不变。'
+    msg "将移除协议编号 $remove_selection。"
     ask_value '确认删除？输入 DELETE 继续' ''
-    [ "$REPLY" = DELETE ] || { load_state; derive_runtime_needs; msg '已取消删除。'; return 0; }
-    if ! build_config; then
-        load_state
-        derive_runtime_needs
-        warn '删除未能通过配置检查或服务重启检查；已恢复原协议状态。'
-        return 0
-    fi
+    [ "$REPLY" = DELETE ] || { msg '已取消删除。'; return 0; }
+    derive_runtime_needs
+    build_config || return 1
     if [ "${removed_argo:-0}" -eq 1 ]; then
         remove_cloudflared_local_service
         msg '已停止并移除本机 Cloudflare Tunnel 服务和 Token 文件；Cloudflare 控制台中的 Tunnel / DNS 路由不会被删除。'
     fi
-    derive_runtime_needs
-    show_nodes
+    show_nodes with-subscriptions
     msg '协议删除完成。'
-}
+)
+
+regenerate_installed_nodes() (
+    set -e
+    load_state
+    derive_runtime_needs
+    msg '将为所有已安装协议轮换密码、UUID、密钥和各自的 WebSocket 路径。客户端需要刷新订阅或重新导入节点。'
+    ask_value '确认轮换？输入 REGENERATE 继续' ''
+    [ "$REPLY" = REGENERATE ] || { msg '已取消轮换。'; return 0; }
+    generate_install_credentials rotate
+    build_config || return 1
+    show_nodes with-subscriptions
+    msg '已重新生成全部已安装协议的节点。'
+)
 
 edit_selected_protocol() {
     need_root
@@ -7918,6 +7955,8 @@ menu() {
     derive_runtime_needs
     enable_bbr
     while :; do
+        load_state
+        derive_runtime_needs
         printf '\n========== sing-box 节点管理 =========='
         printf '\n源站 IPv4/域名：%s | 源站 IPv6：%s' "${ORIGIN_ADDR:-未设置}" "${ORIGIN_IPV6:-未设置}"
         printf '\nWS 单一连接地址：%s' "${WS_SERVER:-未设置}"
@@ -7937,32 +7976,40 @@ menu() {
         printf '\n节点前缀：%s' "${NODE_PREFIX:-未设置}"
         printf '\n端口：AnyTLS %s | WS TLS %s | VLESS Reality %s | NaiveProxy %s/TCP | AnyTLS Reality %s | Snell v6 %s/TCP' "$ANYTLS_PORT" "$WS_PORT" "$REALITY_PORT" "$NAIVE_PORT" "$ANYREALITY_PORT" "$SNELL_V6_PORT"
         printf '\n---------------------------------------\n'
+        printf '\n节点与订阅\n'
         printf '1. 查看订阅链接和已安装节点\n'
+        printf '18. 批量添加未安装的协议\n'
+        printf '19. 批量删除已安装的协议\n'
+        printf '27. 重新生成全部已安装协议的节点\n'
+        printf '26. 重新生成订阅地址（立即撤销旧地址）\n'
+        printf '\n节点设置\n'
+        printf '20. 按协议修改连接参数和凭据\n'
+        printf '13. 自定义节点前缀\n'
         printf '2. 修改 TLS 证书域名 / TLS SNI（AnyTLS + 直连 WS + NaiveProxy）\n'
         printf '3. 修改 Reality SNI（VLESS Reality + AnyTLS Reality；新安装默认 www.bing.com）\n'
         printf '4. 修改直连 VLESS WS TLS 客户端连接地址（优选 IP/域名）\n'
         printf '5. 修改 VLESS WS HTTP Host（直连模式；Argo Host 由 Tunnel 主机名决定）\n'
         printf '6. 修改 Cloudflare DNS 区域 / TLS 证书域名（WS Host 自动跟随）\n'
         printf '7. 选择单个协议节点并修改端口（其他节点不变）\n'
+        printf '15. 批量修改已安装协议端口（留空随机）\n'
+        printf '17. 修改固定 Argo Tunnel 域名 / 备注 / Token\n'
+        printf '\n服务与诊断\n'
         printf '8. 重启 sing-box\n'
         printf '9. 查看服务状态\n'
         printf '10. 查看最近日志\n'
-        printf '11. 卸载 sing-box 和本脚本配置\n'
-        printf '12. 查看 TCP BBR 加速状态\n'
-        printf '13. 自定义节点前缀\n'
         printf '14. 诊断 NaiveProxy（本机监听 / TLS 证书 / HTTP2）\n'
-        printf '15. 批量修改已安装协议端口（留空随机）\n'
         printf '16. 查看 Cloudflare Tunnel 状态（Argo 模式）\n'
-        printf '17. 修改固定 Argo Tunnel 域名 / 备注 / Token\n'
-        printf '18. 添加尚未部署的协议节点（增量添加，不影响现有节点）\n'
-        printf '19. 删除已安装协议（只删除所选协议，不影响其他节点）\n'
-        printf '20. 选择协议修改 SNI / WS 优选 IP / Cloudflare 域名 / 端口 / 凭据\n'
+        printf '29. 诊断 WS TLS / Argo 的本机及公网握手\n'
+        printf '24. Cloudflare IP / Turnstile / WARP 验证诊断\n'
+        printf '\n网络设置\n'
         printf '21. Cloudflare WARP 状态 / 安装 / 启用分流\n'
         printf '22. 自定义域名后缀分流管理\n'
+        printf '12. 查看 TCP BBR 加速状态\n'
         printf '23. TCP BBR 智能网络调优\n'
-        printf '24. Cloudflare IP / Turnstile / WARP 验证诊断\n'
-        printf '25. 更新管理脚本及订阅脚本（sing-box / v2rayN / Clash）\n'
-        printf '26. 重新生成订阅地址（立即撤销旧地址）\n'
+        printf '\n更新与卸载\n'
+        printf '28. 检查管理器更新\n'
+        printf '25. 更新管理器、应用现有配置及刷新订阅程序\n'
+        printf '11. 卸载 sing-box 和本脚本配置\n'
         printf '0. 退出\n'
         printf '请选择：'
         IFS= read -r choice || choice=0
@@ -7984,8 +8031,15 @@ menu() {
             14) [ "$ENABLE_NAIVE" = 1 ] && diagnose_naive || warn '当前未安装 NaiveProxy。' ;;
             16) [ "$ENABLE_WS_ARGO" = 1 ] && cloudflared_status || warn '当前未启用 Argo Tunnel。' ;;
             17) change_argo_binding ;;
-            18) add_missing_protocols ;;
-            19) remove_protocol ;;
+            18|19|27)
+                set +e
+                case "$choice" in
+                    18) add_missing_protocols ;;
+                    19) remove_protocol ;;
+                    27) regenerate_installed_nodes ;;
+                esac
+                set -e
+                ;;
             20) edit_selected_protocol ;;
             21) warp_status; printf 'WARP 操作：1安装 2启用分流 3关闭分流 4连接 5断开 6网络恢复 7诊断 8安装Linux WireProxy后端 0返回：'; IFS= read -r warp_choice || warp_choice=0; case "$warp_choice" in 1) warp_install;; 2) warp_enable_routing;; 3) warp_disable_routing;; 4) warp_command connect;; 5) warp_command disconnect;; 6) warp_recover;; 7) warp_diagnose;; 8) warp_wireproxy_install;; esac ;;
             22) printf '域名规则：1查看 2批量添加 3批量删除 4清空 0返回：'; IFS= read -r domain_choice || domain_choice=0; case "$domain_choice" in 1) domain_suffix_command list;; 2) printf '输入一个或多个域名后缀（空格/逗号/分号分隔）：'; IFS= read -r domain_value || domain_value=; domain_suffix_command add "$domain_value";; 3) printf '输入要删除的一个或多个后缀（空格/逗号/分号分隔）：'; IFS= read -r domain_value || domain_value=; domain_suffix_command remove "$domain_value";; 4) domain_suffix_command clear;; esac ;;
@@ -7995,8 +8049,10 @@ menu() {
                 IFS= read -r cf_domain || cf_domain=
                 cf_diagnose "$cf_domain"
                 ;;
-            25) manager_update install && subscription_update ;;
+            25) update_and_apply || true ;;
             26) rotate_subscription_address || true ;;
+            28) manager_update --check || true ;;
+            29) (ws_diagnose) || true ;;
             0) exit 0 ;;
             *) warn '无效选项。' ;;
         esac
@@ -8093,6 +8149,10 @@ main() {
     fi
     if [ "${1:-}" = update ]; then
         shift
+        if [ "$#" -eq 1 ] && [ "$1" = --apply ]; then
+            update_and_apply
+            return $?
+        fi
         manager_update "$@"
         return 0
     fi
@@ -8138,9 +8198,13 @@ sb-manager install-web-config /path/to/config.json'
         return 0
     fi
     if [ "${1:-}" = nodes ]; then
-        load_state
-        show_nodes with-subscriptions
-        return 0
+        case "${2:-}" in
+            '') [ "$#" -eq 1 ] || err '用法：sb-manager nodes'; load_state; show_nodes with-subscriptions; return $? ;;
+            add) shift 2; set -- add-nodes "$@" ;;
+            remove) shift 2; set -- remove-nodes "$@" ;;
+            regenerate) shift 2; set -- regenerate-nodes "$@" ;;
+            *) err '用法：sb-manager nodes [add|remove|regenerate]' ;;
+        esac
     fi
     if [ "${1:-}" = ws-check ] || [ "${1:-}" = ws-diagnose ]; then
         [ "$#" -eq 1 ] || err '用法：sb-manager ws-check'
@@ -8201,13 +8265,15 @@ sb-manager subscription {setup|update|rotate}' ;; esac
                 [ "$#" -eq 1 ] || err '用法：sb-manager install'
                 run_manager_install overlay_install
                 ;;
-            add|add-node|add-nodes) add_missing_protocols ;;
+            add|add-node|add-nodes) shift; add_missing_protocols "$@" ;;
+            remove-nodes) shift; remove_protocol "$@" ;;
+            regenerate-nodes) [ "$#" -eq 1 ] || err '用法：sb-manager nodes regenerate'; regenerate_installed_nodes ;;
             '') if is_downloaded_manager; then run_manager_install overlay_install; else menu; fi ;;
             *) err "未知管理器命令：$1" ;;
         esac
     else
         case "${1:-}" in
-            add|add-node|add-nodes) err '增量添加需要已有 sing-box 安装；请先完成首次安装。' ;;
+            add|add-node|add-nodes|remove-nodes|regenerate-nodes) err '请先完成 sing-box 首次安装。' ;;
             install|--install)
                 [ "$#" -eq 1 ] || err '用法：sb-manager install'
                 run_manager_install install_wizard

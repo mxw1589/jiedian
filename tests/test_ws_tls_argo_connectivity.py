@@ -108,6 +108,8 @@ cat() {
             cfg = json.loads((work / "config.json").read_text())
             ws = [(i["tag"], i["listen"], i["listen_port"]) for i in cfg["inbounds"] if i["tag"].startswith("vless-ws-tls-in")]
             assert ws == expected_ws, (mode, bindv6only, ws)
+            assert all(i["tls"]["alpn"] == ["http/1.1"] for i in cfg["inbounds"]
+                       if i["tag"].startswith("vless-ws-tls-in"))
             argo = next(i for i in cfg["inbounds"] if i["tag"] == "vless-ws-argo-in")
             assert argo["listen"] == "127.0.0.1" and argo["listen_port"] == 25000
             assert argo["transport"] == {"type": "ws", "path": "/argo-test"}

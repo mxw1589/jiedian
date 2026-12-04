@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f3f6fb">
-<meta name="application-version" content="1.5.19">
-<!-- Jiedian Manager release: v1.5.19 -->
-<title>sing-box Linux 安装与管理面板 v1.5.19</title>
+<meta name="application-version" content="1.5.20">
+<!-- Jiedian Manager release: v1.5.20 -->
+<title>sing-box Linux 安装与管理面板 v1.5.20</title>
 <style>
 :root{color-scheme:light;--bg:#f3f6fb;--surface:#fff;--soft:#f8faff;--line:#dce4ef;--line2:#c8d5e5;--text:#17243a;--muted:#64748b;--blue:#2563eb;--green:#15803d;--greenbg:#f0fdf4;--amber:#92400e;--amberbg:#fffbeb;--red:#b91c1c}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:13px/1.55 Inter,"Segoe UI","Microsoft YaHei",system-ui,sans-serif}.version-banner{display:flex;align-items:center;gap:10px;min-height:34px;padding:6px max(14px,calc((100vw - 1160px)/2 + 16px));background:#17243a;color:#eaf1fb;font-size:11px;letter-spacing:.04em}.version-banner strong{display:inline-block;padding:2px 9px;border-radius:999px;background:#dbeafe;color:#1d4ed8;font-size:11px}.version-banner .version-note{color:#c5d2e4;letter-spacing:0}a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}.wrap{max-width:1160px;margin:auto;padding:16px 16px 30px}header{padding:15px 18px;margin-bottom:12px;background:#fff;border:1px solid var(--line);border-radius:14px}h1{font-size:23px;line-height:1.25;margin:0 0 5px}.sub,.small,.hint{color:var(--muted)}.sub{font-size:12px}.legend{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:9px;font-size:11px;color:var(--muted)}.mark{display:inline-block;border-radius:5px;padding:1px 6px;font-size:10px;font-style:normal;font-weight:700;vertical-align:middle;margin-left:4px}.req{color:#b91c1c;background:#fef2f2;border:1px solid #fecaca}.opt{color:#475569;background:#f1f5f9;border:1px solid #e2e8f0}.def{color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe}.layout{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.panel{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:15px}.panelhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}.panel h2{font-size:15px;line-height:1.3;margin:0}.panel h3{font-size:12px;margin:10px 0 7px;color:#33445d}.badge{font-size:10px;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;border-radius:99px;padding:2px 7px;white-space:nowrap;font-weight:650}.protocols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.protocol-row{display:grid;grid-template-columns:minmax(0,1fr) 108px;align-items:center;gap:5px;min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--soft);padding:5px 7px;transition:border-color .15s,background .15s}.protocol-row.active{border-color:#9bbcf7;background:#f2f7ff}.policy-panel{margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fbfdff}.policy-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.policy-btn{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;text-align:left;white-space:normal;background:#fff;border:1px solid var(--line2);color:#33445d;padding:8px 10px}.policy-btn b{font-size:11px;line-height:1.35}.policy-btn small{font-size:10px;line-height:1.4;font-weight:450;color:var(--muted)}.policy-btn.active{background:#eff6ff;border-color:#60a5fa;color:#1d4ed8;box-shadow:0 0 0 2px #3b82f61a}.policy-btn.active small{color:#375985}.ipmode-panel{margin-top:10px}.ipmode-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.ipmode-btn{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;text-align:left;white-space:normal;background:#fff;border:1px solid var(--line2);color:#33445d;padding:8px 9px}.ipmode-btn b{font-size:11px;line-height:1.35}.ipmode-btn small{font-size:10px;line-height:1.4;color:var(--muted);font-weight:450}.ipmode-btn.active{background:#eff6ff;border-color:#60a5fa;color:#1d4ed8;box-shadow:0 0 0 2px #3b82f61a}.ipmode-btn.active small{color:#375985}.protocol-choice{display:flex;align-items:center;gap:7px;min-width:0;cursor:pointer}.protocol-choice input{width:15px;height:15px;flex:0 0 auto;accent-color:var(--blue)}.protocol-copy{display:block;min-width:0}.protocol-copy b{font-size:11px;display:block;line-height:1.35}.protocol-copy small{display:block;font-size:9px;color:var(--muted);line-height:1.3;margin-top:1px}.port-cell{display:flex;align-items:center;justify-content:flex-end;gap:4px;min-width:0}.port-kind{font-size:9px;color:var(--muted);white-space:nowrap}.protocol-port{width:72px;min-width:0;border:1px solid var(--line2);border-radius:6px;padding:5px 5px;background:#fff;color:var(--text);font-family:inherit;font-size:11px;line-height:1.2;text-align:center;outline:none}.protocol-port:focus{border-color:#60a5fa;box-shadow:0 0 0 2px #3b82f61f}.protocol-port:disabled{background:#f1f5f9;color:#a0aec0;cursor:not-allowed}.subpanel{margin-top:11px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fbfdff}.subhead{font-size:12px;font-weight:750;margin-bottom:7px;color:#263b59}.field{display:grid;grid-template-columns:175px minmax(0,1fr);align-items:center;gap:8px;margin:7px 0}.field label{font-size:11px;font-weight:650;color:#33445d}.field input,.field select{width:100%;min-width:0;background:#fff;border:1px solid var(--line2);border-radius:7px;padding:7px 9px;color:var(--text);font-family:inherit;font-size:12px;line-height:1.3;outline:none}.field input:focus,.field select:focus,.protocol-port:focus{border-color:#60a5fa;box-shadow:0 0 0 2px #3b82f61f}.field input:disabled,.field select:disabled,.protocol-port:disabled{background:#f1f5f9;color:#94a3b8;cursor:not-allowed}.field input::placeholder{color:#94a3b8}.hint{grid-column:2;font-size:10px;line-height:1.35;margin-top:-4px}.divider{height:1px;background:var(--line);margin:10px 0}.portgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.port{border:1px solid var(--line);border-radius:8px;padding:7px;background:var(--soft);min-width:0}.port label{display:block;font-size:10px;font-weight:650;color:#33445d;margin-bottom:4px}.port input{width:100%;border:1px solid var(--line2);border-radius:6px;padding:6px;color:var(--text);font-family:inherit;font-size:12px;min-width:0}.notice{margin-top:9px;padding:8px 10px;border:1px solid #f5d48a;background:var(--amberbg);color:#854d0e;border-radius:8px;font-size:11px;line-height:1.5}.notice.ok{border-color:#bbf7d0;background:var(--greenbg);color:#166534}.notice.error{border-color:#fecaca;background:#fef2f2;color:#991b1b}.hidden{display:none!important}.advanced{margin-top:7px;border-top:1px dashed var(--line2);padding-top:7px}.advanced summary,details summary{cursor:pointer;color:#1d4ed8;font-size:11px;font-weight:650}.actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}button{border:1px solid var(--blue);background:#2563eb;color:white;border-radius:7px;padding:7px 11px;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer}button.secondary{background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8}button.ghost{background:white;border-color:var(--line2);color:#33445d}button:disabled{opacity:.45;cursor:not-allowed}.commands{margin-top:12px}.commandgrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(260px,.65fr);gap:10px}.commandcard{min-width:0;border:1px solid var(--line);border-radius:10px;padding:10px;background:#fff}.commandhead{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:6px;font-size:12px;font-weight:750}.commandhead span{font-size:10px;font-weight:500;color:var(--muted)}.command{display:block;width:100%;min-height:138px;resize:vertical;background:#f8fafc;color:#17243a;border:1px solid var(--line2);border-radius:7px;padding:9px;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;overflow:auto}.command.short{min-height:72px}.status{font-size:11px;margin:5px 0;color:var(--muted)}.status.ok{color:var(--green)}.status.error{color:var(--red)}.help{margin-top:10px}.help details{border:1px solid var(--line);border-radius:9px;background:#fff;padding:9px 11px}.help ol{margin:7px 0 0 18px;padding:0}.footer{text-align:center;color:#718096;font-size:10px;padding-top:15px}.footnote{font-size:10px;color:var(--muted);margin-top:7px;line-height:1.45}
@@ -17,7 +17,7 @@
 </style>
 </head>
 <body>
-<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.19</strong><span class="version-note">Argo 隧道 · WARP 域名分流</span></div>
+<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.20</strong><span class="version-note">Argo 隧道 · WARP 域名分流</span></div>
 <div class="wrap">
 <header>
   <h1>⚡ sing-box Linux 安装与管理</h1>
@@ -80,8 +80,9 @@
     </div>
     <div id="directWsFields" class="hidden">
       <div class="notice">直连模式需要你自己的 TLS 域名和证书；若使用 HTTP-01，还必须确保公网 TCP 80 可访问。</div>
-      <label id="shareWsAddressField" class="hidden"><input id="shareWsAddress" type="checkbox" checked> 直连 WS 与 Argo 共用优选域名 / IP，只填一次</label>
-      <div class="field"><label for="wsServer"><span id="wsServerLabel">直连 WS 优选域名 / IP</span> <i class="mark opt">可选</i></label><input id="wsServer" placeholder="留空自动使用源站地址"></div>
+      <label id="shareWsAddressField" class="hidden"><input id="shareWsAddress" type="checkbox"> 直连 WS 与 Argo 共用优选域名 / IP</label>
+      <div class="field"><label for="wsServer"><span id="wsServerLabel">直连 WS 优选域名 / IP</span> <i id="wsServerMark" class="mark opt">可选</i></label><input id="wsServer" placeholder="留空使用自动选择的入口"></div>
+      <div id="wsPortWarning" class="footnote hidden" role="status">Cloudflare 橙云仅支持指定 HTTPS 端口。使用当前端口时，请连接源站 IP 或仅 DNS 解析的域名。</div>
       <details class="advanced">
         <summary>直连 WS 高级设置</summary>
         <div class="field"><label for="directWsHost">自定义 WS HTTP Host <i class="mark opt">可选</i></label><input id="directWsHost" placeholder="默认使用 TLS 证书域名"></div>
@@ -168,7 +169,7 @@
       <div class="commandhead">安装命令 <span>配置完整后自动生成</span></div>
       <div class="footnote">在 VPS 上运行后会显示安装阶段和百分比。断开 SSH 后后台安装继续。</div>
       <div id="formStatus" class="status" role="status">正在等待配置。</div>
-      <textarea id="commandOutput" class="command" rows="7" readonly placeholder="选择协议并填写必填项后，安装命令会自动显示在这里。"></textarea>
+      <textarea id="commandOutput" class="command" rows="7" readonly aria-label="生成的安装命令" placeholder="选择协议并填写必填项后，安装命令会自动显示在这里。"></textarea>
       <div class="actions">
         <button id="copyOutput" class="secondary" disabled>复制安装命令</button>
         <button id="downloadOutput" class="ghost" disabled>下载安装 TXT</button>
@@ -177,7 +178,7 @@
     </div>
     <div class="commandcard">
       <div class="commandhead">卸载命令 <span>固定命令，始终显示</span></div>
-      <textarea id="uninstallText" class="command short" rows="3" readonly>sb-manager uninstall</textarea>
+      <textarea id="uninstallText" class="command short" rows="3" readonly aria-label="卸载命令">sb-manager uninstall</textarea>
       <div class="actions"><button id="copyUninstall" class="secondary">复制卸载命令</button></div>
       <div class="footnote">执行后输入 <code>y</code> 确认卸载，直接回车默认取消。卸载不会删除 Cloudflare 控制台中的 Tunnel / DNS 记录或服务商端口映射。</div>
     </div>
@@ -188,8 +189,15 @@
 
 <section class="panel commands" aria-labelledby="subscriptionHeading">
   <div class="panelhead"><h2 id="subscriptionHeading">VPS 订阅链接</h2></div>
-  <p class="small">安装会自动配置 v2rayN、sing-box 和 Clash / Mihomo 的 HTTPS IP 订阅，链接排在节点之前。首次签发 IP 证书需要公网 TCP 443，客户端拉取默认用 TCP 8443。安装结束后可运行 <code>sb-manager nodes</code> 查看。</p>
+  <p class="small">运行 <code>sb-manager nodes</code>，每个 HTTPS 订阅地址单独占一行。首次签发 IP 证书需要公网 TCP 443，客户端拉取默认用 TCP 8443。</p>
   <a href="https://github.com/mxw1589/jiedian#vps-ip-订阅">VPS 订阅安装说明</a>
+</section>
+
+<section class="panel commands" aria-labelledby="updateHeading">
+  <div class="panelhead"><h2 id="updateHeading">更新现有 VPS</h2></div>
+  <p class="small">在 VPS 上运行 <code>sb-manager update --check</code> 可检查版本。应用更新会刷新现有配置和订阅生成程序。</p>
+  <textarea id="updateText" class="command short" rows="2" readonly aria-label="更新命令">sb-manager update &amp;&amp; sb-manager update --apply</textarea>
+  <div class="actions"><button id="copyUpdate" class="secondary" type="button">复制更新命令</button></div>
 </section>
 
 <section class="help">
@@ -207,7 +215,7 @@
   <details>
     <summary>VPS 命令菜单：添加 / 删除 / 按协议修改参数</summary>
     <div class="small" style="margin-top:7px">
-      登录 VPS 执行 <code>sb-manager</code>：菜单 <b>18</b> 增量添加未安装协议；菜单 <b>19</b> 删除指定协议（需输入 <code>DELETE</code> 确认）；菜单 <b>20</b> 先选择协议，再修改 SNI / TLS 域名、WS 优选 IP、Cloudflare Zone 或 Argo Public Hostname、端口和协议凭据。
+      登录 VPS 执行 <code>sb-manager</code>。菜单 <b>18</b> 批量添加，<b>19</b> 批量删除，多个编号用空格或逗号分隔。菜单 <b>27</b> 轮换所有已安装节点的凭据，需要刷新订阅或重新导入。菜单 <b>20</b> 修改所选协议的参数，<b>29</b> 检查 WS TLS 和 Argo 的握手。
       TLS 证书域名在 AnyTLS、NaiveProxy、直连 WS 之间共享；Reality SNI 在两种 Reality 协议之间共享。菜单会显示这些共享关系和每种协议的必填 / 可选值。密码留空保持原值，输入 <code>-</code> 可随机生成；端口留空自动分配。
     </div>
   </details>
@@ -240,9 +248,9 @@
 </div>
 <script>
 "use strict";
-const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.19";
-const EXPECTED_VERSION="1.5.19";
-const EXPECTED_SHA256="e087ea24340273f02ab6b991ac133ae44c0d088ade802f95271de0d10e72879a";
+const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.20";
+const EXPECTED_VERSION="1.5.20";
+const EXPECTED_SHA256="49e7b2abe93ba253b53c0597088097366fdbd430577a4f47e5033621677189e1";
 const UNINSTALL_COMMAND="sb-manager uninstall";
 const INVALID_PORT_MESSAGE="已启用协议的手动端口必须是 1024–65535 的整数。";
 const $=id=>document.getElementById(id);
@@ -257,7 +265,15 @@ function selected(){return {anytls:$("pAnytls").checked,ws_tls:$("pWs").checked,
 function needsCert(p){return p.anytls||p.naive||p.ws_tls;}
 function needsOrigin(p){return p.ws_tls||p.anytls||p.vless_reality||p.naive||p.anytls_reality||p.ss2022||p.snell_v6;}
 function sharesWsAddress(p){return p.ws_tls&&p.ws_argo&&v("argoMode")==="fixed"&&$("shareWsAddress").checked;}
-function b64(s){return btoa(unescape(encodeURIComponent(s)));}
+function b64(s){
+  let bytes="";
+  for(const byte of new TextEncoder().encode(s))bytes+=String.fromCharCode(byte);
+  return btoa(bytes);
+}
+function addressField(id){
+  const value=v(id);
+  return value.startsWith("[")&&value.endsWith("]")&&isIPv6(value.slice(1,-1))?value.slice(1,-1):value;
+}
 function cfgFromForm(){
   const p=selected(),certNeeded=needsCert(p);
   const certMode=certNeeded?v("certMode"):"none";
@@ -265,14 +281,14 @@ function cfgFromForm(){
   const tlsDomain=certNeeded?v("tlsDomain"):"";
   const argoMode=p.ws_argo?v("argoMode"):"fixed",fixedArgo=p.ws_argo&&argoMode==="fixed";
   const wsHost=p.ws_tls?v("directWsHost"):"";
-  const wsServer=p.ws_tls?v("wsServer"):"";
+  const wsServer=p.ws_tls?addressField("wsServer"):"";
   return {
     schema:11,protocol_policy:protocolPolicy,node_ip_mode:nodeIpMode,protocols:p,argo_mode:argoMode,argo_host:fixedArgo?v("argoHost"):"",
-    argo_server:fixedArgo?(sharesWsAddress(p)?wsServer:v("argoServer")):"",
+    argo_server:fixedArgo?(sharesWsAddress(p)?wsServer:addressField("argoServer")):"",
     argo_tunnel_name:fixedArgo?tunnelName():"",
     argo_token:fixedArgo?v("argoToken"):"",
     origin_ipv4:needsOrigin(p)?v("originIPv4"):"",
-    origin_ipv6:needsOrigin(p)?v("originIPv6"):"",
+    origin_ipv6:needsOrigin(p)?addressField("originIPv6"):"",
     ws_server:wsServer,tls_domain:tlsDomain,ws_host:wsHost,
     reality_sni:(p.vless_reality||p.anytls_reality)?(v("realitySni")||"www.bing.com"):"",
     node_prefix:v("nodePrefix"),snell_v6_mode:p.snell_v6?v("snellMode"):"default",
@@ -381,6 +397,7 @@ function validate(c){
 }
 function validateForm(c){
   if(document.querySelector(".protocol-port:enabled:invalid"))throw Error(INVALID_PORT_MESSAGE);
+  if(sharesWsAddress(c.protocols)&&(!c.ws_server||c.ws_server==="-"))throw Error("请填写共用的优选域名 / IP，或关闭共用地址。");
   return validate(c);
 }
 function oneCommandText(c){
@@ -633,10 +650,14 @@ function syncUI(){
   setEnabled("argoMode",argo);
   $("argoFixedFields").classList.toggle("hidden",!fixedArgo);
   $("argoQuickHint").classList.toggle("hidden",!argo||fixedArgo);
-  ["argoHost","argoToken","argoTunnelName"].forEach(id=>setEnabled(id,fixedArgo));
+  ["argoHost","argoToken","argoTunnelName","rememberToken"].forEach(id=>setEnabled(id,fixedArgo));
+  setEnabled("tokenHistory",fixedArgo&&tokens.length>0);
   $("argoServerField").classList.toggle("hidden",!fixedArgo||shared);setEnabled("argoServer",fixedArgo&&!shared);
   $("shareWsAddressField").classList.toggle("hidden",!bothWs);setEnabled("shareWsAddress",bothWs);
   $("wsServerLabel").textContent=shared?"两条 WS 共用的优选域名 / IP":"直连 WS 优选域名 / IP";
+  $("wsServerMark").textContent=shared?"必填":"可选";
+  $("wsServerMark").className=shared?"mark req":"mark opt";
+  $("wsPortWarning").classList.toggle("hidden",!ws||!v("portWs")||[443,2053,2083,2087,2096,8443].includes(Number(v("portWs"))));
   setEnabled("wsServer",ws);setEnabled("directWsHost",ws);
   $("originFields").classList.toggle("hidden",!origin);["originIPv4","originIPv6"].forEach(id=>setEnabled(id,origin));
   $("realityFields").classList.toggle("hidden",!reality);setEnabled("realitySni",reality);
@@ -656,7 +677,7 @@ function syncUI(){
     :"保留模式下，端口留空会优先沿用上次端口，否则自动分配。";
   $("portHint").textContent=portReuseHint+(fixedArgo?" 固定 Argo 客户端使用 443，Service URL 使用终端显示的本机端口。":argo?" 临时 Argo 客户端使用 443。":" NAT VPS 请确认公网映射端口与本机监听端口。");
   $("selectionHint").className=any?"notice ok":"notice error";
-  $("selectionHint").textContent=any?`已选择 ${Object.values(p).filter(Boolean).length} 种协议。Snell v6 需要 sing-box 1.14.0+；PSK 在服务端自动生成。`:"请至少选择一种协议。";
+  $("selectionHint").textContent=any?`已选择 ${Object.values(p).filter(Boolean).length} 种协议。${p.snell_v6?" Snell v6 需要 sing-box 1.14.0+。":""}`:"请至少选择一种协议。";
   $("keepOldProtocols").classList.toggle("active",protocolPolicy==="preserve");
   $("keepOldProtocols").setAttribute("aria-pressed",protocolPolicy==="preserve"?"true":"false");
   $("replaceOldProtocols").classList.toggle("active",protocolPolicy==="replace");
@@ -782,6 +803,7 @@ $("copyOutput").addEventListener("click",()=>copyCommand($("commandOutput")));
 $("downloadOutput").addEventListener("click",()=>download("sing-box-install-command.txt",$("commandOutput").value));
 $("exportConfig").addEventListener("click",()=>{try{const c=validateForm(cfgFromForm());c.cf_token="";c.argo_token="";download("sing-box-config-no-token.json",JSON.stringify(c,null,2),"application/json");}catch(e){alert(e.message);}});
 $("copyUninstall").addEventListener("click",()=>copyCommand($("uninstallText")));
+$("copyUpdate").addEventListener("click",()=>copyCommand($("updateText")));
 $("downloadBoth").addEventListener("click",()=>download("sing-box-install-and-uninstall-commands.txt","========== INSTALL / 安装命令（单独执行） ==========\n\n"+$("commandOutput").value+"\n\n========== UNINSTALL / 卸载命令（需要卸载时单独执行） ==========\n\n"+UNINSTALL_COMMAND+"\n"));
 render();
 window.addEventListener("pageshow",render);

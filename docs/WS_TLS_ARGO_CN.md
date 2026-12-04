@@ -1,4 +1,4 @@
-# VLESS WS TLS / Argo 故障诊断（1.5.19）
+# VLESS WS TLS / Argo 故障诊断
 
 ## 1. 运行诊断
 
@@ -19,6 +19,7 @@ sb-manager ws-check
 3. `sing-box TCP/<WS_PORT> 监听` 必须通过。
 4. `本机 TLS + WebSocket Upgrade` 应返回 `HTTP/1.1 101`。
 5. 域名 DNS 结果必须包含客户端实际可达的 A 或 AAAA 记录。
+6. 公网 WS 握手会分别测试导出的域名和地址。通过的入口会显示 `HTTP 101`。
 
 如果本机握手通过、外部客户端仍无法连接，检查服务商安全组 / 云防火墙是否放行该 TCP 端口。
 
@@ -41,6 +42,8 @@ http://127.0.0.1:<ARGO_PORT>
 并启用 WebSockets。
 
 Quick Tunnel 会自动把流量转发到 `http://127.0.0.1:<ARGO_PORT>`，cloudflared 重启后临时域名可能变化，需要重新执行 `sb-manager nodes` 获取新链接。
+
+固定隧道配置优选地址时，诊断会分别测试优选地址和 Public Hostname。若只有 Public Hostname 返回 `HTTP 101`，请导入使用这个主机名的节点，并核对优选地址是否能转发同一个 Tunnel 域名。修复后使用原订阅地址刷新客户端。
 
 ### cloudflared 出站要求
 

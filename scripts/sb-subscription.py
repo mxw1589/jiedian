@@ -118,7 +118,9 @@ def installed_nodes(state):
 
     def add_ws(label, host, port, uuid, path, sni, ws_host):
         if uuid and path and sni and ws_host:
-            add(label, "vless", host, port, uuid=uuid, tls=tls_settings(sni),
+            tls = tls_settings(sni)
+            tls["alpn"] = ["http/1.1"]
+            add(label, "vless", host, port, uuid=uuid, tls=tls,
                 transport={"type": "ws", "path": path, "headers": {"Host": ws_host}})
 
     for host in origins:
@@ -153,16 +155,10 @@ def installed_nodes(state):
     if legacy_argo and state.get("enabled_ws_tls", True):
         host = state.get("argo_host")
         server = preferred if allowed_host(preferred, ip_mode) else host
-        add_ws("vless+ws+tls-argo", server, 443, state.get("ws_uuid"), state.get("ws_path"), host, host)
+        for endpoint in dict.fromkeys((server, host)):
+            add_ws("vless+ws+tls-argo", endpoint, 443, state.get("ws_uuid"), state.get("ws_path"), host, host)
     elif state.get("enabled_ws_tls", True):
-        server = preferred or tls_domain
-        if server != tls_domain and allowed_host(server, ip_mode):
-            servers = [server]
-        elif ip_mode == "dual":
-            servers = [tls_domain, *origins]
-        else:
-            servers = origins or [tls_domain]
-        for host in dict.fromkeys(servers):
+        for host in dict.fromkeys((preferred, tls_domain, *origin_candidates)):
             add_ws("vless+ws+tls", host, state.get("ws_port"),
                    state.get("ws_uuid"), state.get("ws_path"), tls_domain, state.get("ws_host") or tls_domain)
     if state.get("enabled_ws_argo"):
@@ -172,7 +168,8 @@ def installed_nodes(state):
             host = state.get("argo_host")
             preferred_argo = state.get("argo_server")
             server = preferred_argo if allowed_host(preferred_argo, ip_mode) else host
-        add_ws("vless+ws+tls-argo", server, 443, state.get("argo_uuid"), state.get("argo_path"), host, host)
+        for endpoint in dict.fromkeys((server, host)):
+            add_ws("vless+ws+tls-argo", endpoint, 443, state.get("argo_uuid"), state.get("argo_path"), host, host)
     return nodes
 
 
@@ -222,6 +219,7 @@ def mihomo_proxy(node, *, snell_v6=False):
             proxy["reality-opts"] = {"public-key": reality["public_key"], "short-id": reality["short_id"]}
         else:
             proxy["network"] = "ws"
+            proxy["alpn"] = tls["alpn"]
             proxy["ws-opts"] = {"path": node["transport"]["path"], "headers": node["transport"]["headers"]}
     return proxy
 
@@ -263,7 +261,7 @@ def v2rayn_uri(node):
             query["flow"] = node["flow"]
     elif protocol == "vless":
         ws = node["transport"]
-        query.update(type="ws", host=ws["headers"]["Host"], path=ws["path"])
+        query.update(type="ws", host=ws["headers"]["Host"], path=ws["path"], alpn=",".join(tls["alpn"]))
     return f'{protocol}://{quote(userinfo, safe="")}@{host_port}?{urlencode(query, quote_via=quote)}#{fragment}'
 
 
@@ -397,7 +395,7 @@ def print_urls(ip, port, token):
     for filename, (client, _, _) in FORMATS.items():
         path = f"/sub/{token}/{filename}"
         url = f"https://{uri_host(str(ip))}:{port}{path}"
-        print(f"{client} | 公网 IP：{ip} | 端口：{port} | 安全路径：{path} | 订阅地址： {url}", flush=True)
+        print(f"{client}\n{url}\n", flush=True)
 
 
 def listen_port(value):
