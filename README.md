@@ -1,6 +1,12 @@
-# Jiedian 管理器 1.5.15
+# Jiedian 管理器 1.5.16
 
 新版优先覆盖 PATH 中已有的 sb-manager，Argo 默认使用临时隧道。卸载会清理本管理器的端口记录、安装日志和更新备份。
+
+## 1.5.16 更新内容
+
+- 网页默认选择覆盖安装。已有 VPS 会按本次勾选和填写的参数应用配置，未勾选的旧协议会移除。
+- 网页命令会等待安装结果。SSH 断开后，后台安装可继续运行。新版 `sb-manager` 菜单会等正在运行的管理任务结束，再读取最新配置。
+- Alpine 需要从官方发布页下载 sing-box 时，优先选用与系统兼容的 musl 构建。
 
 ## 1.5.15 更新内容
 
@@ -109,8 +115,8 @@ GitHub：<https://github.com/mxw1589/jiedian/>
 
 1. 将相互匹配的管理脚本、订阅脚本、`release.json` 和网页提交到 `mxw1589/jiedian` 的 `main` 分支。
 2. 等 GitHub 同步后，刷新 <https://mxw1589.github.io/jiedian/>（建议 Ctrl+F5）。
-3. 重新生成安装命令并在 VPS 执行。命令会立即返回后台任务 PID、日志路径和状态文件路径；不需要保持 SSH 窗口一直打开。
-4. 查看实时日志：`tail -f /var/log/sb-manager-installer/install-时间戳.log`。安装结束后查看同名 `.exit` 文件，内容 `0` 表示成功。
+3. 重新生成安装命令并在 VPS 执行。命令显示后台任务 PID 和日志路径，并等待安装结果。SSH 断开后可重新连接，继续查看同一个任务。
+4. 随时可用 `tail -f /var/log/sb-manager-installer/install-时间戳.log` 查看日志。同名 `.exit` 文件显示 `running` 表示任务仍在执行，`0` 表示成功，其他退出码表示失败。
 
 如果日志再次报告 SHA-256 不匹配，请刷新网页、重新生成命令，并核对 `RAW_URL` 返回的脚本与网页中的固定 SHA-256。校验失败时，安装器会在替换旧管理器之前退出。
 
@@ -143,7 +149,7 @@ NaiveProxy 使用源站数值型 IP 作为 `server`，并将证书域名保留�
 
 节点 IP 类型会写入 `/etc/sing-box/manager.json`，后续管理器重新生成节点信息时继续沿用。旧版 manager.json 未记录该字段时默认双栈。
 
-网页配置升级到 Schema 11；后端继续兼容 Schema 5–10。旧协议保留 / 替换按钮仍默认选择“保留以前的协议”。
+网页使用 Schema 11。后端继续兼容 Schema 5–10。
 
 ### VPS IP 订阅
 
@@ -354,12 +360,12 @@ sh tests/run-tests.sh
 
 在网页协议列表下方选择旧协议处理方式：
 
-1. **保留以前的协议**（默认）：未勾选的旧节点仍保持启用；勾选的协议可以新增或更新。
-2. **不保留以前的协议**：仅保留本次勾选的协议，未勾选的旧节点会被移除。
+1. **覆盖安装（默认）**：以本次勾选的协议、端口、节点地址、SNI 和其他网页参数重建配置。未勾选的旧节点会移除。端口留空时自动分配。需要继续使用某个 VPS 公网映射时，请填写对应的现有监听端口。
+2. **保留以前的协议**：未勾选的旧节点仍保持启用。勾选的协议可以新增或更新。
 
 保留模式会尽量复用旧端口、密码、UUID、PSK、证书和 Argo 凭据。由于 AnyTLS、NaiveProxy、直连 WS 共用 TLS 域名 / 证书，两个 Reality 入站共用 Reality SNI，如果保留的旧协议依赖这些共享参数，安装器会阻止对其进行不兼容的更改。此时可恢复原参数，或选择替换模式后再修改。
 
-选择结果会写入网页生成的 Schema 10 JSON，并由服务器端管理器执行；不是仅改变网页提示。
+管理器按网页生成的 Schema 11 JSON 执行。覆盖时，继续启用的节点沿用服务端已生成的 UUID、密码和 PSK。现有订阅客户端刷新原地址即可取得更新后的节点列表。
 
 ## 节点 IP 类型选择说明
 
@@ -506,13 +512,13 @@ sb-manager core update --check
 sb-manager core update
 ```
 
-管理器从原项目 GitHub 地址读取 `release.json`，旧版脚本备份保存在实际安装路径旁的 `sb-manager.backup.*`。既有 VPS 可以执行 `sb-manager update && sb-manager install`，覆盖应用新版配置。网页命令同样在管理器锁内同步现有节点，沿用网页选择的旧协议保留策略。如果 VPS 已有 `sb-manager` 但丢失了 `manager.json`，请先从备份恢复管理状态。
+管理器从原项目 GitHub 地址读取 `release.json`，旧版脚本备份保存在实际安装路径旁的 `sb-manager.backup.*`。既有 VPS 可以执行 `sb-manager update && sb-manager install`，按 VPS 保存的节点状态应用新版。要用网页上的最新参数覆盖旧配置，刷新网页，保留默认的覆盖安装选项，再运行新生成的命令。如果 VPS 已有 `sb-manager` 但丢失了 `manager.json`，请先从备份恢复管理状态。
 
 内核升级从 SagerNet 官方稳定发布下载，沿用当前节点端口、凭据、证书和分流配置。
 
 ## 管理器锁诊断（1.5.3 lock / WARP update）
 
-安装器提示已有管理器实例时，先执行只读检查：
+新版 `sb-manager` 菜单会等待正在运行的任务。也可以随时用以下命令查看锁状态：
 
 ```bash
 sb-manager lock-status

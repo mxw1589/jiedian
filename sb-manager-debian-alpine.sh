@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.15
+# PROJECT_VERSION=1.5.16
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -224,6 +224,8 @@ release_manager_lock() {
 }
 
 acquire_manager_lock() {
+    lock_mode=${1:-}
+    lock_wait_announced=0
     lock_parent=${LOCK_DIR%/*}
     [ -n "$lock_parent" ] || lock_parent=/run/lock
     install -d -m 0755 "$lock_parent" || err '无法创建管理器锁目录。'
@@ -251,26 +253,34 @@ acquire_manager_lock() {
             return 0
         fi
 
-        if [ -r "$LOCK_DIR/pid" ]; then
-            lock_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
-            case "$lock_pid" in
-                ''|*[!0-9]*) ;;
-                *)
-                    if manager_lock_owner_alive "$lock_pid"; then
+        lock_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+        case "$lock_pid" in
+            ''|*[!0-9]*)
+                # The owner may still be writing its PID.
+                ;;
+            *)
+                if manager_lock_owner_alive "$lock_pid"; then
+                    [ "$lock_mode" = wait ] ||
                         err "检测到另一个管理器实例正在运行（PID $lock_pid）；为避免配置并发写入，本次操作已停止。"
+                    if [ "$lock_wait_announced" = 0 ]; then
+                        printf '管理任务正在运行（PID %s），结束后自动继续。按 Ctrl+C 可取消等待。\n' "$lock_pid" >&2
+                        lock_wait_announced=1
                     fi
-                    ;;
-            esac
-            stale_lock="${LOCK_DIR}.stale.$$"
-            if mv "$LOCK_DIR" "$stale_lock" 2>/dev/null; then
-                rm -rf "$stale_lock"
-                continue
-            fi
-        else
-            # A newly-created lock may not have written its PID yet. Wait rather
-            # than deleting it during that small race window.
-            sleep 1
-        fi
+                    lock_attempt=0
+                    sleep 1
+                    continue
+                fi
+                stale_lock="${LOCK_DIR}.stale.$$"
+                # The previous owner may have released and another process
+                # taken the lock since we last read its PID.
+                if [ "$(cat "$LOCK_DIR/pid" 2>/dev/null || true)" = "$lock_pid" ] &&
+                   mv "$LOCK_DIR" "$stale_lock" 2>/dev/null; then
+                    rm -rf "$stale_lock"
+                    continue
+                fi
+                ;;
+        esac
+        sleep 1
         lock_attempt=$((lock_attempt + 1))
     done
     err '无法取得管理器锁；请检查是否有其他实例运行，或手动检查残留锁目录。'
@@ -1353,7 +1363,7 @@ assign_ports() {
     if [ "${web_schema:-}" = 7 ] || [ "${web_schema:-}" = 8 ] || [ "${web_schema:-}" = 9 ] || [ "${web_schema:-}" = 10 ] || [ "${web_schema:-}" = 11 ] || [ "$PORT_HISTORY" != '{}' ]; then
         reserved_ports="$ANYTLS_PORT $WS_PORT $ARGO_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT"
     fi
-    if [ "$PORT_HISTORY" != '{}' ]; then
+    if [ "$PORT_HISTORY" != '{}' ] && [ "${web_replace_config:-0}" = 0 ]; then
         reserve_history_port "$ENABLE_ANYTLS" "$ANYTLS_PORT" anytls 0; ANYTLS_PORT=${history_choice:-$ANYTLS_PORT}
         reserve_history_port "$ENABLE_WS_TLS" "$WS_PORT" ws_tls 0; WS_PORT=${history_choice:-$WS_PORT}
         reserve_history_port "$ENABLE_WS_ARGO" "$ARGO_PORT" ws_argo 0; ARGO_PORT=${history_choice:-$ARGO_PORT}
@@ -1663,6 +1673,11 @@ core_download_verified() {
         *) warn '当前 CPU 架构没有受支持的 sing-box 官方更新资产。'; return 1 ;;
     esac
     core_prefix="sing-box-$core_release_version-linux-$core_arch"
+    if [ -f /etc/alpine-release ] &&
+       printf '%s\n' "$core_release_json" | jq -e --arg name "$core_prefix-musl.tar.gz" \
+           'any(.assets[]; .name == $name)' >/dev/null; then
+        core_prefix="$core_prefix-musl"
+    fi
     core_archive="$core_prefix.tar.gz"
     core_asset_url="https://github.com/SagerNet/sing-box/releases/download/$core_tag/$core_archive"
     core_hash=$(printf '%s\n' "$core_release_json" | jq -er \
@@ -4651,6 +4666,10 @@ install_from_config() {
         CERT_MODE=none
         TLS_DOMAIN=""
         CF_ZONE_NAME=""
+        if [ "${web_replace_config:-0}" = 1 ]; then
+            CERT_FILE=""
+            KEY_FILE=""
+        fi
         cf_token=""
         cert_email=""
         zone_id=""
@@ -4701,7 +4720,7 @@ install_from_config() {
                 install_manual_cert "$TLS_DOMAIN"
                 ;;
         esac
-    elif [ "$NEED_CERT" = 0 ] && [ "${web_protocol_sync:-0}" = 0 ]; then
+    elif [ "$NEED_CERT" = 0 ] && { [ "${web_protocol_sync:-0}" = 0 ] || [ "${web_replace_config:-0}" = 1 ]; }; then
         rm -f "$CF_TOKEN_FILE" "$CF_ZONE_ID_FILE"
     fi
 
@@ -4751,14 +4770,17 @@ web_ws_setting() {
     web_ws_input=$(web_string "$1")
     case "$web_ws_input" in
         -) ;;
-        '') printf '%s' "$2" ;;
+        '') [ "${web_replace_config:-0}" = 1 ] || printf '%s' "$2" ;;
         *) printf '%s' "$web_ws_input" ;;
     esac
 }
 
 web_port() {
     web_port_value=$(trim_value "$(jq -r --arg key "$1" '.ports[$key] // ""' "$web_cfg")")
-    printf '%s\n' "${web_port_value:-${2:-}}"
+    if [ "${web_replace_config:-0}" = 0 ]; then
+        web_port_value=${web_port_value:-${2:-}}
+    fi
+    printf '%s\n' "$web_port_value"
 }
 
 backup_existing_install() {
@@ -4989,7 +5011,7 @@ apply_web_selection() {
     if [ "${web_protocol_policy:-replace}" = preserve ]; then
         msg '旧协议处理方式：保留以前的协议。本次勾选项新增或更新，未勾选的旧协议继续保留。'
     else
-        msg '旧协议处理方式：不保留以前的协议。仅保留本次勾选项，未勾选的旧协议将移除。'
+        msg '覆盖安装：应用本次网页配置，移除未勾选的旧协议。'
     fi
     apply_existing_install install_from_config
 }
@@ -5042,6 +5064,10 @@ install_web_config() {
     web_schema=$(jq -r '.schema' "$web_cfg")
     web_protocol_policy=$(jq -r '.protocol_policy // "replace"' "$web_cfg")
     case "$web_protocol_policy" in preserve|replace) ;; *) err '旧协议处理方式无效。' ;; esac
+    web_replace_config=0
+    case "$web_schema:$web_protocol_policy" in
+        10:replace|11:replace) web_replace_config=1 ;;
+    esac
     web_protocol_sync=0
     if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
         if ! manager_state_is_valid; then backup_existing_install; err '现有 manager.json 无效；已备份原目录，停止覆盖。'; fi
@@ -7480,7 +7506,11 @@ main() {
         manager_show_version
         return 0
     fi
-    acquire_manager_lock
+    if [ -z "${1:-}" ]; then
+        acquire_manager_lock wait
+    else
+        acquire_manager_lock
+    fi
     if [ "${1:-}" = update ]; then
         shift
         manager_update "$@"

@@ -2,10 +2,13 @@
 """The browser installer must pin the exact Shell artifact before replacement."""
 from pathlib import Path
 import hashlib
+import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 html = (ROOT / "index.html").read_text(encoding="utf-8")
@@ -79,6 +82,7 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
         command = result.stdout
         assert "nohup sh \"$RUNNER\"" in command
         assert "trap '' HUP" in command
+        assert "printf '%s\\n' running" in command
         assert f"EXPECTED_SHA256='{expected.group(1)}'" in command
         assert 'echo "网页期望：$EXPECTED_SHA256"' in command
         assert 'echo "实际下载：$ACTUAL_SHA256"' in command
@@ -112,7 +116,7 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
         status_file = Path(td) / "install.exit"
         runner_cleanup_file = Path(td) / "runner.cleanup"
         runner_cleanup_file.write_text("temporary", encoding="utf-8")
-        env = dict(__import__("os").environ)
+        env = dict(os.environ)
         env.update({
             "RUNNER_FILE": runner_cleanup_file.name,
             "STATUS_FILE": status_file.name,
@@ -128,4 +132,75 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
         assert status_file.read_text(encoding="utf-8").strip() != "0"
         assert not runner_cleanup_file.exists()
 
-print("PASS: web installer pins the shell hash/version and calls the locked installation after preflight")
+        # Execute the generated launcher itself. Gate the fixture installation
+        # to observe the foreground wait and the detached worker independently.
+        fixture = Path(td) / "install-fixture.sh"
+        markers = re.findall(r"^require_marker '([^']+)'$", html, re.M)
+        fixture.write_bytes((
+            "#!/bin/sh\n"
+            f"# PROJECT_VERSION={version.group(1).decode()}\n"
+            + "".join(f"# {marker}\n" for marker in markers)
+            + 'test "$1" = install-web-config && test -s "$2" || exit 99\n'
+            + ': > "$READY"\n'
+            + 'while [ ! -f "$GATE" ]; do sleep 0.05; done\n'
+            + 'exit "$FIXTURE_RESULT"\n'
+        ).encode())
+        fake_id = fakebin / "id"
+        fake_id.write_bytes(b"#!/bin/sh\nprintf '0\\n'\n")
+        fake_id.chmod(0o755)
+        env["FIXTURE"] = fixture.name
+        fixture_digest = hashlib.sha256(fixture.read_bytes()).hexdigest()
+
+        def wait_until(condition, description):
+            deadline = time.monotonic() + 10
+            while not condition():
+                assert time.monotonic() < deadline, f"timed out waiting for {description}"
+                time.sleep(0.05)
+
+        def run_launcher(name, result, interrupt=None):
+            case = Path(td) / name
+            case.mkdir()
+            ready, gate = case / "ready", case / "gate"
+            rendered = command.replace(expected.group(1), fixture_digest).replace(
+                "LOG_DIR=/var/log/sb-manager-installer", f'LOG_DIR="$PWD/{name}/logs"'
+            )
+            rendered += '\nresult=$?\nprintf "login shell available\\n"\nexit "$result"\n'
+            generated.write_bytes(rendered.encode())
+            with subprocess.Popen(
+                ["sh", "-c", 'PATH="$PWD/bin:$PATH"; export PATH; exec sh ./generated-install.sh'],
+                cwd=td, env=dict(env, READY=f"{name}/ready", GATE=f"{name}/gate", FIXTURE_RESULT=str(result)),
+                encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                start_new_session=interrupt is not None
+            ) as launcher:
+                try:
+                    wait_until(lambda: ready.exists() or launcher.poll() is not None, "installer start")
+                    assert ready.exists(), launcher.communicate(timeout=10)
+                    status, = (case / "logs").glob("*.exit")
+                    assert status.read_text(encoding="utf-8").strip() == "running"
+                    assert launcher.poll() is None, "launcher returned before install completed"
+                    if interrupt is not None:
+                        os.killpg(launcher.pid, interrupt)
+                        launcher.communicate(timeout=10)
+                        assert launcher.returncode != 0
+                        assert status.read_text(encoding="utf-8").strip() == "running"
+                    gate.touch()
+                    wait_until(
+                        lambda: status.read_text(encoding="utf-8").strip() == str(result),
+                        "installer exit status"
+                    )
+                    if interrupt is None:
+                        stdout, stderr = launcher.communicate(timeout=10)
+                        assert launcher.returncode == result, (stdout, stderr)
+                        assert "login shell available" in stdout
+                        assert ("安装完成。" in stdout if result == 0 else f"退出码：{result}" in stderr)
+                finally:
+                    gate.touch()
+
+        run_launcher("success", 0)
+        run_launcher("failure", 17)
+        if os.name == "posix":
+            run_launcher("disconnect", 0, signal.SIGHUP)
+            run_launcher("interrupt", 0, signal.SIGINT)
+
+
+print("PASS: web installer pins the artifact, waits with its original exit status, and survives SSH disconnect")

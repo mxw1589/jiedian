@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f3f6fb">
-<meta name="application-version" content="1.5.15">
-<!-- Jiedian Manager release: v1.5.15 -->
-<title>sing-box Linux 安装与管理面板 v1.5.15</title>
+<meta name="application-version" content="1.5.16">
+<!-- Jiedian Manager release: v1.5.16 -->
+<title>sing-box Linux 安装与管理面板 v1.5.16</title>
 <style>
 :root{color-scheme:light;--bg:#f3f6fb;--surface:#fff;--soft:#f8faff;--line:#dce4ef;--line2:#c8d5e5;--text:#17243a;--muted:#64748b;--blue:#2563eb;--green:#15803d;--greenbg:#f0fdf4;--amber:#92400e;--amberbg:#fffbeb;--red:#b91c1c}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:13px/1.55 Inter,"Segoe UI","Microsoft YaHei",system-ui,sans-serif}.version-banner{display:flex;align-items:center;gap:10px;min-height:34px;padding:6px max(14px,calc((100vw - 1160px)/2 + 16px));background:#17243a;color:#eaf1fb;font-size:11px;letter-spacing:.04em}.version-banner strong{display:inline-block;padding:2px 9px;border-radius:999px;background:#dbeafe;color:#1d4ed8;font-size:11px}.version-banner .version-note{color:#c5d2e4;letter-spacing:0}a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}.wrap{max-width:1160px;margin:auto;padding:16px 16px 30px}header{padding:15px 18px;margin-bottom:12px;background:#fff;border:1px solid var(--line);border-radius:14px}h1{font-size:23px;line-height:1.25;margin:0 0 5px}.sub,.small,.hint{color:var(--muted)}.sub{font-size:12px}.legend{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:9px;font-size:11px;color:var(--muted)}.mark{display:inline-block;border-radius:5px;padding:1px 6px;font-size:10px;font-style:normal;font-weight:700;vertical-align:middle;margin-left:4px}.req{color:#b91c1c;background:#fef2f2;border:1px solid #fecaca}.opt{color:#475569;background:#f1f5f9;border:1px solid #e2e8f0}.def{color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe}.layout{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.panel{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:15px}.panelhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}.panel h2{font-size:15px;line-height:1.3;margin:0}.panel h3{font-size:12px;margin:10px 0 7px;color:#33445d}.badge{font-size:10px;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;border-radius:99px;padding:2px 7px;white-space:nowrap;font-weight:650}.protocols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.protocol-row{display:grid;grid-template-columns:minmax(0,1fr) 108px;align-items:center;gap:5px;min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--soft);padding:5px 7px;transition:border-color .15s,background .15s}.protocol-row.active{border-color:#9bbcf7;background:#f2f7ff}.policy-panel{margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fbfdff}.policy-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.policy-btn{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;text-align:left;white-space:normal;background:#fff;border:1px solid var(--line2);color:#33445d;padding:8px 10px}.policy-btn b{font-size:11px;line-height:1.35}.policy-btn small{font-size:10px;line-height:1.4;font-weight:450;color:var(--muted)}.policy-btn.active{background:#eff6ff;border-color:#60a5fa;color:#1d4ed8;box-shadow:0 0 0 2px #3b82f61a}.policy-btn.active small{color:#375985}.ipmode-panel{margin-top:10px}.ipmode-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.ipmode-btn{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;text-align:left;white-space:normal;background:#fff;border:1px solid var(--line2);color:#33445d;padding:8px 9px}.ipmode-btn b{font-size:11px;line-height:1.35}.ipmode-btn small{font-size:10px;line-height:1.4;color:var(--muted);font-weight:450}.ipmode-btn.active{background:#eff6ff;border-color:#60a5fa;color:#1d4ed8;box-shadow:0 0 0 2px #3b82f61a}.ipmode-btn.active small{color:#375985}.protocol-choice{display:flex;align-items:center;gap:7px;min-width:0;cursor:pointer}.protocol-choice input{width:15px;height:15px;flex:0 0 auto;accent-color:var(--blue)}.protocol-copy{display:block;min-width:0}.protocol-copy b{font-size:11px;display:block;line-height:1.35}.protocol-copy small{display:block;font-size:9px;color:var(--muted);line-height:1.3;margin-top:1px}.port-cell{display:flex;align-items:center;justify-content:flex-end;gap:4px;min-width:0}.port-kind{font-size:9px;color:var(--muted);white-space:nowrap}.protocol-port{width:72px;min-width:0;border:1px solid var(--line2);border-radius:6px;padding:5px 5px;background:#fff;color:var(--text);font-family:inherit;font-size:11px;line-height:1.2;text-align:center;outline:none}.protocol-port:focus{border-color:#60a5fa;box-shadow:0 0 0 2px #3b82f61f}.protocol-port:disabled{background:#f1f5f9;color:#a0aec0;cursor:not-allowed}.subpanel{margin-top:11px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fbfdff}.subhead{font-size:12px;font-weight:750;margin-bottom:7px;color:#263b59}.field{display:grid;grid-template-columns:175px minmax(0,1fr);align-items:center;gap:8px;margin:7px 0}.field label{font-size:11px;font-weight:650;color:#33445d}.field input,.field select{width:100%;min-width:0;background:#fff;border:1px solid var(--line2);border-radius:7px;padding:7px 9px;color:var(--text);font-family:inherit;font-size:12px;line-height:1.3;outline:none}.field input:focus,.field select:focus,.protocol-port:focus{border-color:#60a5fa;box-shadow:0 0 0 2px #3b82f61f}.field input:disabled,.field select:disabled,.protocol-port:disabled{background:#f1f5f9;color:#94a3b8;cursor:not-allowed}.field input::placeholder{color:#94a3b8}.hint{grid-column:2;font-size:10px;line-height:1.35;margin-top:-4px}.divider{height:1px;background:var(--line);margin:10px 0}.portgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.port{border:1px solid var(--line);border-radius:8px;padding:7px;background:var(--soft);min-width:0}.port label{display:block;font-size:10px;font-weight:650;color:#33445d;margin-bottom:4px}.port input{width:100%;border:1px solid var(--line2);border-radius:6px;padding:6px;color:var(--text);font-family:inherit;font-size:12px;min-width:0}.notice{margin-top:9px;padding:8px 10px;border:1px solid #f5d48a;background:var(--amberbg);color:#854d0e;border-radius:8px;font-size:11px;line-height:1.5}.notice.ok{border-color:#bbf7d0;background:var(--greenbg);color:#166534}.notice.error{border-color:#fecaca;background:#fef2f2;color:#991b1b}.hidden{display:none!important}.advanced{margin-top:7px;border-top:1px dashed var(--line2);padding-top:7px}.advanced summary,details summary{cursor:pointer;color:#1d4ed8;font-size:11px;font-weight:650}.actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}button{border:1px solid var(--blue);background:#2563eb;color:white;border-radius:7px;padding:7px 11px;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer}button.secondary{background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8}button.ghost{background:white;border-color:var(--line2);color:#33445d}button:disabled{opacity:.45;cursor:not-allowed}.commands{margin-top:12px}.commandgrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(260px,.65fr);gap:10px}.commandcard{min-width:0;border:1px solid var(--line);border-radius:10px;padding:10px;background:#fff}.commandhead{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:6px;font-size:12px;font-weight:750}.commandhead span{font-size:10px;font-weight:500;color:var(--muted)}.command{display:block;width:100%;min-height:138px;resize:vertical;background:#f8fafc;color:#17243a;border:1px solid var(--line2);border-radius:7px;padding:9px;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;overflow:auto}.command.short{min-height:72px}.status{font-size:11px;margin:5px 0;color:var(--muted)}.status.ok{color:var(--green)}.status.error{color:var(--red)}.help{margin-top:10px}.help details{border:1px solid var(--line);border-radius:9px;background:#fff;padding:9px 11px}.help ol{margin:7px 0 0 18px;padding:0}.footer{text-align:center;color:#718096;font-size:10px;padding-top:15px}.footnote{font-size:10px;color:var(--muted);margin-top:7px;line-height:1.45}
@@ -17,7 +17,7 @@
 </style>
 </head>
 <body>
-<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.15</strong><span class="version-note">Argo 隧道 · WARP 域名分流</span></div>
+<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.16</strong><span class="version-note">Argo 隧道 · WARP 域名分流</span></div>
 <div class="wrap">
 <header>
   <h1>⚡ sing-box Linux 安装与管理</h1>
@@ -48,20 +48,20 @@
     <div class="protocol-row" id="portSnellWrap"><label class="protocol-choice" for="pSnell"><input type="checkbox" id="pSnell"><span class="protocol-copy"><b>Snell v6</b><small>sing-box ≥ 1.14.0 · PSK 自动生成</small></span></label><div class="port-cell"><span class="port-kind">TCP</span><input class="protocol-port" id="portSnell" type="number" min="1024" max="65535" placeholder="自动" disabled></div></div>
   </div>
   <div class="policy-panel">
-    <div class="subhead">已有安装的旧协议处理方式</div>
-    <div class="policy-actions" role="group" aria-label="已有协议处理方式">
-      <button type="button" id="keepOldProtocols" class="policy-btn active" aria-pressed="true">
-        <b>保留以前的协议</b>
-        <small>本次未勾选的旧协议继续保留；勾选项新增或更新。</small>
+    <div class="subhead">已有安装的更新方式</div>
+    <div class="policy-actions" role="group" aria-label="已有安装的更新方式">
+      <button type="button" id="replaceOldProtocols" class="policy-btn active" aria-pressed="true">
+        <b>覆盖安装（默认）</b>
+        <small>应用本次参数，移除未勾选的旧协议。</small>
       </button>
-      <button type="button" id="replaceOldProtocols" class="policy-btn" aria-pressed="false">
-        <b>不保留以前的协议</b>
-        <small>只保留本次勾选的协议；未勾选的旧协议将删除。</small>
+      <button type="button" id="keepOldProtocols" class="policy-btn" aria-pressed="false">
+        <b>保留以前的协议</b>
+        <small>本次勾选项新增或更新，未勾选的旧协议继续启用。</small>
       </button>
     </div>
-    <div id="protocolPolicyHint" class="footnote">默认采用保留模式，避免更新时意外删除已有节点。首次安装时两种方式效果相同。</div>
+    <div id="protocolPolicyHint" class="footnote">在现有服务上应用本次配置。需要继续使用的协议，请在本次勾选。</div>
   </div>
-  <div id="portHint" class="footnote">端口与协议选择同一行。留空时优先沿用历史端口，否则自动分配；NAT VPS 请确认公网映射目标端口与本机端口一致。</div>
+  <div id="portHint" class="footnote">覆盖安装时，留空的端口自动分配。需要沿用当前端口时，请填入端口号。</div>
   <div id="selectionHint" class="notice ok">默认选择 VLESS + WebSocket + Argo。只会显示当前选择需要的参数。</div>
 
   <div id="wsSection" class="subpanel">
@@ -74,20 +74,20 @@
       <div class="footnote">填 Cloudflare Zero Trust → Tunnels → 公开应用路由中绑定的完整域名。它是 Argo 的 SNI 和 WS Host，不是优选地址，也不是 Service URL。</div>
       <div class="field"><label for="argoToken">Cloudflare Tunnel Token <i class="mark req">必填</i></label><input id="argoToken" type="password" placeholder="粘贴完整 eyJ... Token" name="argoToken" autocomplete="current-password" aria-errormessage="argoTokenError"><span class="hint"><label><input id="rememberToken" type="checkbox" style="width:auto"> 在此设备保存 Token 历史（本地明文）</label> <select aria-label="选择已保存的 Token" id="tokenHistory"><option value="">选择历史 Token</option></select></span><span id="argoTokenError" class="hint field-error hidden">请填写 Cloudflare Tunnel Token。</span></div>
       <div class="field"><label for="argoTunnelName">Tunnel 备注名 <i class="mark opt">可选</i></label><input id="argoTunnelName" placeholder="连续空格会合并为一个" autocomplete="off"></div>
-      <div id="argoServerField" class="field"><label for="argoServer">Argo 优选域名 / IP <i class="mark opt">可选</i></label><input id="argoServer" placeholder="首次留空使用 Tunnel 绑定域名"></div>
+      <div id="argoServerField" class="field"><label for="argoServer">Argo 优选域名 / IP <i class="mark opt">可选</i></label><input id="argoServer" placeholder="默认使用 Tunnel 绑定域名"></div>
       <div class="footnote">只粘贴 Cloudflare Zero Trust → Tunnels → Add a replica 中的 Token，不要粘贴整条安装命令。</div>
       </div>
     </div>
     <div id="directWsFields" class="hidden">
       <div class="notice">直连模式需要你自己的 TLS 域名和证书；若使用 HTTP-01，还必须确保公网 TCP 80 可访问。</div>
       <label id="shareWsAddressField" class="hidden"><input id="shareWsAddress" type="checkbox" checked> 直连 WS 与 Argo 共用优选域名 / IP，只填一次</label>
-      <div class="field"><label for="wsServer"><span id="wsServerLabel">直连 WS 优选域名 / IP</span> <i class="mark opt">可选</i></label><input id="wsServer" placeholder="首次留空使用 TLS 证书域名"></div>
+      <div class="field"><label for="wsServer"><span id="wsServerLabel">直连 WS 优选域名 / IP</span> <i class="mark opt">可选</i></label><input id="wsServer" placeholder="默认使用 TLS 证书域名"></div>
       <details class="advanced">
         <summary>直连 WS 高级设置</summary>
-        <div class="field"><label for="directWsHost">自定义 WS HTTP Host <i class="mark opt">可选</i></label><input id="directWsHost" placeholder="默认 TLS 证书域名；旧节点留空保留自定义值"></div>
+        <div class="field"><label for="directWsHost">自定义 WS HTTP Host <i class="mark opt">可选</i></label><input id="directWsHost" placeholder="默认使用 TLS 证书域名"></div>
       </details>
     </div>
-    <div class="footnote">优选域名 / IP 是客户端实际拨号地址，只填域名、IPv4 或裸 IPv6，不带协议、端口或路径。不会改变 SNI 或 Host。同步时留空保留各自的旧优选值，输入 <code>-</code> 恢复各自默认。Argo 固定走 443；直连地址须支持设置的端口。</div>
+    <div class="footnote">优选域名 / IP 是客户端的连接地址。请填写域名、IPv4 或裸 IPv6。覆盖安装留空会使用各自的默认域名。保留模式留空会沿用原值，填 <code>-</code> 可恢复默认。Argo 公网端口为 443。</div>
   </div>
 </section>
 
@@ -154,7 +154,7 @@
   <div class="commandgrid">
     <div class="commandcard">
       <div class="commandhead">安装命令 <span>配置完整后自动生成</span></div>
-      <div class="footnote">已有安装时，按上方“旧协议处理方式”执行。保留模式不会删除未勾选的旧协议；替换模式只保留本次勾选项。</div>
+      <div class="footnote">已有安装时，默认使用这次的勾选和参数覆盖服务配置。</div>
       <div id="formStatus" class="status" role="status">正在等待配置。</div>
       <textarea id="commandOutput" class="command" rows="7" readonly placeholder="选择协议并填写必填项后，安装命令会自动显示在这里。"></textarea>
       <div class="actions">
@@ -228,13 +228,13 @@
 </div>
 <script>
 "use strict";
-const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.15";
-const EXPECTED_VERSION="1.5.15";
-const EXPECTED_SHA256="a2dc34f1fc7e7a9401afcd8a22cb88bb899e0babfdc05808fb2171bdb07d758e";
+const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.16";
+const EXPECTED_VERSION="1.5.16";
+const EXPECTED_SHA256="9da67a7c4ff6f6ce01db8aa08cbc0df40ae1e7d42dcce9890b712cc885d4eed0";
 const UNINSTALL_COMMAND="sb-manager uninstall";
 const INVALID_PORT_MESSAGE="已启用协议的手动端口必须是 1024–65535 的整数。";
 const $=id=>document.getElementById(id);
-let protocolPolicy="preserve";
+let protocolPolicy="replace";
 let nodeIpMode="dual";
 const ids=["pAnytls","pWs","pArgo","pSS2022","pReality","pNaive","pAnyReality","pSnell","argoMode","argoServer","argoHost","argoTunnelName","argoToken","directWsHost","wsServer","shareWsAddress","nodePrefix","originIPv4","originIPv6","realitySni","tlsDomain","portAnytls","portWs","portArgo","portSS2022","portReality","portNaive","portAnyReality","portSnell","snellMode"];
 const v=id=>$(id).value.trim();
@@ -363,32 +363,33 @@ function validateForm(c){
 function oneCommandText(c){
   const encoded=b64(JSON.stringify(c));
   return `# 本次勾选：${selectedNames(c.protocols)}
-# 旧协议处理：${c.protocol_policy==="preserve"?"保留以前的协议（未勾选旧协议继续保留）":"不保留以前的协议（仅保留本次勾选项）"}
+# 旧协议处理：${c.protocol_policy==="preserve"?"保留以前的协议（未勾选旧协议继续保留）":"覆盖安装（仅启用本次勾选的协议并应用本次参数）"}
 # 节点 IP 类型：${c.node_ip_mode==="dual"?"IPv4 + IPv6 双栈":c.node_ip_mode==="ipv4"?"仅 IPv4":"仅 IPv6"}
-# 安装会在 VPS 后台运行；SSH 断开不会中止安装。
-if sh -eu <<'SB_LAUNCH'
+# 等待 VPS 安装结果。SSH 断开后，后台任务会继续。
+sh -eu <<'SB_LAUNCH'
 [ "$(id -u)" -eq 0 ] || { echo '请以 root 用户执行此安装命令。'; exit 1; }
 umask 077
 command -v nohup >/dev/null 2>&1 || { echo '系统缺少 nohup，无法安全后台运行安装。'; exit 1; }
-RUNNER="$(mktemp)"
 LOG_DIR=/var/log/sb-manager-installer
-install -d -m 0700 "$LOG_DIR"
+install -d -m 0700 "$LOG_DIR" || { echo "无法准备安装日志目录：$LOG_DIR" >&2; exit 1; }
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 LOG="$LOG_DIR/install-$STAMP.log"
 STATUS="$LOG_DIR/install-$STAMP.exit"
+RUNNER=''
 RUNNER_STARTED=0
-printf '%s\n' running > "$STATUS"
-chmod 600 "$STATUS"
 cleanup_launcher() {
+  launcher_rc=$?
   if [ "$RUNNER_STARTED" -eq 0 ]; then
-    rm -f "$RUNNER"
-    printf '%s\n' launcher-failed > "$STATUS"
+    if [ -n "$RUNNER" ]; then rm -f "$RUNNER" || true; fi
+    printf '%s\\n' "$launcher_rc" > "$STATUS"
   fi
 }
 trap cleanup_launcher EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+printf '%s\\n' running > "$STATUS"
+RUNNER="$(mktemp)"
 
 cat > "$RUNNER" <<'SB_INSTALL'
 #!/bin/sh
@@ -400,13 +401,12 @@ RAW_URL='${RAW_URL}'
 WORK=''
 cleanup() {
   cleanup_rc=$?
-  if [ -n "$WORK" ]; then rm -rf "$WORK"; fi
+  if [ -n "$WORK" ]; then rm -rf "$WORK" || true; fi
   if [ -n "$STATUS_FILE" ]; then
-    printf '%s\n' "$cleanup_rc" > "$STATUS_FILE"
-    chmod 600 "$STATUS_FILE"
+    printf '%s\\n' "$cleanup_rc" > "$STATUS_FILE.tmp"
+    mv -f "$STATUS_FILE.tmp" "$STATUS_FILE"
   fi
-  if [ -n "$RUNNER_FILE" ]; then rm -f "$RUNNER_FILE"; fi
-  return 0
+  if [ -n "$RUNNER_FILE" ]; then rm -f "$RUNNER_FILE" || true; fi
 }
 trap cleanup EXIT
 # This process is deliberately detached. Ignore SSH hangup so the install
@@ -506,45 +506,38 @@ echo "[安装预检通过] 版本 $EXPECTED_VERSION、功能标记、Shell 语�
 if sh "$SH" install-web-config "$CFG"; then
   echo '管理器安装和网页配置应用成功。'
 else
-  echo '安装未完成，请检查上方日志。' >&2
-  exit 1
+  install_rc=$?
+  echo "安装未完成（退出码 $install_rc），请检查上方日志。" >&2
+  exit "$install_rc"
 fi
 SB_INSTALL
 
 chmod 700 "$RUNNER"
+trap '' HUP INT
 RUNNER_STARTED=1
 RUNNER_FILE="$RUNNER" STATUS_FILE="$STATUS" nohup sh "$RUNNER" > "$LOG" 2>&1 < /dev/null &
 PID=$!
-sleep 1
-if [ -f "$STATUS" ] && [ "$(cat "$STATUS")" != running ]; then
-  RESULT="$(cat "$STATUS")"
-  if [ "$RESULT" = 0 ]; then
-    echo '安装已快速完成。'
-  else
-    echo "后台安装已结束，退出码：$RESULT"
-    tail -n 30 "$LOG" || true
-  fi
-elif kill -0 "$PID" 2>/dev/null; then
-  echo "后台安装任务已启动，PID=$PID"
-else
-  RUNNER_STARTED=0
-  echo '后台安装进程未能保持运行；请查看日志。' >&2
-  tail -n 30 "$LOG" || true
-  exit 1
+trap 'exit 129' HUP
+trap 'echo "已停止等待。后台安装继续运行，请查看日志和结果状态。" >&2; exit 130' INT
+echo "后台安装任务已启动，PID=$PID。正在等待安装完成。"
+echo "安装日志：tail -f '$LOG'"
+echo "结果状态：cat '$STATUS'"
+echo '按 Ctrl+C 或断开 SSH 可离开当前等待，后台任务继续运行。'
+RESULT=0
+wait "$PID" || RESULT=$?
+if [ "$(cat "$STATUS")" = running ]; then
+  rm -f "$RUNNER" "$STATUS.tmp"
+  printf '%s\\n' "$RESULT" > "$STATUS"
 fi
-echo "日志文件：$LOG"
-echo "实时查看："
-echo "tail -f '$LOG'"
-echo "结果状态（0 表示成功，非 0 表示失败）："
-echo "cat '$STATUS'"
-trap - EXIT HUP INT TERM
-SB_LAUNCH
-then
-  :
+if [ "$RESULT" -eq 0 ]; then
+  echo '安装完成。可运行 sb-manager 打开管理菜单。'
 else
-  echo '安装启动器未能启动；请检查 root 权限和 /var/log 写入权限。' >&2
-  exit 1
-fi`;
+  echo "安装已结束，退出码：$RESULT" >&2
+  tail -n 30 "$LOG" >&2 || true
+fi
+exit "$RESULT"
+SB_LAUNCH
+`;
 }
 function setEnabled(id,on){$(id).disabled=!on;}
 function syncUI(){
@@ -567,7 +560,9 @@ function syncUI(){
   const portMap=[["portAnytls","portAnytlsWrap",p.anytls],["portWs","portWsWrap",ws],["portArgo","portArgoWrap",argo],["portSS2022","portSS2022Wrap",p.ss2022],["portReality","portRealityWrap",p.vless_reality],["portNaive","portNaiveWrap",p.naive],["portAnyReality","portAnyRealityWrap",p.anytls_reality],["portSnell","portSnellWrap",p.snell_v6]];
   portMap.forEach(([id,wrap,on])=>{setEnabled(id,on);$(wrap).classList.toggle("active",on);});
   $("snellFields").classList.toggle("hidden",!p.snell_v6);setEnabled("snellMode",p.snell_v6);
-  const portReuseHint="端口输入框与协议选择同一行；留空优先沿用上次端口，否则自动分配。";
+  const portReuseHint=protocolPolicy==="replace"
+    ?"覆盖安装时，留空的端口自动分配。需要沿用当前端口时，请填入端口号。"
+    :"保留模式下，端口留空会优先沿用上次端口，否则自动分配。";
   $("portHint").textContent=portReuseHint+(fixedArgo?" 固定 Argo 客户端使用 443，Service URL 使用终端显示的本机端口。":argo?" 临时 Argo 客户端使用 443。":" NAT VPS 请确认公网映射端口与本机监听端口。");
   $("selectionHint").className=any?"notice ok":"notice error";
   $("selectionHint").textContent=any?`已选择 ${Object.values(p).filter(Boolean).length} 种协议。Snell v6 需要 sing-box 1.14.0+；PSK 在服务端自动生成。`:"请至少选择一种协议。";
@@ -576,8 +571,8 @@ function syncUI(){
   $("replaceOldProtocols").classList.toggle("active",protocolPolicy==="replace");
   $("replaceOldProtocols").setAttribute("aria-pressed",protocolPolicy==="replace"?"true":"false");
   $("protocolPolicyHint").textContent=protocolPolicy==="preserve"
-    ?"保留模式：未勾选的旧协议、端口和凭据继续保留；如果共享 TLS 域名或 Reality SNI 会影响未勾选的旧协议，安装器会阻止不安全更改。首次安装时两种方式效果相同。"
-    :"替换模式：只保留本次勾选的协议；未勾选的旧协议将从 sing-box 配置和管理状态中移除。";
+    ?"保留模式下，未勾选的旧协议、端口和凭据继续使用。共享 TLS 域名或 Reality SNI 须与保留的协议兼容。"
+    :"在现有服务上应用本次配置。需要继续使用的协议，请在本次勾选。";
   [["nodeIpDual","dual"],["nodeIpV4","ipv4"],["nodeIpV6","ipv6"]].forEach(([id,mode])=>{
     $(id).classList.toggle("active",nodeIpMode===mode);
     $(id).setAttribute("aria-pressed",nodeIpMode===mode?"true":"false");
@@ -629,7 +624,7 @@ function render(){
   try{
     if(missing.length)throw Error(`请填写 ${missing.join("、")}。`);
     validateForm(config);
-    const policyText=config.protocol_policy==="preserve"?"保留以前的协议":"不保留以前的协议";
+    const policyText=config.protocol_policy==="preserve"?"保留以前的协议":"覆盖安装";
     const ipModeText=config.node_ip_mode==="dual"?"IPv4 + IPv6":config.node_ip_mode==="ipv4"?"仅 IPv4":"仅 IPv6";
     command="# 安装 / 同步命令（以 root 执行）\n# 旧协议处理："+policyText+"\n# 节点 IP 类型："+ipModeText+"\n# 该命令包含敏感 Token，不要公开分享。\n\n"+oneCommandText(config);
     message=`本次勾选：${selectedNames(config.protocols)}；旧协议处理：${policyText}；节点 IP 类型：${ipModeText}。`;
