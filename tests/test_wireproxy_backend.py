@@ -16,7 +16,8 @@ assert 'warp_wireproxy_ready()' in s
 assert 'systemctl disable --now "$WARP_WIREPROXY_SERVICE"' in s
 assert '避免争抢 127.0.0.1:$WARP_PROXY_PORT' in s
 assert 'systemctl stop "$WARP_WIREPROXY_SERVICE"' in s
-assert 'warp wireproxy-install' in s
+assert 'install|wireproxy-install) warp_wireproxy_install ;;' in s
+assert 'official-install) warp_official_install ;;' in s
 assert 'sb-manager warp wireproxy-install' in (ROOT/'README.md').read_text(encoding='utf-8')
 subprocess.run(['sh','-n',str(ROOT/'sb-manager-debian-alpine.sh')],check=True)
 print('PASS: Linux userspace WARP WireProxy backend, WGCF profile import, checksum verification, systemd lifecycle and sing-box SOCKS integration')

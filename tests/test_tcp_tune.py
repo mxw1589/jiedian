@@ -33,7 +33,7 @@ assert "sysctl --system" not in functions
 assert "TCP_TUNE_CONF" in source
 assert 'tcp_tune_command "$@"' in source
 assert "tcp_tune_restore || warn" in source
-assert "23) tcp_tune_menu" in source
+assert "26) tcp_tune_menu" in source
 assert "sb-manager tcp-tune apply" in functions
 
 def make_fake_environment(td, alpine=False, ram_mb=512):

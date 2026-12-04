@@ -41,18 +41,69 @@ assert 'splits("[,;[:space:]]+")' in shell
 assert "suffix1 suffix2" in shell
 assert "warp-cli disconnect" in shell
 
-configure = shell[shell.index("warp_configure_proxy_mode() {"):shell.index("warp_connect_and_verify() {")]
+configure = shell[shell.index("warp_configure_proxy_mode() {"):shell.index("warp_official_connect_and_verify() {")]
 assert configure.index("warp-cli disconnect") < configure.index("warp-cli tunnel protocol set MASQUE")
 assert configure.index("warp-cli mode proxy") < configure.index("warp-cli proxy port")
 assert configure.index("warp_settings_is_proxy") > configure.index("warp-cli proxy port")
 connect = shell[shell.index("warp_connect_and_verify() {"):shell.index("warp_status() {")]
-assert connect.index("warp_active_backend") < connect.index("warp_configure_proxy_mode")
-assert connect.index("warp_configure_proxy_mode") < connect.index("warp-cli connect")
-assert connect.index("warp-cli connect") < connect.index("warp_official_proxy_ready")
+assert connect.index("warp_active_backend") < connect.index("warp_wireproxy_start_and_verify")
+assert connect.index("warp_wireproxy_start_and_verify") < connect.index("warp_official_connect_and_verify")
 assert "warp_wireproxy_start_and_verify && return 0" in connect
-assert "warp-cli disconnect" in connect
 assert "warp_disable_routing" in connect
 assert "sb-manager warp recover" in shell
+
+backend_functions = shell[shell.index("warp_settings_is_proxy() {"):shell.index("warp_wireproxy_install() {")]
+fixture = r"""
+set -eu
+WARP_PROXY_PORT=40000
+WARP_WIREPROXY_SERVICE=wireproxy.service
+WARP_STATE_FILE=/unused
+msg() { :; }
+warn() { :; }
+sleep() { :; }
+warp_wireproxy_configured() { [ "$backend" = wireproxy ]; }
+systemctl() { [ "$1" = is-active ]; }
+port_listening() { [ -n "$owner" ]; }
+ss() {
+    [ -n "$owner" ] || return 0
+    printf 'LISTEN 0 1024 127.0.0.1:40000 0.0.0.0:* users:(("%s",pid=999,fd=4))\n' "$owner"
+}
+warp-cli() {
+    case "$1" in
+        settings) printf '%s\n' "$settings" ;;
+        connect) printf '%s\n' CONNECTED ;;
+    esac
+}
+curl() { printf 'warp=%s\n' "$trace"; }
+
+backend=official owner=warp-svc trace=on
+settings='Mode: WarpProxy on port 40000
+Warp tunnel protocol: MASQUE'
+[ "$(warp_proxy_listener_owner)" = warp-svc ]
+[ "$(warp_active_backend)" = official ]
+warp_connect_and_verify
+
+backend=wireproxy owner=wireproxy trace=plus
+[ "$(warp_proxy_listener_owner)" = wireproxy ]
+[ "$(warp_active_backend)" = wireproxy ]
+warp_connect_and_verify
+
+backend=official owner='' trace=off
+for settings in 'Mode: WarpWithDnsOverHttps
+Proxy port: 40000
+Warp tunnel protocol: MASQUE' 'Mode: WarpProxy on port 40000
+Warp tunnel protocol: WireGuard
+Available protocols: MASQUE' 'Mode: WarpProxy
+Unrelated port: 40000
+Warp tunnel protocol: MASQUE'; do
+    response=$(warp_connect_and_verify) && exit 1
+    [ -z "$response" ]
+done
+"""
+with tempfile.TemporaryDirectory(prefix="jiedian-warp-backend-") as td:
+    script = Path(td) / "backend.sh"
+    script.write_bytes((backend_functions + fixture).encode())
+    subprocess.run(["sh", script.name], cwd=td, check=True)
 
 build = shell[shell.index("build_config() {"):shell.index("\nnode_tag() {")]
 assert "if ! command -v warp_proxy_healthcheck" in build

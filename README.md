@@ -1,6 +1,12 @@
-# Jiedian 管理器 1.5.20
+# Jiedian 管理器 1.5.21
 
 新版优先覆盖 PATH 中已有的 sb-manager，Argo 默认使用临时隧道。卸载会清理本管理器的端口记录、安装日志和更新备份。
+
+## 1.5.21 更新内容
+
+- 命令行主菜单按屏幕顺序从 1 到 30 编号。批量添加和删除在 2、3，节点凭据轮换在 4，订阅地址轮换在 5，WARP 和域名规则在 23、24，检查和应用更新在 27、28。
+- 首次从网页或命令行安装时自动配置 HTTPS IP 订阅，并在完成时一并显示订阅链接和节点。证书验证失败时仍显示已安装节点。
+- Debian / Ubuntu 的默认 WARP 安装使用用户态 WGCF + WireProxy。SOCKS5 通过检查后才能启用域名分流，SSH 继续使用 VPS 自身的路由。
 
 ## 1.5.20 更新内容
 
@@ -184,7 +190,7 @@ NaiveProxy 用源站数值型 IP 作为 `server`，证书域名保留在 `tls.se
 
 安装完成时先显示订阅链接，再显示节点。主菜单 `1` 或 `sb-manager nodes` 可再次查看。每个客户端名称下方会单独显示完整链接，格式为 `https://公网IP:端口/sub/随机令牌/客户端配置`，IPv6 地址自动加方括号。
 
-自动安装优先使用节点配置中的公网 IP，必要时检测 VPS 公网地址。默认使用 TCP 8443，若已占用则选一个其他空闲端口。请按安装输出放行或映射实际订阅端口。首次签发和续期 Let's Encrypt IP 证书时，公网 TCP 443 必须能到达本机且未被占用。证书通过独立的定时任务自动续期。[Let's Encrypt IP 证书说明](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)
+自动安装优先使用节点配置中的公网 IP，必要时检测 VPS 公网地址。默认使用 TCP 8443，若已占用则选一个其他空闲端口。请按安装输出放行或映射实际订阅端口。Let's Encrypt IP 证书默认通过公网 TCP 443 验证；本机 443 被占用而 80 空闲时使用公网 TCP 80 验证。请放行或映射对应端口，并为后续自动续期保留验证入口。[Let's Encrypt IP 证书说明](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)
 
 如果公网 IP 或证书验证失败，安装仍会保留并显示节点。修复后执行 `sb-manager subscription setup` 重新启用订阅。NAT VPS 可在首次启用前设置 `SB_SUBSCRIPTION_IP`、`SB_SUBSCRIPTION_PORT` 和 `SB_SUBSCRIPTION_PUBLIC_PORT`，依次指定对外 IP、本机订阅监听端口和公网映射端口。
 
@@ -207,9 +213,9 @@ python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
 
 当 VPS 没有安装某个客户端兼容的协议时，对应订阅会返回错误。
 
-订阅链接含随机访问令牌，响应含节点凭据。仅在自己的客户端使用链接。令牌保存于权限为 `0600` 的 `/etc/sing-box/subscription.token`，重复安装会沿用已有令牌。主菜单 `26` 或 `sb-manager subscription rotate` 会生成新令牌并撤销旧地址；轮换后必须在所有客户端重新导入新链接。
+订阅链接含随机访问令牌，响应含节点凭据。仅在自己的客户端使用链接。令牌保存于权限为 `0600` 的 `/etc/sing-box/subscription.token`，重复安装会沿用已有令牌。主菜单 `5` 或 `sb-manager subscription rotate` 会生成新令牌并撤销旧地址；轮换后必须在所有客户端重新导入新链接。
 
-主菜单 `25` 在应用管理器更新时同步更新订阅生成程序。只更新订阅生成程序时可执行 `sb-manager subscription update`。更新会验证 SHA-256，并检查各订阅地址的 HTTPS 响应。
+主菜单 `28` 在应用管理器更新时同步更新订阅生成程序。只更新订阅生成程序时可执行 `sb-manager subscription update`。更新会验证 SHA-256，并检查各订阅地址的 HTTPS 响应。
 
 如需废弃所有旧订阅链接并重新生成，在 VPS 上执行：
 
@@ -289,7 +295,7 @@ sb-manager subscription rotate
 
 1. **服务器地址**：可以是 VPS 公网 IPv4、IPv6 或直连 DNS 域名。域名应解析到 VPS 源站，不要把 Cloudflare 橙云代理地址当作任意 TCP 代理入口。
 2. **TCP 端口**：网页中可以手动填写 1024–65535 的端口；留空则优先复用历史端口，否则自动分配。
-3. **PSK**：由管理器自动生成，无需提前准备。安装后可在菜单 20 的 Snell v6 专属参数中查看 / 轮换。
+3. **PSK**：由管理器自动生成，无需提前准备。安装后可在菜单 6 的 Snell v6 专属参数中查看 / 轮换。
 4. **版本**：Snell `version=6`，服务端和客户端 sing-box 均需 1.14.0 或更新版本。
 5. **mode**：默认 `default`；可选 `unshaped`。建议先用 `default`。
 
@@ -341,7 +347,7 @@ scp root@YOUR_SERVER:/etc/sing-box/snell-v6-client-primary.json ./snell-v6-clien
 
 本项目不生成非标准或未经验证的 `snell://` 分享链接。
 
-客户端 JSON 包含 PSK，服务器端文件权限为 `0600`。请勿把 JSON、PSK 或网页生成的安装命令提交到公开 GitHub、截图或群聊。若怀疑泄露，请在管理菜单 20 轮换 PSK，并重新导入新配置。
+客户端 JSON 包含 PSK，服务器端文件权限为 `0600`。请勿把 JSON、PSK 或网页生成的安装命令提交到公开 GitHub、截图或群聊。若怀疑泄露，请在管理菜单 6 轮换 PSK，并重新导入新配置。
 
 ### IPv6-only VPS 的重要限制
 
@@ -396,7 +402,7 @@ sh tests/run-tests.sh
 
 ## Cloudflare WARP 与自定义域名后缀分流（安全模式）
 
-Linux VPS 推荐使用 `sb-manager warp wireproxy-install`：它通过 WGCF 生成 Cloudflare WARP WireGuard 配置，再由 WireProxy 在用户态提供 `127.0.0.1:40000` SOCKS5，不创建 wg0、不接管 VPS 默认路由。该方式依赖第三方开源工具 WGCF / WireProxy，并非 Cloudflare 官方客户端。旧的 `sb-manager warp install` 仍保留 Cloudflare 官方 warp-cli Local Proxy 兼容路径；Cloudflare 官方说明 Local Proxy 目前仅适用于桌面客户端，headless Linux 不应默认假定支持。只有实际 SOCKS5 访问 Cloudflare trace 返回 `warp=on/plus` 后，才允许启用 sing-box 分流。
+Debian / Ubuntu systemd VPS 使用 `sb-manager warp install`，或在主菜单 23 选择 1，安装第三方 WGCF + WireProxy。WireProxy 在用户态通过 `127.0.0.1:40000` 提供 SOCKS5，VPS 默认路由继续直连。`sb-manager warp wireproxy-install` 是同一个安装入口。官方客户端兼容入口为 `sb-manager warp official-install`，需要该客户端确实支持 MASQUE Local Proxy。只有 SOCKS5 访问 Cloudflare trace 返回 `warp=on` 或 `warp=plus` 后，才允许启用 sing-box 分流。
 
 分流只匹配 TCP：
 - 在 WARP 域名规则前先执行 sing-box `action: sniff`，识别 TLS SNI / HTTP Host；解决客户端先把域名解析为 IP、服务端仅看到 IP 而无法命中后缀规则的问题。
@@ -404,15 +410,15 @@ Linux VPS 推荐使用 `sb-manager warp wireproxy-install`：它通过 WGCF 生�
 - 一次可输入多个后缀。支持空格、逗号、分号、制表符或换行分隔；支持 `*.example.com` / `.example.com` 写法并自动规范化为 `example.com`。输入会转小写、去重；批次中只要有一个后缀格式无效，整批都会拒绝，不会部分写入。
 - UDP / QUIC、常规 DNS（53 端口）以及未匹配域名继续走原有 direct 路径。WARP Local Proxy 的 SOCKS5 转发在本项目中只承载 TCP，不会把 UDP 强行塞入不支持的代理链路。
 - sing-box 显式设置 `route.final: direct`，作为未匹配流量的兜底。
-- 启用分流或在分流已启用时添加后缀，如果本地 WARP SOCKS5 健康检查失败，会保留原分流状态和 sing-box 配置。协议安装等其他配置重建遇到健康检查失败时会使用 direct 出站。
+- 本地 SOCKS5 健康检查通过后才启用分流。如果重连失败，已启用的分流会尝试恢复直连并保留后缀列表。
 - WARP 模式、MASQUE 或代理端口无法确认时，脚本绝不继续执行 `warp-cli connect`，避免意外启用全局 WARP 隧道并接管 VPS 默认路由。
 
 ```sh
-# 推荐：安装 Linux 用户态 WARP 后端（Debian/Ubuntu systemd）
-sb-manager warp wireproxy-install
-
-# 可选：安装 Cloudflare 官方 warp-cli（仅当该版本实际支持 Local Proxy 时使用）
+# 安装 Linux 用户态 WARP 后端（Debian/Ubuntu systemd）
 sb-manager warp install
+
+# 官方 Local Proxy 兼容入口
+sb-manager warp official-install
 
 # 一次添加多个后缀（空格分隔）
 sb-manager domain add example.com google.com youtube.com
@@ -431,7 +437,6 @@ sb-manager warp enable
 sb-manager warp status
 sb-manager warp diagnose              # 诊断 WARP 后端、SOCKS5、sing-box 路由和服务状态
 sb-manager warp diagnose example.com # 额外模拟检查域名是否命中后缀列表
-sb-manager warp wireproxy-install      # Linux VPS 推荐的用户态 WireGuard/SOCKS5 后端
 sb-manager warp disable   # 关闭 sing-box 的 WARP 分流，WARP 本地代理保持连接
 sb-manager warp connect   # 重新连接并通过 SOCKS5 健康检查
 sb-manager warp disconnect  # 先关闭分流，再断开 WARP
@@ -486,7 +491,7 @@ sb-manager tcp-tune apply
 sb-manager tcp-tune restore
 ```
 
-主菜单新增 `23. TCP BBR 智能网络调优`，可交互查看、应用和恢复。
+主菜单 `26. TCP BBR 智能网络调优`，可交互查看、应用和恢复。
 
 ### 带宽档位与内存保护
 

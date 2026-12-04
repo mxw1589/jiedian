@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.20
+# PROJECT_VERSION=1.5.21
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -4017,8 +4017,12 @@ issue_subscription_certificate() (
     install_acme '' || return 1
     acme_bin="$acme_home/acme.sh"
     if ! grep -q -- '--certificate-profile' "$acme_bin"; then
-        warn '当前 acme.sh 不支持 IP 证书，请升级 acme.sh 后重试。'
-        return 1
+        msg '正在升级 acme.sh 以支持短期 IP 证书……'
+        if ! run_with_timeout 180 "$acme_bin" --upgrade --auto-upgrade 0 ||
+            ! grep -q -- '--certificate-profile' "$acme_bin"; then
+            warn '无法升级到支持 IP 证书的 acme.sh，请检查 GitHub 出站连接。'
+            return 1
+        fi
     fi
     if ! command -v socat >/dev/null 2>&1; then
         if [ "$OS_FAMILY" = alpine ]; then apk add --no-cache socat || return 1
@@ -4026,14 +4030,21 @@ issue_subscription_certificate() (
     fi
     install -d -m 0700 "$acme_config" "$cert_dir" || return 1
     case "$subscription_ip" in *:*) listen_option=--listen-v6 ;; *) listen_option=--listen-v4 ;; esac
+    challenge_option=--alpn
+    challenge_port=443
+    if port_listening 443 && ! port_listening 80; then
+        challenge_option=--standalone
+        challenge_port=80
+        msg '本机 TCP 443 已被占用，改用 TCP 80 的 HTTP-01 验证订阅 IP。'
+    fi
     msg "正在为订阅 IP $subscription_ip 申请或复用 Let's Encrypt 证书……"
     issue_status=0
     run_with_timeout 300 "$acme_bin" --issue --home "$acme_home" --config-home "$acme_config" \
-        --server letsencrypt --certificate-profile shortlived --days 3 --alpn "$listen_option" \
+        --server letsencrypt --certificate-profile shortlived --days 3 "$challenge_option" "$listen_option" \
         --keylength ec-256 -d "$subscription_ip" || issue_status=$?
     case "$issue_status" in
         0|2) ;;
-        *) warn '订阅 IP 证书申请失败。请检查公网 TCP 443 是否转发到本机且未被占用。'; return 1 ;;
+        *) warn "订阅 IP 证书申请失败。请检查公网 TCP $challenge_port 是否转发到本机且未被占用。"; return 1 ;;
     esac
     case "$SERVICE_KIND" in
         systemd) reload_cmd="if systemctl is-active --quiet $SUBSCRIPTION_SERVICE; then systemctl restart $SUBSCRIPTION_SERVICE; fi" ;;
@@ -4217,7 +4228,7 @@ rotate_subscription_address() {
 show_subscription_links() {
     msg '============== HTTPS 订阅链接 =============='
     if [ ! -x "$SUBSCRIPTION_BIN" ]; then
-        printf '订阅服务尚未安装。修复公网 IP 或 TCP 443 的问题后执行
+        printf '订阅服务尚未安装。检查公网 IP 和证书验证端口后执行
 sb-manager subscription setup\n'
         printf '安装说明：https://github.com/mxw1589/jiedian#vps-ip-订阅\n'
     elif subscription_urls=$("$SUBSCRIPTION_BIN" urls 2>/dev/null) && [ -n "$subscription_urls" ]; then
@@ -4391,15 +4402,21 @@ sb-manager nodes\n\n'
     printf '===========================================\n'
 }
 
-show_install_results() {
-    if setup_ip_subscriptions; then
+show_install_results() (
+    subscription_ready=1
+    setup_ip_subscriptions || subscription_ready=0
+    if [ -n "${SB_INSTALL_RESULTS_FILE:-}" ]; then
+        umask 077
+        exec > "$SB_INSTALL_RESULTS_FILE" 2>&1
+    fi
+    if [ "$subscription_ready" = 1 ]; then
         show_nodes with-subscriptions
     else
-        warn '订阅未能启用，节点已安装。修复上方问题后执行
+        warn '订阅未能启用，节点已安装。请检查安装日志中的订阅错误，修复后执行
 sb-manager subscription setup'
         show_nodes
     fi
-}
+)
 
 overlay_install() {
     need_root
@@ -5354,8 +5371,7 @@ install_from_config() {
     fi
     web_sync_modified=0
 
-    install_progress 96 '生成客户端节点和配置'
-    msg '安装完成。仅显示已选择的协议节点：'
+    install_progress 96 '配置 HTTPS IP 订阅并生成客户端节点'
     show_install_results
     msg '需要公网入站放行的 TCP 端口（Argo WS 不需要 NAT 入站端口）：'
     [ "$ENABLE_ANYTLS" = 0 ] || printf '  AnyTLS: %s/tcp\n' "$ANYTLS_PORT"
@@ -5788,7 +5804,7 @@ change_tls_sni() {
     new_domain=$REPLY
     valid_cert_domain "$new_domain" || { warn 'TLS 证书域名格式无效；请输入你管理的 DNS 域名，不能填写 IP 或第三方域名。'; return 0; }
     if [ "$CERT_MODE" = cloudflare ]; then
-        [ -n "$CF_ZONE_NAME" ] || { warn '缺少 Cloudflare 区域主域名，请先使用菜单 6 设置 Cloudflare 绑定区域。'; return 0; }
+        [ -n "$CF_ZONE_NAME" ] || { warn '缺少 Cloudflare 区域主域名，请先使用菜单 12 设置 Cloudflare 绑定区域。'; return 0; }
         domain_belongs_to_zone "$new_domain" "$CF_ZONE_NAME" || { warn "新域名必须属于 Cloudflare 区域 $CF_ZONE_NAME。"; return 0; }
     fi
     msg "将为 $new_domain 使用 TLS 证书。请确保你拥有或获准管理该域名。"
@@ -5897,7 +5913,7 @@ change_cloudflare_zone() {
         new_ws_host=$WS_HOST
     fi
     msg "新的 WS HTTP Host 将设置为：$new_ws_host"
-    msg 'WS Host 是 HTTP Host，不是 SNI；如需自定义，可在管理菜单 5 修改。'
+    msg '如需自定义直连 WS 的 HTTP Host，可在管理菜单 11 修改。'
 
     if [ "$new_zone" = "$CF_ZONE_NAME" ]; then
         current_zone_id=$(cat "$CF_ZONE_ID_FILE" 2>/dev/null || true)
@@ -6683,7 +6699,7 @@ remove_protocol() (
 
     remaining_protocols=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6))
     if [ "$remaining_protocols" -eq 0 ]; then
-        warn '不能删除最后一个协议。若要移除整个 sing-box 安装，请使用菜单 11 或执行
+        warn '不能删除最后一个协议。若要移除整个 sing-box 安装，请使用菜单 29 或执行
 sb-manager uninstall'
         return 1
     fi
@@ -7056,9 +7072,13 @@ diagnose_naive() {
 
 
 warp_settings_is_proxy() {
-    settings_text=$1
-    printf '%s\n' "$settings_text" | grep -Eiq 'WarpProxy|Mode:[[:space:]]*proxy|Service mode:[[:space:]]*proxy' &&
-        printf '%s\n' "$settings_text" | grep -Eq "(^|[^0-9])${WARP_PROXY_PORT}([^0-9]|$)"
+    proxy_mode='^[[:space:]]*(Service[[:space:]]+)?Mode:[[:space:]]*(WarpProxy|proxy)([[:space:],({]|$)'
+    printf '%s\n' "$1" | grep -Eiq "$proxy_mode" &&
+        printf '%s\n' "$1" | grep -Eiq "($proxy_mode.*|^[[:space:]]*Proxy[[:space:]]+)port[:[:space:]]+[[:space:]]*${WARP_PROXY_PORT}([^0-9]|$)"
+}
+
+warp_settings_use_masque() {
+    printf '%s\n' "$1" | grep -Eiq '^[[:space:]]*((Warp[[:space:]]+)?Tunnel[[:space:]]+)?Protocol:[[:space:]]*MASQUE([[:space:]]|$)'
 }
 
 warp_proxy_healthcheck() {
@@ -7076,27 +7096,46 @@ warp_configure_proxy_mode() {
     # Disconnect first so a previous full-tunnel mode cannot replace the VPS
     # default route. Local proxy mode must be configured and verified before
     # any subsequent connect command is allowed.
-    warp-cli disconnect >/dev/null 2>&1 || true
+    warp-cli disconnect || { warn '无法确认官方 WARP 已断开，已停止配置。'; return 1; }
 
     # Cloudflare Local Proxy mode requires MASQUE; WireGuard is not supported.
-    if ! warp-cli tunnel protocol set MASQUE >/dev/null 2>&1; then
-        warp_settings=$(warp-cli settings 2>&1 || true)
-        if ! printf '%s\n' "$warp_settings" | grep -Eiq 'MASQUE'; then
-            warn '无法将 WARP 隧道协议设为 MASQUE。为防止全局 WARP 接管 VPS 默认路由，已停止连接。请升级 Cloudflare WARP 客户端后重试。'
+    warp-cli tunnel protocol set MASQUE || {
+        warp_settings=$(warp-cli settings) && warp_settings_use_masque "$warp_settings" || {
+            warn '官方客户端无法设为 MASQUE。Linux VPS 请使用 sb-manager warp install 安装 WireProxy。'
             return 1
-        fi
-    fi
+        }
+    }
 
     warp-cli mode proxy || { warn '设置 WARP Local Proxy 模式失败；没有执行 connect，VPS 默认路由不会被本脚本切换。'; return 1; }
     warp-cli proxy port "$WARP_PROXY_PORT" || { warn '设置 WARP SOCKS5 代理端口失败；没有执行 connect。'; return 1; }
 
-    warp_settings=$(warp-cli settings 2>&1 || true)
-    if ! warp_settings_is_proxy "$warp_settings"; then
-        warn "WARP 设置未能确认 Local Proxy / WarpProxy 模式和端口 $WARP_PROXY_PORT；为避免全局隧道导致断网，已停止连接。"
+    warp_settings=$(warp-cli settings) || return 1
+    if ! warp_settings_is_proxy "$warp_settings" || ! warp_settings_use_masque "$warp_settings"; then
+        warn "WARP 设置未能确认 Local Proxy / MASQUE 和端口 $WARP_PROXY_PORT，已停止连接。"
         printf '%s\n' "$warp_settings"
         return 1
     fi
     return 0
+}
+
+warp_official_connect_and_verify() {
+    command -v warp-cli >/dev/null 2>&1 || return 1
+    warp_settings=$(warp-cli settings) || return 1
+    warp_settings_is_proxy "$warp_settings" && warp_settings_use_masque "$warp_settings" || return 1
+    if warp-cli connect; then
+        warp_attempt=0
+        while [ "$warp_attempt" -lt 15 ]; do
+            if warp_official_proxy_ready; then
+                msg "WARP Local Proxy 检查通过：127.0.0.1:$WARP_PROXY_PORT，Cloudflare trace 返回 warp=on/plus。"
+                return 0
+            fi
+            sleep 2
+            warp_attempt=$((warp_attempt + 1))
+        done
+    fi
+    warp-cli disconnect >/dev/null 2>&1 || true
+    warn '官方 WARP Local Proxy 未通过 SOCKS5 健康检查。'
+    return 1
 }
 
 warp_connect_and_verify() {
@@ -7121,35 +7160,19 @@ warp_connect_and_verify() {
         }
     fi
 
-    if command -v warp-cli >/dev/null 2>&1; then
-        if warp_configure_proxy_mode && warp-cli connect; then
-            warp_attempt=0
-            while [ "$warp_attempt" -lt 15 ]; do
-                if warp_official_proxy_ready; then
-                    msg "WARP Local Proxy 检查通过：127.0.0.1:$WARP_PROXY_PORT，Cloudflare trace 返回 warp=on/plus。"
-                    return 0
-                fi
-                sleep 2
-                warp_attempt=$((warp_attempt + 1))
-            done
-        else
-            warn '官方 WARP Local Proxy 未能启动；不会让它接管 VPS 默认路由。'
-        fi
-        warp-cli disconnect >/dev/null 2>&1 || true
-    fi
-
-    # Fallback to WireProxy only if the shared SOCKS port is not occupied by
-    # an unknown listener. Never kill an unrelated process to free this port.
-    if warp_wireproxy_configured; then
-        if warp_proxy_port_listening; then
-            warn "127.0.0.1:$WARP_PROXY_PORT 已被未知进程占用；拒绝启动 WireProxy。请运行：
+    if port_listening "$WARP_PROXY_PORT"; then
+        warn "TCP $WARP_PROXY_PORT 已被进程占用且未通过 WARP 检查。请运行：
 sb-manager cf diagnose"
-            return 1
+    else
+        if warp_wireproxy_configured; then
+            warp_wireproxy_start_and_verify && return 0
         fi
-        warp_wireproxy_start_and_verify && return 0
+        if ! port_listening "$WARP_PROXY_PORT"; then
+            warp_official_connect_and_verify && return 0
+        fi
     fi
 
-    warn '没有可用且健康的 WARP SOCKS5 后端。不会启用 sing-box WARP 分流。'
+    warn '没有可用且健康的 WARP SOCKS5 后端。Debian/Ubuntu VPS 可运行 sb-manager warp install 安装 WireProxy。'
     if [ -s "$WARP_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null)" = true ]; then
         warn '检测到已有 WARP 分流处于启用状态；正在关闭分流并恢复 direct 出站。'
         warp_disable_routing || warn '自动关闭分流失败，请执行：
@@ -7159,24 +7182,24 @@ sb-manager warp recover'
 }
 
 warp_status() {
-    printf '%s\\n' '========== WARP 后端状态 =========='
+    printf '%s\n' '========== WARP 后端状态 =========='
     if warp_wireproxy_configured; then
-        printf '%s\\n' 'Linux WireProxy：已安装 / 已配置'
+        printf '%s\n' 'Linux WireProxy：已安装 / 已配置'
         if warp_wireproxy_service_active; then
-            printf '%s\\n' 'WireProxy 服务：active'
+            printf '%s\n' 'WireProxy 服务：active'
         else
-            printf '%s\\n' 'WireProxy 服务：inactive（仅安装不代表正在使用）'
+            printf '%s\n' 'WireProxy 服务：inactive（仅安装不代表正在使用）'
         fi
     else
-        printf '%s\\n' 'Linux WireProxy：未配置'
+        printf '%s\n' 'Linux WireProxy：未配置'
     fi
 
     if command -v warp-cli >/dev/null 2>&1; then
-        printf '\\n--- Cloudflare 官方 WARP 客户端 ---\\n'
+        printf '\n--- Cloudflare 官方 WARP 客户端 ---\n'
         warp-cli status 2>&1 || true
         warp-cli settings 2>&1 || true
     else
-        printf '%s\\n' 'Cloudflare 官方 WARP 客户端：未安装'
+        printf '%s\n' 'Cloudflare 官方 WARP 客户端：未安装'
     fi
 
     selected_backend=$(warp_active_backend 2>/dev/null || true)
@@ -7188,8 +7211,8 @@ sb-manager cf diagnose" ;;
     esac
 
     if [ -s "$WARP_STATE_FILE" ]; then
-        printf '\\nWARP 分流状态：'
-        jq -r '"enabled=" + ((.enabled // false)|tostring) + "\\n域名后缀=" + ((.domain_suffixes // [])|join(","))' "$WARP_STATE_FILE" 2>/dev/null || cat "$WARP_STATE_FILE"
+        printf '\nWARP 分流状态：'
+        jq -r '"enabled=" + ((.enabled // false)|tostring) + "\n域名后缀=" + ((.domain_suffixes // [])|join(","))' "$WARP_STATE_FILE" 2>/dev/null || cat "$WARP_STATE_FILE"
     fi
 }
 
@@ -7209,22 +7232,17 @@ warp_proxy_listener_owner() {
     command -v ss >/dev/null 2>&1 || return 1
     ss -lntp 2>/dev/null |
         grep -E "127\\.0\\.0\\.1:${WARP_PROXY_PORT}([[:space:]]|$)|\\[::1\\]:${WARP_PROXY_PORT}([[:space:]]|$)" |
-        sed -n 's/.*users:(("\\([^"]*\\)".*/\\1/p' |
+        sed -n 's/.*users:(("\([^"]*\)".*/\1/p' |
         head -n 1
-}
-
-warp_proxy_port_listening() {
-    command -v ss >/dev/null 2>&1 || return 1
-    ss -lnt 2>/dev/null |
-        grep -Eq "127\\.0\\.0\\.1:${WARP_PROXY_PORT}([[:space:]]|$)|\\[::1\\]:${WARP_PROXY_PORT}([[:space:]]|$)"
 }
 
 warp_official_proxy_ready() {
     command -v warp-cli >/dev/null 2>&1 || return 1
-    official_settings=$(warp-cli settings 2>&1 || true)
+    official_settings=$(warp-cli settings 2>/dev/null) || return 1
     warp_settings_is_proxy "$official_settings" || return 1
+    warp_settings_use_masque "$official_settings" || return 1
     official_owner=$(warp_proxy_listener_owner 2>/dev/null || true)
-    [ "$official_owner" != wireproxy ] || return 1
+    [ -z "$official_owner" ] || [ "$official_owner" = warp-svc ] || return 1
     if [ -z "$official_owner" ] && warp_wireproxy_service_active; then
         return 1
     fi
@@ -7235,7 +7253,7 @@ warp_wireproxy_ready() {
     warp_wireproxy_configured || return 1
     warp_wireproxy_service_active || return 1
     wireproxy_owner=$(warp_proxy_listener_owner 2>/dev/null || true)
-    [ "$wireproxy_owner" != warp-svc ] || return 1
+    [ -z "$wireproxy_owner" ] || [ "$wireproxy_owner" = wireproxy ] || return 1
     # If process metadata is unavailable and the official client is also
     # configured for Local Proxy, the shared port owner is ambiguous. Fail
     # closed instead of attributing the other backend's response to WireProxy.
@@ -7250,11 +7268,11 @@ warp_wireproxy_ready() {
 # WARP proxy takes precedence over an installed but inactive WireProxy unit.
 warp_active_backend() {
     if warp_official_proxy_ready; then
-        printf '%s\\n' official
+        printf '%s\n' official
         return 0
     fi
     if warp_wireproxy_ready; then
-        printf '%s\\n' wireproxy
+        printf '%s\n' wireproxy
         return 0
     fi
     return 1
@@ -7262,10 +7280,10 @@ warp_active_backend() {
 
 warp_wireproxy_start_and_verify() {
     warp_wireproxy_configured || return 1
-    systemctl start "$WARP_WIREPROXY_SERVICE" || return 1
+    systemctl "${1:-start}" "$WARP_WIREPROXY_SERVICE" || return 1
     warp_attempt=0
     while [ "$warp_attempt" -lt 20 ]; do
-        if warp_proxy_healthcheck; then
+        if warp_wireproxy_ready; then
             msg "Linux WireGuard/WARP SOCKS5 已就绪：127.0.0.1:$WARP_PROXY_PORT；Cloudflare trace 返回 warp=on/plus。"
             return 0
         fi
@@ -7273,6 +7291,7 @@ warp_wireproxy_start_and_verify() {
         warp_attempt=$((warp_attempt + 1))
     done
     warn 'WireProxy 服务已启动，但 SOCKS5/WARP trace 健康检查失败。'
+    systemctl stop "$WARP_WIREPROXY_SERVICE" || true
     return 1
 }
 
@@ -7280,10 +7299,19 @@ warp_wireproxy_install() {
     need_root
     [ -f /etc/debian_version ] || { warn 'WireProxy 自动部署目前仅支持 Debian/Ubuntu systemd。'; return 1; }
     [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 || { warn '未检测到运行中的 systemd。'; return 1; }
-    command -v curl >/dev/null 2>&1 || { apt-get update && apt-get install -y curl; }
-    command -v jq >/dev/null 2>&1 || { apt-get update && apt-get install -y jq; }
-    command -v tar >/dev/null 2>&1 || { apt-get update && apt-get install -y tar; }
-    command -v sha256sum >/dev/null 2>&1 || { apt-get update && apt-get install -y coreutils; }
+    set --
+    for package in curl jq tar; do
+        command -v "$package" >/dev/null 2>&1 || set -- "$@" "$package"
+    done
+    command -v sha256sum >/dev/null 2>&1 || set -- "$@" coreutils
+    command -v ss >/dev/null 2>&1 || set -- "$@" iproute2
+    if [ "$#" -gt 0 ]; then
+        apt-get update && debian_install_packages --no-install-recommends "$@" || return 1
+    fi
+    if port_listening "$WARP_PROXY_PORT" && ! warp_official_proxy_ready && ! warp_wireproxy_service_active; then
+        warn "TCP $WARP_PROXY_PORT 已被进程占用。请运行 sb-manager warp diagnose。"
+        return 1
+    fi
 
     case "$(uname -m)" in
         x86_64|amd64) wgcf_asset=wgcf_2.3.1_linux_amd64; wireproxy_asset=wireproxy_linux_amd64.tar.gz ;;
@@ -7291,7 +7319,7 @@ warp_wireproxy_install() {
         *) warn "WireProxy/WGCF 自动安装暂不支持架构：$(uname -m)"; return 1 ;;
     esac
 
-    install -d -m 0700 "$WARP_WIREPROXY_DIR"
+    install -d -m 0700 "$WARP_WIREPROXY_DIR" || return 1
     download_dir=$(mktemp -d "${TMPDIR:-/tmp}/sb-warp-wireproxy.XXXXXX") || return 1
     download_cleanup() { rm -rf "$download_dir"; }
 
@@ -7321,17 +7349,21 @@ warp_wireproxy_install() {
     wireproxy_actual=$(sha256sum "$download_dir/$wireproxy_asset" | awk '{print $1}')
     [ "$wireproxy_actual" = "$wireproxy_expected" ] || { download_cleanup; warn 'WireProxy SHA-256 校验失败。'; return 1; }
 
-    mkdir -p "$download_dir/wireproxy"
+    mkdir -p "$download_dir/wireproxy" || { download_cleanup; return 1; }
     tar -xzf "$download_dir/$wireproxy_asset" -C "$download_dir/wireproxy" || { download_cleanup; warn 'WireProxy 压缩包解压失败。'; return 1; }
     wireproxy_candidate=$(find "$download_dir/wireproxy" -type f -name wireproxy -print | head -n 1)
     [ -n "$wireproxy_candidate" ] || { download_cleanup; warn '压缩包中没有 wireproxy 可执行文件。'; return 1; }
     for binary in "$WARP_WGCF_BIN" "$WARP_WIREPROXY_BIN"; do
-        [ -e "$binary" ] || touch "$APP_DIR/managed-${binary##*/}"
+        [ -e "$binary" ] || touch "$APP_DIR/managed-${binary##*/}" || { download_cleanup; return 1; }
     done
-    install -m 0755 "$download_dir/$wgcf_asset" "$WARP_WGCF_BIN.new.$$"
-    install -m 0755 "$wireproxy_candidate" "$WARP_WIREPROXY_BIN.new.$$"
-    mv -f "$WARP_WGCF_BIN.new.$$" "$WARP_WGCF_BIN"
-    mv -f "$WARP_WIREPROXY_BIN.new.$$" "$WARP_WIREPROXY_BIN"
+    if ! install -m 0755 "$download_dir/$wgcf_asset" "$WARP_WGCF_BIN.new.$$" ||
+        ! install -m 0755 "$wireproxy_candidate" "$WARP_WIREPROXY_BIN.new.$$" ||
+        ! mv -f "$WARP_WGCF_BIN.new.$$" "$WARP_WGCF_BIN" ||
+        ! mv -f "$WARP_WIREPROXY_BIN.new.$$" "$WARP_WIREPROXY_BIN"; then
+        rm -f "$WARP_WGCF_BIN.new.$$" "$WARP_WIREPROXY_BIN.new.$$"
+        download_cleanup
+        return 1
+    fi
     download_cleanup
 
     if [ ! -s "$WARP_WIREPROXY_DIR/wgcf-account.toml" ]; then
@@ -7341,32 +7373,32 @@ warp_wireproxy_install() {
         msg '检测到已有 WGCF 账户，保留并继续使用。'
     fi
     if [ -s "$WARP_WIREPROXY_DIR/wgcf-profile.conf" ]; then
-        cp -p "$WARP_WIREPROXY_DIR/wgcf-profile.conf" "$WARP_WIREPROXY_DIR/wgcf-profile.conf.backup.$(date -u +%Y%m%dT%H%M%SZ)"
+        cp -p "$WARP_WIREPROXY_DIR/wgcf-profile.conf" "$WARP_WIREPROXY_DIR/wgcf-profile.conf.backup.$(date -u +%Y%m%dT%H%M%SZ)" || return 1
     fi
     (cd "$WARP_WIREPROXY_DIR" && "$WARP_WGCF_BIN" generate --keepalive=25) || { warn 'WGCF WireGuard 配置生成失败。'; return 1; }
     [ -s "$WARP_WIREPROXY_DIR/wgcf-profile.conf" ] || { warn 'WGCF 没有生成 wgcf-profile.conf。'; return 1; }
-    chmod 0600 "$WARP_WIREPROXY_DIR/wgcf-account.toml" "$WARP_WIREPROXY_DIR/wgcf-profile.conf"
+    chmod 0600 "$WARP_WIREPROXY_DIR/wgcf-account.toml" "$WARP_WIREPROXY_DIR/wgcf-profile.conf" || return 1
 
     wireproxy_tmp="$WARP_WIREPROXY_CONFIG.tmp.$$"
-    cat > "$wireproxy_tmp" <<EOF
+    cat > "$wireproxy_tmp" <<EOF || return 1
 WGConfig = $WARP_WIREPROXY_DIR/wgcf-profile.conf
 
 [Socks5]
 BindAddress = 127.0.0.1:$WARP_PROXY_PORT
 EOF
-    chmod 0600 "$wireproxy_tmp"
+    chmod 0600 "$wireproxy_tmp" || return 1
     if ! "$WARP_WIREPROXY_BIN" -c "$wireproxy_tmp" -n >/dev/null 2>&1; then
         rm -f "$wireproxy_tmp"
         warn 'WireProxy 配置检查失败；没有覆盖当前配置。'
         return 1
     fi
     if [ -s "$WARP_WIREPROXY_CONFIG" ]; then
-        cp -p "$WARP_WIREPROXY_CONFIG" "$WARP_WIREPROXY_CONFIG.backup.$(date -u +%Y%m%dT%H%M%SZ)"
+        cp -p "$WARP_WIREPROXY_CONFIG" "$WARP_WIREPROXY_CONFIG.backup.$(date -u +%Y%m%dT%H%M%SZ)" || return 1
     fi
-    mv -f "$wireproxy_tmp" "$WARP_WIREPROXY_CONFIG"
+    mv -f "$wireproxy_tmp" "$WARP_WIREPROXY_CONFIG" || return 1
 
     service_tmp="/etc/systemd/system/$WARP_WIREPROXY_SERVICE.new.$$"
-    cat > "$service_tmp" <<EOF
+    cat > "$service_tmp" <<EOF || return 1
 [Unit]
 Description=Cloudflare WARP WireGuard userspace SOCKS5 proxy for sing-box
 Wants=network-online.target
@@ -7387,8 +7419,8 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 [Install]
 WantedBy=multi-user.target
 EOF
-    chmod 0644 "$service_tmp"
-    mv -f "$service_tmp" "/etc/systemd/system/$WARP_WIREPROXY_SERVICE"
+    chmod 0644 "$service_tmp" || return 1
+    mv -f "$service_tmp" "/etc/systemd/system/$WARP_WIREPROXY_SERVICE" || return 1
     systemctl daemon-reload || { warn 'systemd daemon-reload 失败。'; return 1; }
 
     if warp_official_proxy_ready; then
@@ -7397,37 +7429,35 @@ EOF
         return 0
     fi
 
-    systemctl enable "$WARP_WIREPROXY_SERVICE" || { warn 'WireProxy systemd 服务启用失败。'; return 1; }
-    systemctl restart "$WARP_WIREPROXY_SERVICE" || { warn 'WireProxy systemd 服务启动失败。'; return 1; }
-
-    if ! warp_wireproxy_start_and_verify; then
+    if ! warp_wireproxy_start_and_verify restart; then
         warn 'WireProxy 已安装但未通过健康检查。日志：journalctl -u '$WARP_WIREPROXY_SERVICE' -n 100 --no-pager'
         return 1
     fi
+    systemctl enable "$WARP_WIREPROXY_SERVICE" || { warn 'WireProxy systemd 服务启用失败。'; return 1; }
     if [ -s "$WARP_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null || printf false)" = true ]; then
-        build_config || return 1
+        build_config require-warp || return 1
     fi
     msg 'Linux WARP WireProxy 后端已安装。它使用用户态 WireGuard，不创建 wg0、不修改 VPS 默认路由；sing-box 仍只把配置的 TCP 域名交给本机 SOCKS5。'
 }
 
-warp_install() {
+warp_official_install() {
     need_root
     if [ -f /etc/alpine-release ]; then
         warn '当前 Alpine 不提供本脚本自动安装 Cloudflare WARP 的受支持官方仓库；请使用 Debian/Ubuntu，或自行安装兼容的 warp-cli。'
         return 1
     fi
     [ -f /etc/debian_version ] || { warn 'WARP 自动安装仅支持 Debian/Ubuntu。'; return 1; }
-    command -v curl >/dev/null 2>&1 || { apt-get update && apt-get install -y curl; }
-    command -v gpg >/dev/null 2>&1 || { apt-get update && apt-get install -y gpg; }
-    install -d -m 0755 /usr/share/keyrings
-    install -d -m 0750 "$APP_DIR"
-    [ -e /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg ] || touch "$APP_DIR/managed-warp-key"
-    [ -e /etc/apt/sources.list.d/cloudflare-client.list ] || touch "$APP_DIR/managed-warp-source"
+    command -v curl >/dev/null 2>&1 || { apt-get update && apt-get install -y curl || return 1; }
+    command -v gpg >/dev/null 2>&1 || { apt-get update && apt-get install -y gpg || return 1; }
+    install -d -m 0755 /usr/share/keyrings || return 1
+    install -d -m 0750 "$APP_DIR" || return 1
+    [ -e /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg ] || touch "$APP_DIR/managed-warp-key" || return 1
+    [ -e /etc/apt/sources.list.d/cloudflare-client.list ] || touch "$APP_DIR/managed-warp-source" || return 1
     if ! dpkg-query -W -f='${Status}' cloudflare-warp 2>/dev/null | grep -qx 'install ok installed'; then
-        touch "$APP_DIR/managed-warp-package"
+        touch "$APP_DIR/managed-warp-package" || return 1
     fi
     curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | gpg --dearmor --yes -o /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg || return 1
-    printf '%s\n' "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(. /etc/os-release && printf '%s' "$VERSION_CODENAME") main" > /etc/apt/sources.list.d/cloudflare-client.list
+    printf '%s\n' "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(. /etc/os-release && printf '%s' "$VERSION_CODENAME") main" > /etc/apt/sources.list.d/cloudflare-client.list || return 1
     apt-get update || return 1
     DEBIAN_FRONTEND=noninteractive apt-get install -y cloudflare-warp || return 1
     command -v warp-cli >/dev/null 2>&1 || return 1
@@ -7446,19 +7476,17 @@ warp_install() {
     fi
 
     # Never connect until Local Proxy mode, MASQUE and its port are verified.
-    warp_connect_and_verify || return 1
+    if ! warp_official_proxy_ready; then
+        warp_configure_proxy_mode && warp_official_connect_and_verify || return 1
+    fi
     if [ -s "$WARP_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null)" = true ]; then
-        build_config || return 1
+        build_config require-warp || return 1
     fi
     msg 'WARP 安装和 Local Proxy 连通性检查完成。VPS 默认路由保持直连。'
 }
 
 warp_enable_routing() {
     need_root
-    (command -v warp-cli >/dev/null 2>&1 || warp_wireproxy_configured) || { warn '请先运行
-sb-manager warp install
-或执行
-sb-manager warp wireproxy-install'; return 1; }
     [ -s "$WARP_STATE_FILE" ] || { warn '请先添加一个或多个域名后缀，例如：
 sb-manager domain add example.com google.com'; return 1; }
     jq -e '(.domain_suffixes // []) | type == "array" and length > 0 and all(.[]; type == "string")' "$WARP_STATE_FILE" >/dev/null 2>&1 ||
@@ -7668,7 +7696,7 @@ warp_diagnose() {
     selected_backend=$(warp_active_backend 2>/dev/null || true)
     case "$selected_backend" in
         official)
-            printf '\\n--- 当前活动后端：Cloudflare 官方 WARP ---\\n'
+            printf '\n--- 当前活动后端：Cloudflare 官方 WARP ---\n'
             warp-cli --version 2>&1 || true
             warp-cli status 2>&1 || true
             warp-cli settings 2>&1 || true
@@ -7676,7 +7704,7 @@ warp_diagnose() {
             msg 'SOCKS5 实际出站测试：通过（Cloudflare trace warp=on/plus）。'
             ;;
         wireproxy)
-            printf '\\n--- 当前活动后端：Linux WireProxy / WGCF ---\\n'
+            printf '\n--- 当前活动后端：Linux WireProxy / WGCF ---\n'
             "$WARP_WIREPROXY_BIN" --version 2>&1 || true
             systemctl status "$WARP_WIREPROXY_SERVICE" --no-pager 2>&1 | tail -n 12 || true
             msg "WireProxy systemd 服务 active；SOCKS5 实际出站测试通过：127.0.0.1:$WARP_PROXY_PORT。"
@@ -7689,7 +7717,7 @@ warp_diagnose() {
                 systemctl is-active "$WARP_WIREPROXY_SERVICE" 2>&1 || true
             fi
             if command -v warp-cli >/dev/null 2>&1; then
-                printf '\\n官方 WARP 状态：\\n'
+                printf '\n官方 WARP 状态：\n'
                 warp-cli status 2>&1 || true
                 warp-cli settings 2>&1 || true
             fi
@@ -7918,14 +7946,14 @@ warp_recover() {
 
 warp_command() {
     case "${1:-status}" in
-        install) warp_install ;;
-        wireproxy-install) warp_wireproxy_install ;;
+        install|wireproxy-install) warp_wireproxy_install ;;
+        official-install) warp_official_install ;;
         enable) warp_enable_routing ;;
         disable) warp_disable_routing ;;
         connect)
             warp_connect_and_verify || return 1
             if [ -s "$WARP_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null)" = true ]; then
-                build_config || return 1
+                build_config require-warp || return 1
             fi
             ;;
         recover) warp_recover ;;
@@ -7933,7 +7961,7 @@ warp_command() {
             # Remove sing-box routes before stopping the selected WARP backend.
             warp_disable_routing || return 1
             if warp_wireproxy_configured; then
-                systemctl stop "$WARP_WIREPROXY_SERVICE"
+                systemctl stop "$WARP_WIREPROXY_SERVICE" || return 1
                 if command -v warp-cli >/dev/null 2>&1; then warp-cli disconnect >/dev/null 2>&1 || true; fi
             elif command -v warp-cli >/dev/null 2>&1; then
                 warp-cli disconnect
@@ -7945,7 +7973,43 @@ warp_command() {
         status) warp_status ;;
         diagnose|diag) shift || true; warp_diagnose "$@" ;;
         *) err '用法：
-sb-manager warp {install|wireproxy-install|enable|disable|connect|disconnect|recover|status|diagnose [domain]}' ;;
+sb-manager warp {install|wireproxy-install|official-install|enable|disable|connect|disconnect|recover|status|diagnose [domain]}' ;;
+    esac
+}
+
+warp_menu() {
+    warp_status
+    printf '\n1. 安装 Linux WireProxy 后端（Debian/Ubuntu）\n2. 启用域名分流\n3. 关闭域名分流\n'
+    printf '4. 连接 WARP\n5. 断开 WARP\n6. 恢复直连网络\n7. 诊断\n8. 安装官方 Local Proxy（兼容入口）\n9. 返回\n请选择：'
+    IFS= read -r warp_choice || warp_choice=9
+    case "$warp_choice" in
+        1) warp_command install ;;
+        2) warp_command enable ;;
+        3) warp_command disable ;;
+        4) warp_command connect ;;
+        5) warp_command disconnect ;;
+        6) warp_command recover ;;
+        7) warp_command diagnose ;;
+        8) warp_command official-install ;;
+        9|0) return 0 ;;
+        *) warn '无效选项。' ;;
+    esac
+}
+
+domain_suffix_menu() {
+    printf '\n1. 查看规则\n2. 批量添加\n3. 批量删除\n4. 清空规则\n5. 返回\n请选择：'
+    IFS= read -r domain_choice || domain_choice=5
+    case "$domain_choice" in
+        1) domain_suffix_command list ;;
+        2|3)
+            if [ "$domain_choice" = 2 ]; then domain_action=add; else domain_action=remove; fi
+            printf '输入一个或多个域名后缀（空格/逗号/分号分隔）：'
+            IFS= read -r domain_value || domain_value=
+            domain_suffix_command "$domain_action" "$domain_value"
+            ;;
+        4) domain_suffix_command clear ;;
+        5|0) return 0 ;;
+        *) warn '无效选项。' ;;
     esac
 }
 
@@ -7978,82 +8042,82 @@ menu() {
         printf '\n---------------------------------------\n'
         printf '\n节点与订阅\n'
         printf '1. 查看订阅链接和已安装节点\n'
-        printf '18. 批量添加未安装的协议\n'
-        printf '19. 批量删除已安装的协议\n'
-        printf '27. 重新生成全部已安装协议的节点\n'
-        printf '26. 重新生成订阅地址（立即撤销旧地址）\n'
+        printf '2. 批量添加未安装的协议\n'
+        printf '3. 批量删除已安装的协议\n'
+        printf '4. 重新生成全部已安装协议的节点\n'
+        printf '5. 重新生成订阅地址（立即撤销旧地址）\n'
         printf '\n节点设置\n'
-        printf '20. 按协议修改连接参数和凭据\n'
-        printf '13. 自定义节点前缀\n'
-        printf '2. 修改 TLS 证书域名 / TLS SNI（AnyTLS + 直连 WS + NaiveProxy）\n'
-        printf '3. 修改 Reality SNI（VLESS Reality + AnyTLS Reality；新安装默认 www.bing.com）\n'
-        printf '4. 修改直连 VLESS WS TLS 客户端连接地址（优选 IP/域名）\n'
-        printf '5. 修改 VLESS WS HTTP Host（直连模式；Argo Host 由 Tunnel 主机名决定）\n'
-        printf '6. 修改 Cloudflare DNS 区域 / TLS 证书域名（WS Host 自动跟随）\n'
-        printf '7. 选择单个协议节点并修改端口（其他节点不变）\n'
-        printf '15. 批量修改已安装协议端口（留空随机）\n'
-        printf '17. 修改固定 Argo Tunnel 域名 / 备注 / Token\n'
+        printf '6. 按协议修改连接参数和凭据\n'
+        printf '7. 自定义节点前缀\n'
+        printf '8. 修改 TLS 证书域名 / TLS SNI（AnyTLS + 直连 WS + NaiveProxy）\n'
+        printf '9. 修改 Reality SNI（VLESS Reality + AnyTLS Reality；新安装默认 www.bing.com）\n'
+        printf '10. 修改直连 VLESS WS TLS 客户端连接地址（优选 IP/域名）\n'
+        printf '11. 修改 VLESS WS HTTP Host（直连模式；Argo Host 由 Tunnel 主机名决定）\n'
+        printf '12. 修改 Cloudflare DNS 区域 / TLS 证书域名（WS Host 自动跟随）\n'
+        printf '13. 选择单个协议节点并修改端口（其他节点不变）\n'
+        printf '14. 批量修改已安装协议端口（留空随机）\n'
+        printf '15. 修改固定 Argo Tunnel 域名 / 备注 / Token\n'
         printf '\n服务与诊断\n'
-        printf '8. 重启 sing-box\n'
-        printf '9. 查看服务状态\n'
-        printf '10. 查看最近日志\n'
-        printf '14. 诊断 NaiveProxy（本机监听 / TLS 证书 / HTTP2）\n'
-        printf '16. 查看 Cloudflare Tunnel 状态（Argo 模式）\n'
-        printf '29. 诊断 WS TLS / Argo 的本机及公网握手\n'
-        printf '24. Cloudflare IP / Turnstile / WARP 验证诊断\n'
+        printf '16. 重启 sing-box\n'
+        printf '17. 查看服务状态\n'
+        printf '18. 查看最近日志\n'
+        printf '19. 诊断 NaiveProxy（本机监听 / TLS 证书 / HTTP2）\n'
+        printf '20. 查看 Cloudflare Tunnel 状态（Argo 模式）\n'
+        printf '21. 诊断 WS TLS / Argo 的本机及公网握手\n'
+        printf '22. Cloudflare IP / Turnstile / WARP 验证诊断\n'
         printf '\n网络设置\n'
-        printf '21. Cloudflare WARP 状态 / 安装 / 启用分流\n'
-        printf '22. 自定义域名后缀分流管理\n'
-        printf '12. 查看 TCP BBR 加速状态\n'
-        printf '23. TCP BBR 智能网络调优\n'
+        printf '23. Cloudflare WARP 状态 / 安装 / 启用分流\n'
+        printf '24. 自定义域名后缀分流管理\n'
+        printf '25. 查看 TCP BBR 加速状态\n'
+        printf '26. TCP BBR 智能网络调优\n'
         printf '\n更新与卸载\n'
-        printf '28. 检查管理器更新\n'
-        printf '25. 更新管理器、应用现有配置及刷新订阅程序\n'
-        printf '11. 卸载 sing-box 和本脚本配置\n'
-        printf '0. 退出\n'
+        printf '27. 检查管理器更新\n'
+        printf '28. 更新管理器、应用现有配置及刷新订阅程序\n'
+        printf '29. 卸载 sing-box 和本脚本配置\n'
+        printf '30. 退出\n'
         printf '请选择：'
-        IFS= read -r choice || choice=0
+        IFS= read -r choice || choice=30
         case "$choice" in
             1) show_nodes with-subscriptions ;;
-            2) change_tls_sni ;;
-            3) change_reality_sni ;;
-            4) change_preferred_ip ;;
-            5) change_ws_host ;;
-            6) change_cloudflare_zone ;;
-            7) change_single_port ;;
-            15) change_ports ;;
-            8) argo_installing=1 service_restart && msg '服务已重启。' ;;
-            9) service_status ;;
-            10) show_logs ;;
-            11) if confirm_uninstall; then uninstall_manager; exit 0; fi ;;
-            12) show_bbr_status ;;
-            13) change_node_prefix ;;
-            14) [ "$ENABLE_NAIVE" = 1 ] && diagnose_naive || warn '当前未安装 NaiveProxy。' ;;
-            16) [ "$ENABLE_WS_ARGO" = 1 ] && cloudflared_status || warn '当前未启用 Argo Tunnel。' ;;
-            17) change_argo_binding ;;
-            18|19|27)
+            2|3|4)
                 set +e
                 case "$choice" in
-                    18) add_missing_protocols ;;
-                    19) remove_protocol ;;
-                    27) regenerate_installed_nodes ;;
+                    2) add_missing_protocols ;;
+                    3) remove_protocol ;;
+                    4) regenerate_installed_nodes ;;
                 esac
                 set -e
                 ;;
-            20) edit_selected_protocol ;;
-            21) warp_status; printf 'WARP 操作：1安装 2启用分流 3关闭分流 4连接 5断开 6网络恢复 7诊断 8安装Linux WireProxy后端 0返回：'; IFS= read -r warp_choice || warp_choice=0; case "$warp_choice" in 1) warp_install;; 2) warp_enable_routing;; 3) warp_disable_routing;; 4) warp_command connect;; 5) warp_command disconnect;; 6) warp_recover;; 7) warp_diagnose;; 8) warp_wireproxy_install;; esac ;;
-            22) printf '域名规则：1查看 2批量添加 3批量删除 4清空 0返回：'; IFS= read -r domain_choice || domain_choice=0; case "$domain_choice" in 1) domain_suffix_command list;; 2) printf '输入一个或多个域名后缀（空格/逗号/分号分隔）：'; IFS= read -r domain_value || domain_value=; domain_suffix_command add "$domain_value";; 3) printf '输入要删除的一个或多个后缀（空格/逗号/分号分隔）：'; IFS= read -r domain_value || domain_value=; domain_suffix_command remove "$domain_value";; 4) domain_suffix_command clear;; esac ;;
-            23) tcp_tune_menu ;;
-            24)
+            5) rotate_subscription_address || true ;;
+            6) edit_selected_protocol ;;
+            7) change_node_prefix ;;
+            8) change_tls_sni ;;
+            9) change_reality_sni ;;
+            10) change_preferred_ip ;;
+            11) change_ws_host ;;
+            12) change_cloudflare_zone ;;
+            13) change_single_port ;;
+            14) change_ports ;;
+            15) change_argo_binding ;;
+            16) argo_installing=1 service_restart && msg '服务已重启。' ;;
+            17) service_status ;;
+            18) show_logs ;;
+            19) [ "$ENABLE_NAIVE" = 1 ] && diagnose_naive || warn '当前未安装 NaiveProxy。' ;;
+            20) [ "$ENABLE_WS_ARGO" = 1 ] && cloudflared_status || warn '当前未启用 Argo Tunnel。' ;;
+            21) (ws_diagnose) || true ;;
+            22)
                 printf '输入需要检测的域名（留空仅检测出口与 Turnstile）：'
                 IFS= read -r cf_domain || cf_domain=
                 cf_diagnose "$cf_domain"
                 ;;
-            25) update_and_apply || true ;;
-            26) rotate_subscription_address || true ;;
-            28) manager_update --check || true ;;
-            29) (ws_diagnose) || true ;;
-            0) exit 0 ;;
+            23) (warp_menu) || true ;;
+            24) (domain_suffix_menu) || true ;;
+            25) show_bbr_status ;;
+            26) tcp_tune_menu ;;
+            27) manager_update --check || true ;;
+            28) update_and_apply || true ;;
+            29) if confirm_uninstall; then uninstall_manager; exit 0; fi ;;
+            30|0) exit 0 ;;
             *) warn '无效选项。' ;;
         esac
     done
@@ -8223,7 +8287,7 @@ sb-manager subscription {setup|update|rotate}' ;; esac
         else err '仅支持 Debian 和 Alpine Linux。'; fi
         detect_service_manager || err '订阅需要运行中的 systemd 或 OpenRC。'
         case "$2" in
-            setup) setup_ip_subscriptions || err '订阅未能启用，请检查上方原因及公网 TCP 443 后重试。' ;;
+            setup) setup_ip_subscriptions || err '订阅未能启用，请检查上方原因及公网证书验证端口后重试。' ;;
             update) subscription_update ;;
             rotate) rotate_subscription_address confirmed; return $? ;;
         esac

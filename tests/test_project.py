@@ -28,6 +28,16 @@ for ref in re.findall(r'"([^"]+)"', ids_arr.group(1)):
 
 assert 'v1.5.4' in html
 version = re.search(r'^# PROJECT_VERSION=(\S+)$', shell, re.M).group(1)
+menu = shell.split('\nmenu() {', 1)[1].split('\nmanager_command_path() {', 1)[0]
+visible_numbers = [int(number) for number in re.findall(r"^        printf '(\d+)\. ", menu, re.M)]
+dispatch = menu.split('        case "$choice" in\n', 1)[1]
+choice_numbers = [
+    int(number)
+    for row in re.findall(r'^            ([0-9|]+)\)', dispatch, re.M)
+    for number in row.split('|')
+    if number != '0'
+]
+assert visible_numbers == choice_numbers == list(range(1, 31))
 manifest = json.loads((root / "release.json").read_text(encoding="utf-8"))
 manager_sha = hashlib.sha256((root / "sb-manager-debian-alpine.sh").read_bytes()).hexdigest()
 assert manifest["version"] == version

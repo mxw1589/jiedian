@@ -350,8 +350,8 @@ print("PASS: authenticated HTTPS IP subscriptions, client formats, live state re
 
 manager = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
 assert "1) show_nodes with-subscriptions ;;" in manager
-assert "25) update_and_apply || true ;;" in manager
-assert "26) rotate_subscription_address || true ;;" in manager
+assert "28) update_and_apply || true ;;" in manager
+assert "5) rotate_subscription_address || true ;;" in manager
 assert 'sb-manager subscription {setup|update|rotate}' in manager
 assert "SUBSCRIPTION_DEFAULT_NODE=1" in manager
 assert "SUBSCRIPTION_TOKEN_ROTATION=1" in manager
@@ -390,6 +390,23 @@ write_snell_v6_client_json() { :; }
         assert output.index("HTTPS 订阅链接") < output.index(url) < output.index("sing-box 节点信息")
         assert url not in (work / "nodes.txt").read_text(encoding="utf-8")
     assert "HTTPS 订阅链接" not in show()
+
+    harness.write_bytes((setup + display + """
+warn() { printf '%s\\n' "$*" >&2; }
+setup_ip_subscriptions() { return "${SETUP_FAILURE:-0}"; }
+show_install_results
+""").encode())
+    report = work / "install.results"
+    env = dict(os.environ, SB_INSTALL_RESULTS_FILE=report.name)
+    assert not subprocess.run(["sh", harness.name], cwd=work, env=env, check=True, capture_output=True).stdout
+    completed = report.read_text(encoding="utf-8")
+    assert urls[0] in completed and "sing-box 节点信息" in completed
+    subprocess.run(["sh", harness.name], cwd=work, env=dict(env, SETUP_FAILURE="1"), check=True)
+    failed_report = report.read_text(encoding="utf-8")
+    assert "订阅未能启用" in failed_report and "sing-box 节点信息" in failed_report
+    assert urls[0] not in failed_report
+
+    harness.write_bytes((setup + display + '\nshow_nodes "$@"\n').encode())
     helper.write_bytes(f"#!/bin/sh\nprintf '%s\\n' {urls[0]}\nexit 1\n".encode())
     failed = show("with-subscriptions")
     assert "无法读取订阅链接" in failed and "sing-box 节点信息" in failed and urls[0] not in failed
@@ -486,6 +503,7 @@ export PATH
 debian_install_packages() { apt-get install -y "$@"; }
 install_acme() { :; }
 msg() { :; }
+port_listening() { [ "$1" = "${BUSY_TCP_PORT:-}" ]; }
 run_with_timeout() {
     printf '%s\\n' "$@" >> acme-args
     if [ "$3" = --issue ]; then return 2; fi
@@ -511,5 +529,9 @@ run_with_timeout() {
     assert "systemctl restart sb-manager-subscription" in args[args.index("--reloadcmd") + 1]
     assert "23 4,16 * * * root" in (work / "subscription-cron").read_text(encoding="utf-8")
     assert not list(work.glob("subscription-cron.*"))
+    (work / "acme-args").unlink()
+    subprocess.run(["sh", harness.name, os.name], cwd=work, check=True, env=dict(test_env, BUSY_TCP_PORT="443"))
+    http_args = (work / "acme-args").read_text(encoding="utf-8").splitlines()
+    assert "--standalone" in http_args and "--alpn" not in http_args
 
 print("PASS: short-lived IP certificate reuse and dedicated automatic renewal")

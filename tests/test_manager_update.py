@@ -16,9 +16,9 @@ assert 'if [ "${1:-}" = version ]' in shell
 assert 'sb-manager update --check' in (ROOT/'README.md').read_text(encoding='utf-8')
 assert 'sb-manager subscription update' in (ROOT/'README.md').read_text(encoding='utf-8')
 assert 'sb-manager subscription rotate' in (ROOT/'README.md').read_text(encoding='utf-8')
-assert "25) update_and_apply || true ;;" in shell
-assert "28) manager_update --check || true ;;" in shell
-assert "26) rotate_subscription_address || true ;;" in shell
+assert "28) update_and_apply || true ;;" in shell
+assert "27) manager_update --check || true ;;" in shell
+assert "5) rotate_subscription_address || true ;;" in shell
 assert 'subscription_update() (' in shell and 'rotate_subscription_address() {' in shell
 push_script = (ROOT/'一键push到github.bat').read_text(encoding='utf-8')
 assert 'git merge --no-edit --no-overwrite-ignore FETCH_HEAD' in push_script

@@ -179,6 +179,8 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
         # to observe the foreground wait and the detached worker independently.
         fixture = Path(td) / "install-fixture.sh"
         markers = re.findall(r"^require_marker '([^']+)'$", html, re.M)
+        subscription_link = "https://192.0.2.1:8443/sub/fixture/sing-box.json"
+        node_link = "vless://fixture"
         fixture.write_bytes((
             "#!/bin/sh\n"
             f"# PROJECT_VERSION={version.group(1).decode()}\n"
@@ -188,11 +190,18 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
             + 'mv "$SB_INSTALL_PROGRESS_FILE.tmp" "$SB_INSTALL_PROGRESS_FILE"\n'
             + ': > "$READY"\n'
             + 'while [ ! -f "$GATE" ]; do sleep 0.05; done\n'
+            + 'if [ "$FIXTURE_RESULT" -eq 0 ]; then\n'
+            + f'  printf "%s\\n" {subscription_link} {node_link} > "$SB_INSTALL_RESULTS_FILE"\n'
+            + 'fi\n'
             + 'exit "$FIXTURE_RESULT"\n'
         ).encode())
         fake_id = fakebin / "id"
         fake_id.write_bytes(b"#!/bin/sh\nprintf '0\\n'\n")
         fake_id.chmod(0o755)
+        if os.name == "nt":
+            fake_install = fakebin / "install"
+            fake_install.write_bytes(b'#!/bin/sh\n[ "$1" = -d ] && [ "$2" = -m ] || exit 1\nmkdir -p "$4"\n')
+            fake_install.chmod(0o755)
         env["FIXTURE"] = fixture.name
         fixture_digest = hashlib.sha256(fixture.read_bytes()).hexdigest()
 
@@ -241,12 +250,17 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
                         "installer exit status"
                     )
                     assert progress.read_text(encoding="utf-8").strip().startswith("100%" if result == 0 else "65%")
+                    if result == 0:
+                        report, = (case / "logs").glob("*.results")
+                        assert report.read_text(encoding="utf-8").splitlines() == [subscription_link, node_link]
                     if interrupt is None:
                         launcher.wait(timeout=10)
                         stdout, stderr = (path.read_text(encoding="utf-8") for path in (stdout_path, stderr_path))
                         assert launcher.returncode == result, (stdout, stderr)
                         assert "login shell available" in stdout
                         assert ("100% 安装完成。" in stdout if result == 0 else f"退出码：{result}" in stderr)
+                        assert (subscription_link in stdout) == (result == 0)
+                        assert (node_link in stdout) == (result == 0)
                 finally:
                     gate.touch()
 

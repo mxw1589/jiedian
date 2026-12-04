@@ -28,13 +28,13 @@ assert "wireproxy_official_settings=$(warp-cli settings" in shell
 assert "shared port owner is ambiguous" in shell
 
 connect = shell[shell.index("warp_connect_and_verify() {"):shell.index("\nwarp_status() {")]
-assert connect.index("warp_active_backend") < connect.index("warp_configure_proxy_mode")
+assert connect.index("warp_active_backend") < connect.index("warp_wireproxy_start_and_verify")
 assert "检测到已运行且健康的 Cloudflare 官方 WARP Local Proxy" in connect
 assert "warp_wireproxy_start_and_verify && return 0" in connect
-assert "未知进程占用" in connect
+assert connect.index('port_listening "$WARP_PROXY_PORT"') < connect.index("warp_wireproxy_start_and_verify")
 
-installer = shell[shell.index("warp_wireproxy_install() {"):shell.index("\nwarp_install() {")]
-assert installer.index("warp_official_proxy_ready") < installer.index("systemctl restart")
+installer = shell[shell.index("warp_wireproxy_install() {"):shell.index("\nwarp_official_install() {")]
+assert installer.index("warp_official_proxy_ready") < installer.index("warp_wireproxy_start_and_verify restart")
 assert 'systemctl disable --now "$WARP_WIREPROXY_SERVICE"' in installer
 
 status = shell[shell.index("warp_status() {"):shell.index("\nwarp_wireproxy_configured() {")]
@@ -52,7 +52,7 @@ for token in [
 
 assert 'if [ "${1:-}" = warp ] || [ "${1:-}" = domain ] || [ "${1:-}" = cf ]; then' in shell
 assert "cf) shift; cf_command \"$@\" ;;" in shell
-assert "24. Cloudflare IP / Turnstile / WARP 验证诊断" in shell
+assert "22. Cloudflare IP / Turnstile / WARP 验证诊断" in shell
 assert "24)" in shell
 
 assert "Cloudflare IP / Turnstile / WARP 验证诊断（v1.5.4）" in html
