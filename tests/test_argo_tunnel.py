@@ -32,6 +32,8 @@ let missingTokenRejected = false;
 fields.argoHost = {value: 'tunnel.example.com'};
 try { validate(cfgFromForm()); } catch (error) { missingTokenRejected = error.message.includes('Token'); }
 fields.argoToken = {value: 'eyJ' + 'a'.repeat(37)};
+nodeIpMode = 'ipv6';
+fields.argoServer = {value: '192.0.2.9'};
 const fixed = validate(cfgFromForm());
 process.stdout.write(JSON.stringify({quick, fixed, missingTokenRejected}));`);
 '''
@@ -39,6 +41,7 @@ process.stdout.write(JSON.stringify({quick, fixed, missingTokenRejected}));`);
     assert configs["quick"]["argo_mode"] == "quick"
     assert all(not configs["quick"][key] for key in ("argo_host", "argo_server", "argo_token"))
     assert configs["fixed"]["argo_mode"] == "fixed" and configs["fixed"]["argo_host"] == "tunnel.example.com"
+    assert configs["fixed"]["argo_server"] == "192.0.2.9"
     assert configs["missingTokenRejected"]
 
 
@@ -103,7 +106,7 @@ ARGO_MODE=fixed
 printf '%s\n' synthetic > token
 create_cloudflared_service
 sh -n connector
-grep -q -- 'tunnel --edge-ip-version \"\$edge_ip_version\" --protocol http2 --no-autoupdate --loglevel info run --token-file' connector
+grep -q -- 'tunnel --edge-ip-version \"\$edge_ip_version\" --protocol auto --no-autoupdate --loglevel info run --token-file' connector
 grep -q 'fixed.log' connector
 ! grep -q -- '--url' connector
 STATE_FILE=quick.json

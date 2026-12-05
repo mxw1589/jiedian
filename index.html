@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f3f6fb">
-<meta name="application-version" content="1.5.21">
-<!-- Jiedian Manager release: v1.5.21 -->
-<title>sing-box Linux 安装与管理面板 v1.5.21</title>
+<meta name="application-version" content="1.5.22">
+<!-- Jiedian Manager release: v1.5.22 -->
+<title>sing-box Linux 安装与管理面板 v1.5.22</title>
 <style>
 :root{color-scheme:light;--bg:#f3f6fb;--surface:#fff;--soft:#f8faff;--line:#dce4ef;--line2:#c8d5e5;--text:#17243a;--muted:#64748b;--blue:#2563eb;--green:#15803d;--greenbg:#f0fdf4;--amber:#92400e;--amberbg:#fffbeb;--red:#b91c1c}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:13px/1.55 Inter,"Segoe UI","Microsoft YaHei",system-ui,sans-serif}.version-banner{display:flex;align-items:center;gap:10px;min-height:34px;padding:6px max(14px,calc((100vw - 1160px)/2 + 16px));background:#17243a;color:#eaf1fb;font-size:11px;letter-spacing:.04em}.version-banner strong{display:inline-block;padding:2px 9px;border-radius:999px;background:#dbeafe;color:#1d4ed8;font-size:11px}.version-banner .version-note{color:#c5d2e4;letter-spacing:0}a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}.wrap{max-width:1160px;margin:auto;padding:16px 16px 30px}header{padding:15px 18px;margin-bottom:12px;background:#fff;border:1px solid var(--line);border-radius:14px}h1{font-size:23px;line-height:1.25;margin:0 0 5px}.sub,.small,.hint{color:var(--muted)}.sub{font-size:12px}.legend{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:9px;font-size:11px;color:var(--muted)}.mark{display:inline-block;border-radius:5px;padding:1px 6px;font-size:10px;font-style:normal;font-weight:700;vertical-align:middle;margin-left:4px}.req{color:#b91c1c;background:#fef2f2;border:1px solid #fecaca}.opt{color:#475569;background:#f1f5f9;border:1px solid #e2e8f0}.def{color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe}.layout{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.panel{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:13px;padding:15px}.panelhead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px}.panel h2{font-size:15px;line-height:1.3;margin:0}.panel h3{font-size:12px;margin:10px 0 7px;color:#33445d}.badge{font-size:10px;color:#1d4ed8;background:#eff6ff;border:1px solid #bfdbfe;border-radius:99px;padding:2px 7px;white-space:nowrap;font-weight:650}.protocols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.protocol-row{display:grid;grid-template-columns:minmax(0,1fr) 108px;align-items:center;gap:5px;min-width:0;border:1px solid var(--line);border-radius:9px;background:var(--soft);padding:5px 7px;transition:border-color .15s,background .15s}.protocol-row.active{border-color:#9bbcf7;background:#f2f7ff}.policy-panel{margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fbfdff}.policy-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.policy-btn{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;text-align:left;white-space:normal;background:#fff;border:1px solid var(--line2);color:#33445d;padding:8px 10px}.policy-btn b{font-size:11px;line-height:1.35}.policy-btn small{font-size:10px;line-height:1.4;font-weight:450;color:var(--muted)}.policy-btn.active{background:#eff6ff;border-color:#60a5fa;color:#1d4ed8;box-shadow:0 0 0 2px #3b82f61a}.policy-btn.active small{color:#375985}.ipmode-panel{margin-top:10px}.ipmode-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.ipmode-btn{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;text-align:left;white-space:normal;background:#fff;border:1px solid var(--line2);color:#33445d;padding:8px 9px}.ipmode-btn b{font-size:11px;line-height:1.35}.ipmode-btn small{font-size:10px;line-height:1.4;color:var(--muted);font-weight:450}.ipmode-btn.active{background:#eff6ff;border-color:#60a5fa;color:#1d4ed8;box-shadow:0 0 0 2px #3b82f61a}.ipmode-btn.active small{color:#375985}.protocol-choice{display:flex;align-items:center;gap:7px;min-width:0;cursor:pointer}.protocol-choice input{width:15px;height:15px;flex:0 0 auto;accent-color:var(--blue)}.protocol-copy{display:block;min-width:0}.protocol-copy b{font-size:11px;display:block;line-height:1.35}.protocol-copy small{display:block;font-size:9px;color:var(--muted);line-height:1.3;margin-top:1px}.port-cell{display:flex;align-items:center;justify-content:flex-end;gap:4px;min-width:0}.port-kind{font-size:9px;color:var(--muted);white-space:nowrap}.protocol-port{width:72px;min-width:0;border:1px solid var(--line2);border-radius:6px;padding:5px 5px;background:#fff;color:var(--text);font-family:inherit;font-size:11px;line-height:1.2;text-align:center;outline:none}.protocol-port:focus{border-color:#60a5fa;box-shadow:0 0 0 2px #3b82f61f}.protocol-port:disabled{background:#f1f5f9;color:#a0aec0;cursor:not-allowed}.subpanel{margin-top:11px;padding:10px;border:1px solid var(--line);border-radius:10px;background:#fbfdff}.subhead{font-size:12px;font-weight:750;margin-bottom:7px;color:#263b59}.field{display:grid;grid-template-columns:175px minmax(0,1fr);align-items:center;gap:8px;margin:7px 0}.field label{font-size:11px;font-weight:650;color:#33445d}.field input,.field select{width:100%;min-width:0;background:#fff;border:1px solid var(--line2);border-radius:7px;padding:7px 9px;color:var(--text);font-family:inherit;font-size:12px;line-height:1.3;outline:none}.field input:focus,.field select:focus,.protocol-port:focus{border-color:#60a5fa;box-shadow:0 0 0 2px #3b82f61f}.field input:disabled,.field select:disabled,.protocol-port:disabled{background:#f1f5f9;color:#94a3b8;cursor:not-allowed}.field input::placeholder{color:#94a3b8}.hint{grid-column:2;font-size:10px;line-height:1.35;margin-top:-4px}.divider{height:1px;background:var(--line);margin:10px 0}.portgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.port{border:1px solid var(--line);border-radius:8px;padding:7px;background:var(--soft);min-width:0}.port label{display:block;font-size:10px;font-weight:650;color:#33445d;margin-bottom:4px}.port input{width:100%;border:1px solid var(--line2);border-radius:6px;padding:6px;color:var(--text);font-family:inherit;font-size:12px;min-width:0}.notice{margin-top:9px;padding:8px 10px;border:1px solid #f5d48a;background:var(--amberbg);color:#854d0e;border-radius:8px;font-size:11px;line-height:1.5}.notice.ok{border-color:#bbf7d0;background:var(--greenbg);color:#166534}.notice.error{border-color:#fecaca;background:#fef2f2;color:#991b1b}.hidden{display:none!important}.advanced{margin-top:7px;border-top:1px dashed var(--line2);padding-top:7px}.advanced summary,details summary{cursor:pointer;color:#1d4ed8;font-size:11px;font-weight:650}.actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}button{border:1px solid var(--blue);background:#2563eb;color:white;border-radius:7px;padding:7px 11px;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer}button.secondary{background:#eff6ff;border-color:#bfdbfe;color:#1d4ed8}button.ghost{background:white;border-color:var(--line2);color:#33445d}button:disabled{opacity:.45;cursor:not-allowed}.commands{margin-top:12px}.commandgrid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(260px,.65fr);gap:10px}.commandcard{min-width:0;border:1px solid var(--line);border-radius:10px;padding:10px;background:#fff}.commandhead{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:6px;font-size:12px;font-weight:750}.commandhead span{font-size:10px;font-weight:500;color:var(--muted)}.command{display:block;width:100%;min-height:138px;resize:vertical;background:#f8fafc;color:#17243a;border:1px solid var(--line2);border-radius:7px;padding:9px;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre;overflow:auto}.command.short{min-height:72px}.status{font-size:11px;margin:5px 0;color:var(--muted)}.status.ok{color:var(--green)}.status.error{color:var(--red)}.help{margin-top:10px}.help details{border:1px solid var(--line);border-radius:9px;background:#fff;padding:9px 11px}.help ol{margin:7px 0 0 18px;padding:0}.footer{text-align:center;color:#718096;font-size:10px;padding-top:15px}.footnote{font-size:10px;color:var(--muted);margin-top:7px;line-height:1.45}
@@ -17,7 +17,7 @@
 </style>
 </head>
 <body>
-<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.21</strong><span class="version-note">Argo 隧道 · WARP 域名分流</span></div>
+<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.22</strong><span class="version-note">Argo 隧道 · WARP 域名分流</span></div>
 <div class="wrap">
 <header>
   <h1>⚡ sing-box Linux 安装与管理</h1>
@@ -88,7 +88,7 @@
         <div class="field"><label for="directWsHost">自定义 WS HTTP Host <i class="mark opt">可选</i></label><input id="directWsHost" placeholder="默认使用 TLS 证书域名"></div>
       </details>
     </div>
-    <div class="footnote">直连 WS 会同时生成 TLS 域名和可用源站 IP 节点。若域名已开启 Cloudflare 橙云代理，可用域名节点为 IPv4 / IPv6 客户端提供边缘入口；若 DNS Only，则客户端必须能访问源站对应地址族。Argo 固定隧道的 Public Hostname Service 必须指向 <code>http://127.0.0.1:本机Argo端口</code>，并启用 WebSockets。客户端连接地址可填域名、IPv4 或裸 IPv6。保留模式留空会沿用原值，填 <code>-</code> 可恢复自动选择。Argo 公网端口为 443。</div>
+    <div class="footnote">直连 WS 同时提供 TLS 域名和可用源站 IP。Cloudflare 边缘优选地址可使用客户端能访问的 IPv4 或 IPv6，即使 VPS 是单栈。Argo 固定隧道的 Public Hostname Service 必须指向 <code>http://127.0.0.1:本机Argo端口</code>，并启用 WebSockets。Argo 公网端口为 443。保留模式下留空沿用原值，填 <code>-</code> 恢复自动选择。</div>
   </div>
 </section>
 
@@ -104,10 +104,10 @@
         <b>自动检测</b><small>双栈 VPS 启用 IPv4 + IPv6</small>
       </button>
       <button type="button" id="nodeIpV4" class="ipmode-btn" aria-pressed="false">
-        <b>仅 IPv4</b><small>只输出 IPv4 地址节点</small>
+        <b>仅 IPv4</b><small>源站使用 IPv4</small>
       </button>
       <button type="button" id="nodeIpV6" class="ipmode-btn" aria-pressed="false">
-        <b>仅 IPv6</b><small>只输出 IPv6 地址节点</small>
+        <b>仅 IPv6</b><small>源站使用 IPv6</small>
       </button>
     </div>
     <div id="nodeIpModeHint" class="footnote">自动检测优先启用双栈：必须同时检测到 IPv4 / IPv6 原生出站路由和对应公网入口；只有一个地址族可用时自动降级为单栈。NAT64 仅作为 IPv4 出站诊断，不会冒充 IPv4 入口。</div>
@@ -248,9 +248,9 @@
 </div>
 <script>
 "use strict";
-const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.21";
-const EXPECTED_VERSION="1.5.21";
-const EXPECTED_SHA256="6e0668c9964eea981d2d7b526a249e5e69ac5041d30d44a01a37a0e925e266e2";
+const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.22";
+const EXPECTED_VERSION="1.5.22";
+const EXPECTED_SHA256="747e252aa4842cc8ea19de4eed645d5a50040974ee491d2ee5e2851cb8601d0a";
 const UNINSTALL_COMMAND="sb-manager uninstall";
 const INVALID_PORT_MESSAGE="已启用协议的手动端口必须是 1024–65535 的整数。";
 const $=id=>document.getElementById(id);
@@ -361,19 +361,16 @@ function validate(c){
   const activePorts=Object.entries(c.ports).filter(([k,x])=>p[k]&&x);
   for(const [,x] of activePorts)if(!/^\d+$/.test(x)||+x<1024||+x>65535)throw Error(INVALID_PORT_MESSAGE);
   const portNums=activePorts.map(([,x])=>+x);if(new Set(portNums).size!==portNums.length)throw Error("已启用协议的端口不能重复。");
-  const endpointMatchesMode=(address,mode)=>!address||domainRe.test(address)||(isIPv4(address)?mode!=="ipv6":isIPv6(address)?mode!=="ipv4":true);
   if(p.ws_argo&&!['fixed','quick'].includes(c.argo_mode))throw Error("请选择 Argo 隧道类型。");
   if(p.ws_argo&&c.argo_mode==="fixed"){
     if(!domainRe.test(c.argo_host))throw Error("请填写 Cloudflare Tunnel 公开应用路由绑定的完整域名，例如 tunnel.example.com。");
     if(c.argo_tunnel_name&&!/^[\p{L}\p{N} ._-]{1,64}$/u.test(c.argo_tunnel_name))throw Error("Tunnel 备注名最多 64 个字符，只允许中文、字母、数字、空格、点、下划线和短横线。");
     if(!c.argo_token||!/^eyJ[A-Za-z0-9+/=_-]{37,8191}$/.test(c.argo_token))throw Error("请填写完整的 Cloudflare Tunnel Token（通常以 eyJ 开头）。");
     if(!validOptionalWsAddress(c.argo_server))throw Error("Argo 优选地址格式无效；请填写域名、IPv4 或 IPv6（不要带端口）。");
-    if(!endpointMatchesMode(c.argo_server,c.node_ip_mode))throw Error("Argo 优选 IP 与所选节点 IP 类型不匹配；请更换地址或调整节点 IP 类型。");
   }
   if(p.ws_tls){
     if(c.ws_host&&c.ws_host!=="-"&&!domainRe.test(c.ws_host))throw Error("直连 WS 的 HTTP Host 必须是有效域名，或填 - 恢复默认。");
     if(!validOptionalWsAddress(c.ws_server))throw Error("直连 WS 优选地址格式无效；请填写域名、IPv4 或 IPv6（不要带端口）。");
-    if(!endpointMatchesMode(c.ws_server,c.node_ip_mode))throw Error("直连 WS 优选 IP 与所选节点 IP 类型不匹配；请更换地址或调整节点 IP 类型。");
   }
   if(p.vless_reality||p.anytls_reality){if(!domainRe.test(c.reality_sni))throw Error("Reality SNI 必须是有效域名；留空时默认 www.bing.com。");}
   if(needsOrigin(p)){
@@ -699,8 +696,8 @@ function syncUI(){
   $("nodeIpModeHint").textContent=nodeIpMode==="dual"
     ?"自动检测优先启用双栈：必须同时检测到 IPv4 / IPv6 原生出站路由和对应公网入口；只有一个地址族可用时自动降级为单栈。NAT64 仅作为 IPv4 出站诊断，不会冒充 IPv4 入口。"
     :nodeIpMode==="ipv4"
-      ?"IPv4 模式：只生成 IPv4 字面量节点；域名节点仍使用域名，由客户端 DNS 解析。"
-      :"IPv6 模式：只生成 IPv6 字面量节点；域名节点仍使用域名，由客户端 DNS 解析。";
+      ?"源站直连使用 IPv4。客户端仍可使用域名或手动填写的 WS 优选入口。"
+      :"源站直连使用 IPv6。客户端仍可使用域名或手动填写的 WS 优选入口。";
 
   $("argoHelp").classList.toggle("hidden",!argo);
 }

@@ -1,6 +1,15 @@
-# Jiedian 管理器 1.5.21
+# Jiedian 管理器 1.5.22
 
 新版优先覆盖 PATH 中已有的 sb-manager，Argo 默认使用临时隧道。卸载会清理本管理器的端口记录、安装日志和更新备份。
+
+## 1.5.22 更新内容
+
+- 修复双栈 WS TLS 的端口冲突。sing-box 使用单个 `::` 通配套接字接收 IPv4 和 IPv6，在 `bindv6only=1` 的 VPS 上也无需再绑定同端口的 IPv4 套接字。
+- 直连 WS 与固定 Argo 的优选地址可跨地址族使用，例如给 IPv6-only VPS 配置 Cloudflare IPv4 边缘入口。节点链接和订阅都保留该入口。
+- 菜单重启 sing-box 时复用运行中的 cloudflared，减少临时 Tunnel 域名变更。固定 Tunnel 自动选择 QUIC 或 HTTP/2，并等待本次启动成功注册。
+- `sb-manager ws-check` 分别验证本机 IPv4、IPv6 和公网入口的 WebSocket 响应，显示连接 IP 与握手各阶段耗时。
+
+已有 VPS 执行 `sb-manager update && sb-manager update --apply` 应用新版，再刷新原订阅或重新导入分享链接。
 
 ## 1.5.21 更新内容
 
@@ -178,7 +187,7 @@ sha256sum sb-manager-debian-alpine.sh
 
 自动模式下，入口地址和出站路由分别检测；手动填写的 NAT 公网 IPv4 入口不能替代本机原生 IPv4 出站路由。NAT64 检测只报告 IPv4 出站能力，不会被当作公网 IPv4 入站地址。显式选择单栈但缺少该族入口或出站路由时，安装器会停止并说明缺项。
 
-NaiveProxy 用源站数值型 IP 作为 `server`，证书域名保留在 `tls.server_name`。单栈直连 WS 优先使用相应的源站 IP。双栈直连 WS 同时提供证书域名和可用源站地址。也可手动指定优选地址。Argo 客户端通过 Cloudflare 域名连接，服务端的 WS 仅监听本机回环地址。
+NaiveProxy 用源站数值型 IP 作为 `server`，证书域名保留在 `tls.server_name`。直连 WS 先提供手动指定的优选入口，同时提供证书域名和可用源站地址。优选地址可使用客户端可达的 Cloudflare IPv4 或 IPv6 边缘。Argo 客户端使用 Public Hostname 或手动指定的优选入口，服务端的 WS 仅监听本机回环地址。
 
 节点 IP 类型会写入 `/etc/sing-box/manager.json`，后续管理器重新生成节点信息时继续沿用。旧版 manager.json 未记录该字段时默认双栈。
 

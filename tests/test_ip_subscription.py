@@ -59,7 +59,10 @@ def assert_status(opener, url, status):
 
 
 nodes = SUB["installed_nodes"](dict(STATE, node_ip_mode="ipv6"))
-assert all("192.0.2." not in node["server"] for node in nodes)
+assert all("192.0.2." not in node["server"] for node in nodes if "transport" not in node)
+assert [node["server"] for node in nodes if node["tag"].endswith("ws+tls-argo")] == [
+    STATE["argo_server"], STATE["argo_host"],
+]
 assert any(node["server"] == "edge.example.com" for node in nodes)
 assert next(node for node in nodes if node["type"] == "naive")["server"] == "2001:db8::20"
 default_ws = dict(STATE, ws_server=STATE["tls_domain"])
@@ -68,10 +71,10 @@ assert [node["server"] for node in SUB["installed_nodes"](default_ws) if node["t
 ]
 ipv6_ws = dict(default_ws, node_ip_mode="ipv6", origin_addr="ipv4.example.test", ws_server="192.0.2.30")
 assert [node["server"] for node in SUB["installed_nodes"](ipv6_ws) if node["tag"].endswith("ws+tls")] == [
-    STATE["tls_domain"], STATE["origin_ipv6"],
+    "192.0.2.30", STATE["tls_domain"], STATE["origin_ipv6"],
 ]
 assert [node["server"] for node in SUB["installed_nodes"](dict(ipv6_ws, origin_ipv6="")) if node["tag"].endswith("ws+tls")] == [
-    STATE["tls_domain"],
+    "192.0.2.30", STATE["tls_domain"],
 ]
 legacy = dict(STATE, ws_mode="argo")
 legacy.pop("enabled_ws_argo")

@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.21
+# PROJECT_VERSION=1.5.22
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -55,7 +55,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='0a879aa3574fed4a7b32a060169941fc66e409547e02fbefcbe3c927ca6e9321'
+SUBSCRIPTION_SHA256='87d29902725e0aa4fc19d0fa742f0450567fa55633941853ef9c78659c5edf3e'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_PROXY_PORT=40000
 MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
@@ -2201,6 +2201,12 @@ service_restart() {
     fi
 }
 
+restart_singbox_from_menu() {
+    restart_tunnel=0
+    if [ "$ENABLE_WS_ARGO" = 1 ] && ! cloudflared_service_active; then restart_tunnel=1; fi
+    argo_installing=$restart_tunnel service_restart
+}
+
 service_status() {
     if [ "$SERVICE_KIND" = systemd ]; then systemctl --no-pager --full status sing-box || true
     elif [ "$SERVICE_KIND" = openrc ]; then rc-service sing-box status || true; fi
@@ -3036,7 +3042,7 @@ cd '$CLOUDFLARED_RUNTIME'
 printf '%s\n' "\$\$" > fixed.pid
 : > fixed.log
 exec >> fixed.log 2>&1
-exec '$CLOUDFLARED_BIN' tunnel --edge-ip-version "\$edge_ip_version" --protocol http2 --no-autoupdate --loglevel info run --token-file "\$TOKEN_FILE"
+exec '$CLOUDFLARED_BIN' tunnel --edge-ip-version "\$edge_ip_version" --protocol auto --no-autoupdate --loglevel info run --token-file "\$TOKEN_FILE"
 EOF_RUN
     fi
     chown root:sing-box "$CLOUDFLARED_RUN"
@@ -3113,7 +3119,10 @@ argo_quick_hostname() {
 }
 
 start_cloudflared_service() {
-    [ "$ARGO_MODE" = quick ] || [ -s "$ARGO_TOKEN_FILE" ] || return 1
+    if [ "$ARGO_MODE" != quick ]; then
+        [ -s "$ARGO_TOKEN_FILE" ] || return 1
+        rm -f "$CLOUDFLARED_RUNTIME/fixed.log" || return 1
+    fi
     if [ "$SERVICE_KIND" = systemd ]; then
         systemctl restart "$CLOUDFLARED_SERVICE" || return 1
     elif [ "$SERVICE_KIND" = openrc ]; then
@@ -3136,8 +3145,8 @@ start_cloudflared_service() {
     fi
 
     until grep -Fq 'Registered tunnel connection' "$CLOUDFLARED_RUNTIME/fixed.log" 2>/dev/null; do
-        [ "$tunnel_wait" -lt 60 ] || {
-            warn "固定 Tunnel 60 秒内未确认注册，请检查 $CLOUDFLARED_RUNTIME/fixed.log、Token、Cloudflare Tunnel 状态及 Public Hostname 路由。"
+        [ "$tunnel_wait" -lt 150 ] || {
+            warn "固定 Tunnel 150 秒内未确认注册，请检查 $CLOUDFLARED_RUNTIME/fixed.log、Token 和出站 UDP/TCP 7844。"
             tail -n 40 "$CLOUDFLARED_RUNTIME/fixed.log" 2>/dev/null || true
             return 1
         }
@@ -3147,18 +3156,69 @@ start_cloudflared_service() {
     msg 'Cloudflare 固定 Tunnel 已确认注册。请确认 Public Hostname 的 Service 指向 http://127.0.0.1:本机Argo端口。'
 }
 
-ws_public_upgrade() {
-    ws_check_server=$1 ws_check_port=$2 ws_check_sni=$3 ws_check_host=$4 ws_check_path=$5
-    ws_check_result=$(curl --noproxy '*' --http1.1 -sS -o /dev/null -w '%{http_code}' \
-        --connect-timeout 4 --max-time 6 \
-        --connect-to "$ws_check_sni:$ws_check_port:$(uri_host "$ws_check_server"):$ws_check_port" \
-        -H "Host: $ws_check_host" -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
-        -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Version: 13' \
-        "https://$ws_check_sni:$ws_check_port$ws_check_path" 2>&1) || true
-    case "$ws_check_result" in
-        *101) msg "公网 WS 握手：$(uri_host "$ws_check_server"):$ws_check_port → HTTP 101" ;;
-        *) warn "从 VPS 访问 $(uri_host "$ws_check_server"):$ws_check_port 未完成公网 WS 握手（${ws_check_result:-无响应}）。检查 TLS 证书、端口、DNS、优选地址或 Cloudflare 路由。" ;;
+cloudflared_service_active() {
+    case "$SERVICE_KIND" in
+        systemd) systemctl is-active --quiet "$CLOUDFLARED_SERVICE" ;;
+        openrc) rc-service "$CLOUDFLARED_SERVICE" status >/dev/null 2>&1 ;;
+        *) return 1 ;;
     esac
+}
+
+ws_probe_upgrade() {
+    ws_probe_label=$1 ws_probe_url=$2 ws_probe_host=$3
+    shift 3
+    # A valid upgrade can hold the connection open until curl's deadline.
+    # Validate the response headers independently of that timeout.
+    ws_probe_response=$(curl --noproxy '*' --http1.1 --path-as-is --globoff -sS -D - -o /dev/null \
+        --connect-timeout 4 --max-time 6 \
+        -w '\nWS-Timing %{remote_ip}，连接 %{time_connect}s，TLS %{time_appconnect}s，首字节 %{time_starttransfer}s\n' \
+        -H "Host: $ws_probe_host" -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+        -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Version: 13' \
+        "$@" -- "$ws_probe_url" 2>&1) || true
+    if ws_probe_summary=$(printf '%s\n' "$ws_probe_response" | awk '
+        { sub(/\r$/, ""); header = tolower($0) }
+        /^HTTP\/1\.[01] [0-9][0-9][0-9]([[:space:]]|$)/ {
+            status = $2; upgrade = connection = accept = 0
+        }
+        header ~ /^upgrade:[[:space:]]*websocket[[:space:]]*$/ { upgrade = 1 }
+        header ~ /^connection:[[:space:]]*(.*[,[:space:]])?upgrade([,[:space:]]|$)/ { connection = 1 }
+        header ~ /^sec-websocket-accept:/ {
+            key = $0; sub(/^[^:]+:[[:space:]]*/, "", key); sub(/[[:space:]]*$/, "", key)
+            accept = (key == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+        }
+        /^WS-Timing / { timing = substr($0, 11) }
+        /^curl: / { error = $0 }
+        END {
+            if (status == 101 && upgrade && connection && accept) {
+                print "HTTP 101" (timing ? "，" timing : "")
+                exit 0
+            }
+            if (status == 101) print "HTTP 101，WebSocket 响应头校验失败"
+            else if (status) print "HTTP " status
+            else print (error ? error : "无 HTTP 响应")
+            exit 1
+        }
+    '); then
+        msg "$ws_probe_label：$ws_probe_summary"
+    else
+        warn "$ws_probe_label：$ws_probe_summary"
+        return 1
+    fi
+}
+
+ws_public_upgrade() {
+    ws_check_endpoint="$(uri_host "$1"):$2"
+    ws_check_family=''
+    case "$1" in
+        *:*) ws_check_family=6 ;;
+        *) if valid_ipv4_address "$1"; then ws_check_family=4; fi ;;
+    esac
+    if [ -n "$ws_check_family" ] && [ -z "$(native_route_source "$ws_check_family")" ]; then
+        msg "公网 WS 握手（$ws_check_endpoint）：VPS 无原生 IPv$ws_check_family 路由，请从客户端网络测试。"
+        return 0
+    fi
+    ws_probe_upgrade "公网 WS 握手（从 VPS 到 $ws_check_endpoint）" "https://$3:$2$5" "$4" \
+        --connect-to "$3:$2:$ws_check_endpoint" || true
 }
 
 ws_diagnose() {
@@ -3190,12 +3250,14 @@ ws_diagnose() {
             warn 'TLS 证书检查失败：请检查证书 SAN、有效期、私钥匹配和 sing-box 用户读取权限。'
         fi
         if tcp_listener_present "$WS_PORT"; then msg "sing-box TCP/$WS_PORT 监听：通过"; else warn "sing-box 未监听 TCP/$WS_PORT。"; fi
-        case "${NODE_IP_MODE:-dual}" in ipv4) ws_probe_target='127.0.0.1' ;; *) ws_probe_target='[::1]' ;; esac
-        ws_probe_response=$(printf 'GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n' "$WS_PATH" "$WS_HOST" | timeout 8 openssl s_client -quiet -connect "$ws_probe_target:$WS_PORT" -servername "$TLS_DOMAIN" -alpn http/1.1 2>/dev/null | sed -n '1p' || true)
-        case "$ws_probe_response" in
-            'HTTP/1.1 101'*|'HTTP/1.0 101'*) msg "本机 TLS + WebSocket Upgrade：通过（$ws_probe_response）" ;;
-            *) warn "本机 TLS + WebSocket Upgrade 未返回 101（${ws_probe_response:-无响应}）；检查证书、path、监听和服务日志。" ;;
-        esac
+        if node_mode_allows_ipv4; then
+            ws_probe_upgrade '本机 IPv4 TLS + WebSocket' "https://$TLS_DOMAIN:$WS_PORT$WS_PATH" "$WS_HOST" \
+                --cacert "$CERT_FILE" --connect-to "$TLS_DOMAIN:$WS_PORT:127.0.0.1:$WS_PORT" || true
+        fi
+        if node_mode_allows_ipv6 && ipv6_kernel_enabled; then
+            ws_probe_upgrade '本机 IPv6 TLS + WebSocket' "https://$TLS_DOMAIN:$WS_PORT$WS_PATH" "$WS_HOST" \
+                --cacert "$CERT_FILE" --connect-to "$TLS_DOMAIN:$WS_PORT:[::1]:$WS_PORT" || true
+        fi
         ws_domain_answers=$(getent ahosts "$TLS_DOMAIN" 2>/dev/null | awk '!seen[$1]++ {printf "%s ",$1}' || true)
         msg "TLS 域名 DNS 结果：${ws_domain_answers:-无法解析}"
         ws_direct_node_addresses | while IFS= read -r ws_check_address; do
@@ -3209,19 +3271,7 @@ ws_diagnose() {
         msg '---------- VLESS WS TLS Argo ----------'
         msg "模式：$ARGO_MODE；本机入口：127.0.0.1:$ARGO_PORT；WS Path：$ARGO_PATH"
         if tcp_listener_present "$ARGO_PORT"; then msg "sing-box 本机 TCP/$ARGO_PORT 监听：通过"; else warn "sing-box 未监听本机 TCP/$ARGO_PORT。"; fi
-        argo_local_response=$(curl --noproxy '*' --http1.1 -sS -D - -o /dev/null --connect-timeout 3 --max-time 8 \
-            -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
-            -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' -H 'Sec-WebSocket-Version: 13' \
-            "http://127.0.0.1:$ARGO_PORT$ARGO_PATH" 2>/dev/null | sed -n '1p' || true)
-        case "$argo_local_response" in
-            'HTTP/1.1 101'*|'HTTP/1.0 101'*) msg "Argo 本机 WebSocket Upgrade：通过（$argo_local_response）" ;;
-            *) warn "Argo 本机 WebSocket Upgrade 未返回 101（${argo_local_response:-无响应}）；先修复 sing-box 本机入口。" ;;
-        esac
-        if [ "$SERVICE_KIND" = systemd ]; then
-            systemctl is-active --quiet "$CLOUDFLARED_SERVICE" && msg 'cloudflared 服务：active' || warn 'cloudflared 服务不是 active。'
-        else
-            rc-service "$CLOUDFLARED_SERVICE" status >/dev/null 2>&1 && msg 'cloudflared 服务：active' || warn 'cloudflared 服务不是 active。'
-        fi
+        cloudflared_service_active && msg 'cloudflared 服务：active' || warn 'cloudflared 服务不是 active。'
         if [ "$ARGO_MODE" = quick ]; then
             argo_diag_host=$(argo_quick_hostname 2>/dev/null || true)
             msg "Quick Tunnel 域名：${argo_diag_host:-尚未注册}"
@@ -3231,6 +3281,7 @@ ws_diagnose() {
             msg "固定 Tunnel 域名：$ARGO_HOST；客户端连接地址：${ARGO_SERVER:-$ARGO_HOST}"
             argo_diag_log="$CLOUDFLARED_RUNTIME/fixed.log"
         fi
+        ws_probe_upgrade 'Argo 本机 WebSocket' "http://127.0.0.1:$ARGO_PORT$ARGO_PATH" "${argo_diag_host:-127.0.0.1}" || true
         if grep -Fq 'Registered tunnel connection' "$argo_diag_log" 2>/dev/null; then
             msg 'Cloudflare Edge Connector 注册：通过'
         else
@@ -3238,7 +3289,7 @@ ws_diagnose() {
         fi
         if [ -n "$argo_diag_host" ]; then
             ws_public_upgrade "$argo_diag_host" 443 "$argo_diag_host" "$argo_diag_host" "$ARGO_PATH"
-            if [ "$ARGO_MODE" = fixed ] && [ "$ARGO_SERVER" != "$argo_diag_host" ] && node_address_allowed "$ARGO_SERVER"; then
+            if [ "$ARGO_MODE" = fixed ] && [ -n "$ARGO_SERVER" ] && [ "$ARGO_SERVER" != "$argo_diag_host" ]; then
                 ws_public_upgrade "$ARGO_SERVER" 443 "$argo_diag_host" "$argo_diag_host" "$ARGO_PATH"
             fi
         fi
@@ -3380,6 +3431,7 @@ load_state() {
     WS_SERVER=$(jq -r '.ws_server // ""' "$STATE_FILE")
     TLS_DOMAIN=$(jq -r '.tls_domain // ""' "$STATE_FILE")
     WS_HOST=$(jq -r '.ws_host // ""' "$STATE_FILE")
+    WS_HOST=${WS_HOST:-$TLS_DOMAIN}
     REALITY_SNI=$(jq -r '.reality_sni // "www.bing.com"' "$STATE_FILE")
     ENABLE_ANYTLS=$(jq -r 'if has("enabled_anytls") then (if .enabled_anytls then "1" else "0" end) else "1" end' "$STATE_FILE")
     ENABLE_WS_TLS=$(jq -r 'if has("enabled_ws_tls") then (if .enabled_ws_tls then "1" else "0" end) else "1" end' "$STATE_FILE")
@@ -3474,7 +3526,6 @@ build_config() {
         }
     fi
     tmp=$(umask 077; mktemp "$CONFIG_FILE.tmp.XXXXXX") || { warn '无法创建安全的配置临时文件。'; return 1; }
-    dual_v6only=0
     case "$NODE_IP_MODE" in
         ipv4) listen_addr="0.0.0.0"; direct_strategy=ipv4_only; rejected_cidr="::/0" ;;
         ipv6)
@@ -3485,9 +3536,9 @@ build_config() {
             ;;
         *)
             if ipv6_kernel_enabled; then
+                # sing-box enables IPv4-mapped addresses on the wildcard TCP
+                # socket even when Linux bindv6only defaults to 1.
                 listen_addr="::"
-                bind_v6only_value=$(cat /proc/sys/net/ipv6/bindv6only 2>/dev/null || printf 0)
-                [ "$bind_v6only_value" = 1 ] && dual_v6only=1
             else
                 listen_addr="0.0.0.0"
             fi
@@ -3553,27 +3604,6 @@ build_config() {
         warn '无法生成 sing-box 配置；原配置未更改。'
         return 1
     }
-    # Linux may set net.ipv6.bindv6only=1, in which case a single :: socket
-    # cannot accept IPv4-mapped connections. Duplicate each public inbound on
-    # 0.0.0.0 and :: using the same port; loopback Argo stays unchanged.
-    if [ "$dual_v6only" = 1 ]; then
-        if ! jq '
-          .inbounds = [
-            .inbounds[] as $inbound
-            | if $inbound.listen == "::" then
-                ($inbound | .tag = (.tag + "-ipv4") | .listen = "0.0.0.0"),
-                ($inbound | .tag = (.tag + "-ipv6"))
-              else $inbound end
-          ]
-        ' "$tmp" > "$tmp.dual"; then
-            rm -f "$tmp" "$tmp.dual"
-            warn '无法生成 dual-stack IPv4 / IPv6 独立监听配置。'
-            return 1
-        fi
-        mv -f "$tmp.dual" "$tmp" || { rm -f "$tmp" "$tmp.dual"; return 1; }
-        msg '检测到 net.ipv6.bindv6only=1：已为公网协议分别生成 IPv4 与 IPv6 监听，Argo 回环监听保持不变。'
-    fi
-
     # Optional Cloudflare WARP local-proxy routing.
     # Keep the VPS default route untouched: only TCP connections matching
     # explicitly configured domains may use the local SOCKS5 proxy.
@@ -3976,16 +4006,14 @@ node_address_allowed() {
 }
 
 ws_direct_node_addresses() {
-    # Always emit a domain endpoint as well as native origin IPs. When the
-    # domain is orange-cloud proxied, Cloudflare supplies IPv4/IPv6 edge access
-    # even if the origin VPS itself is IPv6-only. DNS-only domains still obey
-    # their published A/AAAA records. Avoid duplicate links.
+    # Preferred endpoints and names can reach a CDN over either client address
+    # family. Apply the VPS IP mode only to the native origin addresses.
     ws_seen='|'
-    ws_origin4=''
-    if node_mode_allows_ipv4; then ws_origin4=$ORIGIN_ADDR; fi
-    for ws_candidate in "$WS_SERVER" "$TLS_DOMAIN" "$ws_origin4" "$ORIGIN_IPV6"; do
+    set --
+    if node_mode_allows_ipv4 && node_address_allowed "$ORIGIN_ADDR"; then set -- "$@" "$ORIGIN_ADDR"; fi
+    if node_mode_allows_ipv6 && node_address_allowed "$ORIGIN_IPV6"; then set -- "$@" "$ORIGIN_IPV6"; fi
+    for ws_candidate in "$WS_SERVER" "$TLS_DOMAIN" "$@"; do
         [ -n "$ws_candidate" ] || continue
-        node_address_allowed "$ws_candidate" || continue
         case "$ws_seen" in *"|$ws_candidate|"*) continue ;; esac
         printf '%s\n' "$ws_candidate"
         ws_seen="${ws_seen}${ws_candidate}|"
@@ -4240,11 +4268,9 @@ sb-manager subscription setup\n'
 
 show_nodes() {
     argo_node_host=${ARGO_HOST:-}
-    argo_node_server=${ARGO_SERVER:-}
+    argo_node_server=${ARGO_SERVER:-$argo_node_host}
     if [ "$ENABLE_WS_ARGO" = 1 ] && [ "${ARGO_MODE:-fixed}" = quick ]; then
         argo_node_host=$(argo_quick_hostname) || argo_node_host=""
-        argo_node_server=$argo_node_host
-    elif [ "$ENABLE_WS_ARGO" = 1 ] && ! node_address_allowed "$argo_node_server"; then
         argo_node_server=$argo_node_host
     fi
     NAIVE_CLIENT_READY=0
@@ -4299,7 +4325,7 @@ show_nodes() {
             if [ -z "$argo_node_host" ]; then
                 printf 'Argo 临时隧道尚无可用域名。注册完成后执行
 sb-manager nodes\n\n'
-            elif node_address_allowed "$argo_node_server"; then
+            else
                 argo_path_enc=$(jq -nr --arg path "$ARGO_PATH" '$path | @uri')
                 argo_previous_endpoint=''
                 for argo_endpoint in "$argo_node_server" "$argo_node_host"; do
@@ -5443,7 +5469,7 @@ manager_state_is_valid() {
       type == "object" and
       ((enabled("enabled_anytls") | not) or (nonempty(.anytls_password) and (.anytls_port | type == "number"))) and
       ((enabled("enabled_ws_tls") | not) or (nonempty(.ws_uuid) and (.ws_port | type == "number") and nonempty(.ws_path) and
-        (if .ws_mode == "argo" then nonempty(.argo_host) else nonempty(.tls_domain) and nonempty(.ws_host) end))) and
+        (if .ws_mode == "argo" then nonempty(.argo_host) else nonempty(.tls_domain) and ((.ws_host // "") | type == "string") end))) and
       ((.enabled_ss2022 != true) or (nonempty(.ss2022_password) and (.ss2022_port | type == "number"))) and
       ((.enabled_snell_v6 != true) or (nonempty(.snell_v6_psk) and (.snell_v6_psk | utf8bytelength >= 12 and utf8bytelength <= 255) and
         (.snell_v6_port | type == "number" and floor == . and . >= 1 and . <= 65535) and
@@ -8023,7 +8049,7 @@ menu() {
         derive_runtime_needs
         printf '\n========== sing-box 节点管理 =========='
         printf '\n源站 IPv4/域名：%s | 源站 IPv6：%s' "${ORIGIN_ADDR:-未设置}" "${ORIGIN_IPV6:-未设置}"
-        printf '\nWS 单一连接地址：%s' "${WS_SERVER:-未设置}"
+        printf '\n直连 WS 优选入口：%s' "${WS_SERVER:-未设置}"
         printf '\nTLS 证书域名 / TLS SNI（证书协议）：%s' "${TLS_DOMAIN:-未配置}"
         printf '\n直连 WS HTTP Host：%s' "${WS_HOST:-未设置}"
         if [ "$ENABLE_WS_ARGO" = 1 ]; then
@@ -8099,7 +8125,7 @@ menu() {
             13) change_single_port ;;
             14) change_ports ;;
             15) change_argo_binding ;;
-            16) argo_installing=1 service_restart && msg '服务已重启。' ;;
+            16) restart_singbox_from_menu && msg '服务已重启。' ;;
             17) service_status ;;
             18) show_logs ;;
             19) [ "$ENABLE_NAIVE" = 1 ] && diagnose_naive || warn '当前未安装 NaiveProxy。' ;;

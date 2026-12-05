@@ -48,10 +48,20 @@ NODE_IP_MODE=ipv4
 WS_SERVER=ws.example.test TLS_DOMAIN=ws.example.test ORIGIN_ADDR=198.51.100.10 ORIGIN_IPV6=2001:db8::10
 check 'ws.example.test
 198.51.100.10'
+NODE_IP_MODE=ipv6
+WS_SERVER=198.51.100.20
+check '198.51.100.20
+ws.example.test
+2001:db8::10'
+NODE_IP_MODE=ipv4
+WS_SERVER=2001:db8::20
+check '2001:db8::20
+ws.example.test
+198.51.100.10'
 """
     harness.write_text("#!/bin/sh\n" + helpers + "\n" + body, encoding="utf-8")
     subprocess.run(["sh", str(harness)], check=True)
-print("PASS: WS links include preferred endpoint, TLS domain and allowed origin IPs without duplicates")
+print("PASS: multi-family preferred WS entry with separate native address filtering and no duplicate links")
 
 
 # Exercise the real build_config function with a synthetic sing-box checker.
@@ -102,7 +112,8 @@ cat() {
         for mode, bindv6only, expected_ws in (
             ("ipv6", "0", [("vless-ws-tls-in", "::", 2053)]),
             ("dual", "0", [("vless-ws-tls-in", "::", 2053)]),
-            ("dual", "1", [("vless-ws-tls-in-ipv4", "0.0.0.0", 2053), ("vless-ws-tls-in-ipv6", "::", 2053)]),
+            ("dual", "1", [("vless-ws-tls-in", "::", 2053)]),
+            ("ipv4", "0", [("vless-ws-tls-in", "0.0.0.0", 2053)]),
         ):
             subprocess.run(["sh", str(harness), mode], cwd=work, env=dict(os.environ, TEST_BINDV6ONLY=bindv6only), check=True)
             cfg = json.loads((work / "config.json").read_text())
@@ -116,11 +127,10 @@ cat() {
             if mode == "ipv6":
                 assert cfg["route"]["default_domain_resolver"]["strategy"] == "ipv6_only"
                 assert cfg["route"]["rules"] == [{"ip_cidr": ["0.0.0.0/0"], "action": "reject"}]
-        print("PASS: sing-box config creates IPv6 wildcard WS listener, preserves Argo loopback, and splits dual listeners when bindv6only=1")
+        print("PASS: WS TLS dual-stack uses one listener even with bindv6only=1, while Argo stays on loopback")
 
 
-# Verify both quick and fixed service wrappers explicitly select IPv6 Edge on
-# IPv6-only servers and use TCP/HTTP2 rather than relying on QUIC/UDP egress.
+# Quick keeps HTTP/2 and fixed can fall back from QUIC to HTTP/2.
 create = extract("create_cloudflared_service", "argo_quick_process_matches_port")
 create = create.replace('"/etc/systemd/system/$CLOUDFLARED_SERVICE.service"', '"./cloudflared.service"')
 create = create.replace('"/etc/init.d/$CLOUDFLARED_SERVICE"', '"./cloudflared-openrc"')
@@ -164,11 +174,65 @@ CF_ARGS_FILE="$PWD/fixed.args" ./connector
     harness.write_text("#!/bin/sh\nset -eu\n" + create + "\n" + body, encoding="utf-8")
     env = dict(os.environ, PATH=f"{bin_dir}:{os.environ.get('PATH','')}")
     subprocess.run(["sh", str(harness)], cwd=work, env=env, check=True)
-    for name in ("quick.args", "fixed.args"):
+    for name, protocol in (("quick.args", "http2"), ("fixed.args", "auto")):
         args = (work / name).read_text()
         assert "--edge-ip-version 6" in args, args
-        assert "--protocol http2" in args, args
-    print("PASS: Quick and fixed Cloudflare Tunnel wrappers use IPv6 Edge and TCP/HTTP2 on IPv6-only VPS")
+        assert f"--protocol {protocol}" in args, args
+    print("PASS: IPv6-only cloudflared Edge selection, Quick HTTP/2, and fixed QUIC/HTTP2 fallback")
+
+
+startup = extract("start_cloudflared_service", "cloudflared_service_active")
+probe = extract("ws_probe_upgrade", "ws_public_upgrade")
+restart = extract("restart_singbox_from_menu", "service_status")
+with tempfile.TemporaryDirectory(prefix="jiedian-ws-probe-") as td:
+    script = Path(td) / "test.sh"
+    script.write_bytes((startup + "\n" + probe + "\n" + restart + r'''
+set -eu
+msg() { printf '%s\n' "$*"; }
+warn() { printf '%s\n' "$*" >&2; }
+curl() {
+    case "$probe_result" in
+        wrong-status) printf 'HTTP/1.1 404 Not Found\r\n\r\n'; return 0 ;;
+        curl-error) printf 'curl: (7) failed at port 101\n' >&2; return 7 ;;
+    esac
+    printf 'HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 101 Switching Protocols\r\n'
+    printf 'uPgRaDe: websocket\r\nConnection: upgrade\r\n'
+    if [ "$probe_result" = complete ]; then
+        printf 'sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n'
+    fi
+    printf '\r\ncurl: (28) WebSocket remains open\nWS-Timing ::1 connect=0.01s\n'
+    return 28
+}
+probe_result=complete
+summary=$(ws_probe_upgrade 'local WS' 'https://ws.example.test/ws' 'ws.example.test')
+case "$summary" in *'HTTP 101'*'::1 connect=0.01s') ;; *) exit 1 ;; esac
+for probe_result in bad-accept wrong-status curl-error; do
+    if ws_probe_upgrade 'local WS' 'https://ws.example.test/ws' 'ws.example.test'; then exit 1; fi
+done
+
+cloudflared_service_active() { [ "$tunnel_active" = yes ]; }
+service_restart() { printf '%s\n' "${argo_installing:?}"; }
+ENABLE_WS_ARGO=0 tunnel_active=no
+[ "$(restart_singbox_from_menu)" = 0 ]
+ENABLE_WS_ARGO=1 tunnel_active=yes
+[ "$(restart_singbox_from_menu)" = 0 ]
+tunnel_active=no
+[ "$(restart_singbox_from_menu)" = 1 ]
+
+ARGO_MODE=fixed SERVICE_KIND=systemd CLOUDFLARED_RUNTIME=.
+ARGO_TOKEN_FILE=./token CLOUDFLARED_SERVICE=cloudflared
+printf 'test token\n' > token
+printf 'Registered tunnel connection (old)\n' > fixed.log
+systemctl() { [ "$1 $2" = "restart cloudflared" ] && [ ! -e fixed.log ]; }
+sleep() {
+    [ "$tunnel_wait" = 0 ] || exit 2
+    printf 'Registered tunnel connection (new)\n' > fixed.log
+}
+start_cloudflared_service
+[ "$tunnel_wait" = 1 ]
+''').encode())
+    subprocess.run(["sh", script.name], cwd=td, check=True, capture_output=True)
+print("PASS: valid WebSocket response headers, stale Argo registration rejection, and stable restart behavior")
 
 assert "WEB_WS_TLS_ARGO_CONNECTIVITY=1" in SOURCE
 assert "sb-manager ws-check" in SOURCE
