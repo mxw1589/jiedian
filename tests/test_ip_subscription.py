@@ -369,7 +369,7 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
 print("PASS: authenticated HTTPS IP subscriptions, client formats, live state refresh, service install and rollback")
 
 manager = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
-assert "1) show_nodes with-subscriptions ;;" in manager
+assert "1) show_nodes with-subscriptions with-copy ;;" in manager
 assert "28) update_and_apply || true ;;" in manager
 assert "5) rotate_subscription_address || true ;;" in manager
 assert 'sb-manager subscription {setup|update|rotate}' in manager
@@ -377,7 +377,7 @@ assert "SUBSCRIPTION_DEFAULT_NODE=1" in manager
 assert "SUBSCRIPTION_TOKEN_ROTATION=1" in manager
 assert "SUBSCRIPTION_FORMAT_UPDATER=1" in manager
 assert "ensure_subscription_rotation_support" in manager
-assert 'load_state; show_nodes with-subscriptions; return $?' in manager
+assert 'load_state; show_nodes with-subscriptions with-copy; return $?' in manager
 display = manager[manager.index("show_subscription_links() {"):manager.index("\noverlay_install() {")]
 with TemporaryDirectory(prefix="jiedian-node-subscriptions-") as work:
     work = Path(work)
@@ -410,6 +410,16 @@ write_snell_v6_client_json() { :; }
         assert output.index("HTTPS 订阅链接") < output.index(url) < output.index("sing-box 节点信息")
         assert url not in (work / "nodes.txt").read_text(encoding="utf-8")
     assert "HTTPS 订阅链接" not in show()
+    clipboard = SUB["sing_box_json"](SUB["installed_nodes"](STATE))
+    (work / "clipboard.json").write_bytes(clipboard)
+    harness.write_bytes((setup + display + '\ncopy_nodes() { cat clipboard.json; }\nshow_nodes "$@"\n').encode())
+    combined = show("with-subscriptions", "with-copy")
+    marker = "批量导入 Karing / sing-box"
+    assert combined.index(urls[0]) < combined.index("sing-box 节点信息") < combined.index(marker)
+    copied = combined[combined.index(marker):].split("\n", 1)[1]
+    assert copied.encode("utf-8") == clipboard
+    assert any(node["type"] == "naive" for node in json.loads(copied)["outbounds"])
+
 
     harness.write_bytes((setup + display + """
 warn() { printf '%s\\n' "$*" >&2; }

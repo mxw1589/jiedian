@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.29
+# PROJECT_VERSION=1.5.30
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -4299,6 +4299,15 @@ sb-manager subscription setup\n'
     fi
 }
 
+copy_nodes() {
+    copy_helper=$SUBSCRIPTION_BIN
+    if [ ! -s "$copy_helper" ]; then
+        copy_helper="$(dirname "$0")/scripts/sb-subscription.py"
+    fi
+    [ -s "$copy_helper" ] || err '找不到节点导出程序，请先运行 sb-manager subscription setup。'
+    python3 "$copy_helper" export --state "$STATE_FILE"
+}
+
 show_nodes() {
     argo_node_host=${ARGO_HOST:-}
     argo_node_server=${ARGO_SERVER:-$argo_node_host}
@@ -4422,7 +4431,7 @@ sb-manager nodes\n\n'
                 if [ -f "$APP_DIR/naive-client-ipv6.json" ]; then
                     printf 'IPv6 源站：[%s]\nIPv6 客户端 JSON：%s/naive-client-ipv6.json（TCP）、%s/naive-client-ipv6-uot.json（TCP + UDP-over-TCP v2）\n' "$ORIGIN_IPV6" "$APP_DIR" "$APP_DIR"
                 fi
-                printf '说明：连接使用源站 IP，TLS SNI / 证书验证使用域名；Karing 可通过“添加配置链接”导入上方 naive.json 订阅，或导入本地 TCP JSON；批量复制到 Karing：执行 sb-manager nodes copy，并完整复制输出的 JSON。\n\n'
+                printf '说明：连接使用源站 IP，TLS SNI / 证书验证使用域名；Karing 可通过“添加配置链接”导入上方 naive.json 订阅，或导入本地 TCP JSON；批量复制到 Karing 请使用节点页面末尾的完整 JSON，也可运行 sb-manager nodes copy。\n\n'
             else
                 printf '[NaiveProxy] 未生成客户端配置：请设置实际源站 IPv4 / IPv6；不会回退到 TLS 域名或 Cloudflare 边缘 IP。\n\n'
             fi
@@ -4454,6 +4463,14 @@ sb-manager nodes\n\n'
     cat "$APP_DIR/nodes.txt"
     printf '节点文件：%s/nodes.txt\n' "$APP_DIR"
     printf '===========================================\n'
+    if [ "${2:-}" = with-copy ]; then
+        if copy_config=$(copy_nodes); then
+            printf '\n批量导入 Karing / sing-box：复制下方从 { 到 } 的完整 JSON，配置含节点凭据。\n'
+            printf '%s\n' "$copy_config"
+        else
+            warn '批量配置导出失败。请检查上方错误；订阅链接和节点信息仍可查看。'
+        fi
+    fi
 }
 
 check_protocol_listener() {
@@ -8214,7 +8231,7 @@ menu() {
         printf '请选择：'
         IFS= read -r choice || choice=30
         case "$choice" in
-            1) show_nodes with-subscriptions ;;
+            1) show_nodes with-subscriptions with-copy ;;
             2|3|4)
                 set +e
                 case "$choice" in
@@ -8405,15 +8422,10 @@ sb-manager install-web-config /path/to/config.json'
     fi
     if [ "${1:-}" = nodes ]; then
         case "${2:-}" in
-            '') [ "$#" -eq 1 ] || err '用法：sb-manager nodes'; load_state; show_nodes with-subscriptions; return $? ;;
+            '') [ "$#" -eq 1 ] || err '用法：sb-manager nodes'; load_state; show_nodes with-subscriptions with-copy; return $? ;;
             copy)
                 [ "$#" -eq 2 ] || err '用法：sb-manager nodes copy'
-                copy_helper=$SUBSCRIPTION_BIN
-                if [ ! -s "$copy_helper" ]; then
-                    copy_helper="$(dirname "$0")/scripts/sb-subscription.py"
-                fi
-                [ -s "$copy_helper" ] || err '找不到节点导出程序，请先运行 sb-manager subscription setup。'
-                python3 "$copy_helper" export --state "$STATE_FILE"
+                copy_nodes
                 return $?
                 ;;
             add|create|wizard) shift 2; set -- add-nodes "$@" ;;
