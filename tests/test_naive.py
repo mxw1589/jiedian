@@ -25,9 +25,9 @@ assert '"insecure"' not in SOURCE[SOURCE.index('write_naive_client_profile() {')
 assert 'NAIVE_CLIENT_SERVER=$(naive_client_server_address)' in SOURCE
 assert "NaiveProxy 客户端 server 使用源站 IP" in SOURCE
 assert "node_tag_single naiveproxy \"$NAIVE_CLIENT_SERVER\"" in SOURCE
-assert "请导入 JSON，不要使用域名 naive+https 分享链接" in SOURCE
+assert "证书域名必须通过 DNS 直达 VPS" in SOURCE
 assert "不会解析 TLS 域名" in SOURCE
-assert "naive+https://" not in SOURCE
+assert r'naive+https://\($user | @uri):\($pass | @uri)@\($host):\($port)/#\($tag | @uri)' in SOURCE
 assert "naive_resolve_host_ip" not in SOURCE
 
 

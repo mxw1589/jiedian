@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.26
+# PROJECT_VERSION=1.5.27
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -4417,12 +4417,15 @@ sb-manager nodes\n\n'
                 tag=$(node_tag_single naiveproxy "$NAIVE_CLIENT_SERVER")
                 printf '[%s] NaiveProxy | server：%s | server_port：%s | tls.server_name：%s\n' \
                     "$tag" "$NAIVE_CLIENT_SERVER" "$NAIVE_PORT" "$TLS_DOMAIN"
+                jq -nr --arg user "$NAIVE_USERNAME" --arg pass "$NAIVE_PASSWORD" \
+                    --arg host "$TLS_DOMAIN" --arg port "$NAIVE_PORT" --arg tag "$tag" \
+                    '"naive+https://\($user | @uri):\($pass | @uri)@\($host):\($port)/#\($tag | @uri)"'
                 printf 'sing-box 客户端 JSON：%s/naive-client.json（TCP）\n' "$APP_DIR"
                 printf 'sing-box 客户端 JSON：%s/naive-client-uot.json（TCP + UDP-over-TCP v2）\n' "$APP_DIR"
                 if [ -f "$APP_DIR/naive-client-ipv6.json" ]; then
                     printf 'IPv6 源站：[%s]\nIPv6 客户端 JSON：%s/naive-client-ipv6.json（TCP）、%s/naive-client-ipv6-uot.json（TCP + UDP-over-TCP v2）\n' "$ORIGIN_IPV6" "$APP_DIR" "$APP_DIR"
                 fi
-                printf '说明：连接使用源站 IP，TLS SNI / 证书验证使用域名；Karing 可通过“添加配置链接”导入上方 naive.json 订阅，或导入本地 TCP JSON；请导入 JSON，不要使用域名 naive+https 分享链接。\n\n'
+                printf '说明：连接使用源站 IP，TLS SNI / 证书验证使用域名；Karing 可通过“添加配置链接”导入上方 naive.json 订阅，或导入本地 TCP JSON；复制 naive+https 链接时，证书域名必须通过 DNS 直达 VPS。使用 Cloudflare 橙云时请导入 JSON。\n\n'
             else
                 printf '[NaiveProxy] 未生成客户端配置：请设置实际源站 IPv4 / IPv6；不会回退到 TLS 域名或 Cloudflare 边缘 IP。\n\n'
             fi
@@ -7204,7 +7207,7 @@ diagnose_naive() {
     rm -f "$probe_log"
     msg 'NaiveProxy 本机检查通过：TLS 证书验证成功，ALPN 协商为 HTTP/2（h2）。'
     msg '外网还需确认：DNS A/AAAA 直达源站、TCP 端口放行，并从另一条网络实际连接测试。'
-    msg '当前版本不生成 naive+https 域名分享链接；请导入 IP 连接版 naive-client.json，server 使用源站 IP，tls.server_name 保留证书域名。'
+    msg '证书域名通过 DNS 直达 VPS 时，可以使用节点列表中的分享链接；否则导入 IP 连接版 naive-client.json。'
 }
 
 

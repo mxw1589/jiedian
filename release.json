@@ -1,5 +1,5 @@
 {
-  "version": "1.5.26",
+  "version": "1.5.27",
   "manager_url": "https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh",
-  "sha256": "ba9b5251c2cad63641186f86d8c1a7db6b7a74e51202a987d580314d8ad825b4"
+  "sha256": "fa24f37e93c6ad96edff86ef66deeb0d4705a87a139437ec9b82e6142420ac4b"
 }
