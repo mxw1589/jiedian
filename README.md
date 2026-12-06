@@ -1,4 +1,8 @@
-# Jiedian 管理器 1.5.25
+# Jiedian 管理器 1.5.26
+
+## 1.5.26 更新内容
+
+- 直连 WS 和固定 Argo 的节点链接与订阅统一使用已配置的优选入口。
 
 ## 1.5.25 更新内容
 
@@ -34,14 +38,14 @@
 - 主菜单 18 和 19 支持按编号批量添加或删除协议。输入多个编号时可用空格、逗号或分号分隔。命令行也可运行 `sb-manager nodes add 2 6` 或 `sb-manager nodes remove 2 6`。
 - 主菜单 27 或 `sb-manager nodes regenerate` 为全部已部署协议轮换凭据及 WS 路径。操作完成后刷新原订阅，或重新导入分享链接。
 - 主菜单 28 检查更新，25 安装并应用更新。旧版 VPS 可执行 `sb-manager update && sb-manager update --apply`。更新沿用当前协议、端口、凭据及订阅地址。
-- 每条 HTTPS 订阅地址单独占一行。直连 WS 订阅提供优选地址、TLS 域名和可用源站入口。固定 Argo 同时提供优选入口和 Public Hostname。两类 WS 使用 HTTP/1.1 完成 WebSocket 握手。
+- 每条 HTTPS 订阅地址单独占一行。直连 WS 和固定 Argo 订阅使用配置的优选入口。两类 WS 使用 HTTP/1.1 完成 WebSocket 握手。
 - 网页把直连 WS 与固定 Argo 的优选地址分开填写。只有主动勾选共用并填入一个地址才会共用。菜单 29 或 `sb-manager ws-check` 可检查本机和公网 WS 握手。
 
 ## 1.5.19 更新内容
 
 - 修复 VLESS WS TLS 在 IPv6-only VPS 上绑定单一源地址的问题：改为 IPv6 通配监听，避免地址变更或源地址选择不一致导致监听失败。
 - 双栈 VPS 检测 `net.ipv6.bindv6only`。若为 1，为公网协议生成 IPv4 / IPv6 独立监听，避免 IPv4 客户端无法连接 IPv6-only socket。
-- 直连 WS 节点同时输出 TLS 域名和可用源站 IP。TLS 域名开启 Cloudflare 橙云代理时，可作为 IPv4 / IPv6 边缘入口；DNS Only 仍受 A / AAAA 记录和客户端网络限制。
+- 直连 WS 未填优选地址时使用 TLS 域名。TLS 域名开启 Cloudflare 橙云代理时，可作为 IPv4 / IPv6 边缘入口；DNS Only 仍受 A / AAAA 记录和客户端网络限制。
 - Cloudflare Quick / 固定 Tunnel 根据 VPS 原生出站路由选择 Edge IP 版本；IPv6-only 强制使用 IPv6 Edge，并默认使用 TCP/HTTP2，减少 UDP/QUIC 7844 被拦截导致 Argo 无法注册的问题。
 - 固定 Argo Tunnel 单独写入运行日志；启动时等待 Cloudflare Connector 注册确认，失败时输出日志尾部而不是只报告服务启动。
 - 新增 `sb-manager ws-check` 只读诊断：检查 sing-box 配置、WS TLS 证书、TCP 监听、本机 WebSocket Upgrade、Argo 本机入口、cloudflared 注册、IPv4 / IPv6 / NAT64 出站。
@@ -241,7 +245,7 @@ sha256sum sb-manager-debian-alpine.sh
 
 自动模式下，入口地址和出站路由分别检测；手动填写的 NAT 公网 IPv4 入口不能替代本机原生 IPv4 出站路由。NAT64 检测只报告 IPv4 出站能力，不会被当作公网 IPv4 入站地址。显式选择单栈但缺少该族入口或出站路由时，安装器会停止并说明缺项。
 
-NaiveProxy 用源站数值型 IP 作为 `server`，证书域名保留在 `tls.server_name`。直连 WS 先提供手动指定的优选入口，同时提供证书域名和可用源站地址。优选地址可使用客户端可达的 Cloudflare IPv4 或 IPv6 边缘。Argo 客户端使用 Public Hostname 或手动指定的优选入口，服务端的 WS 仅监听本机回环地址。
+NaiveProxy 用源站数值型 IP 作为 `server`，证书域名保留在 `tls.server_name`。直连 WS 每个节点使用手动指定的优选入口，留空时使用证书域名。优选地址可使用客户端可达的 Cloudflare IPv4 或 IPv6 边缘。Argo 客户端使用 Public Hostname 或手动指定的优选入口，服务端的 WS 仅监听本机回环地址。
 
 节点 IP 类型会写入 `/etc/sing-box/manager.json`，后续管理器重新生成节点信息时继续沿用。旧版 manager.json 未记录该字段时默认双栈。
 

@@ -154,20 +154,17 @@ def installed_nodes(state):
     legacy_argo = "enabled_ws_argo" not in state and state.get("ws_mode") == "argo"
     if legacy_argo and state.get("enabled_ws_tls", True):
         host = state.get("argo_host")
-        for endpoint in dict.fromkeys((preferred, host)):
-            add_ws("vless+ws+tls-argo", endpoint, 443, state.get("ws_uuid"), state.get("ws_path"), host, host)
+        add_ws("vless+ws+tls-argo", preferred or host, 443, state.get("ws_uuid"), state.get("ws_path"), host, host)
     elif state.get("enabled_ws_tls", True):
-        for host in dict.fromkeys((preferred, tls_domain, *origins)):
-            add_ws("vless+ws+tls", host, state.get("ws_port"),
-                   state.get("ws_uuid"), state.get("ws_path"), tls_domain, state.get("ws_host") or tls_domain)
+        add_ws("vless+ws+tls", preferred or tls_domain, state.get("ws_port"),
+               state.get("ws_uuid"), state.get("ws_path"), tls_domain, state.get("ws_host") or tls_domain)
     if state.get("enabled_ws_argo"):
         if state.get("argo_mode") == "quick":
             host = server = quick_hostname(state.get("argo_port"))
         else:
             host = state.get("argo_host")
             server = state.get("argo_server")
-        for endpoint in dict.fromkeys((server, host)):
-            add_ws("vless+ws+tls-argo", endpoint, 443, state.get("argo_uuid"), state.get("argo_path"), host, host)
+        add_ws("vless+ws+tls-argo", server or host, 443, state.get("argo_uuid"), state.get("argo_path"), host, host)
     return nodes
 
 

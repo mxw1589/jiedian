@@ -61,25 +61,30 @@ def assert_status(opener, url, status):
 nodes = SUB["installed_nodes"](dict(STATE, node_ip_mode="ipv6"))
 assert all("192.0.2." not in node["server"] for node in nodes if "transport" not in node)
 assert [node["server"] for node in nodes if node["tag"].endswith("ws+tls-argo")] == [
-    STATE["argo_server"], STATE["argo_host"],
+    STATE["argo_server"],
 ]
-assert any(node["server"] == "edge.example.com" for node in nodes)
+direct_ws = [node for node in nodes if node["tag"].endswith("ws+tls")]
+assert [node["server"] for node in direct_ws] == [STATE["ws_server"]]
+assert direct_ws[0]["tls"]["server_name"] == STATE["tls_domain"]
+assert direct_ws[0]["transport"]["headers"]["Host"] == STATE["ws_host"]
+argo_ws = next(node for node in nodes if node["tag"].endswith("ws+tls-argo"))
+assert argo_ws["tls"]["server_name"] == argo_ws["transport"]["headers"]["Host"] == STATE["argo_host"]
 assert next(node for node in nodes if node["type"] == "naive")["server"] == "2001:db8::20"
 default_ws = dict(STATE, ws_server=STATE["tls_domain"])
 assert [node["server"] for node in SUB["installed_nodes"](default_ws) if node["tag"].endswith("ws+tls")] == [
-    STATE["tls_domain"], STATE["origin_addr"], STATE["origin_ipv6"],
+    STATE["tls_domain"],
 ]
 ipv6_ws = dict(default_ws, node_ip_mode="ipv6", origin_addr="ipv4.example.test", ws_server="192.0.2.30")
 assert [node["server"] for node in SUB["installed_nodes"](ipv6_ws) if node["tag"].endswith("ws+tls")] == [
-    "192.0.2.30", STATE["tls_domain"], STATE["origin_ipv6"],
+    "192.0.2.30",
 ]
 assert [node["server"] for node in SUB["installed_nodes"](dict(ipv6_ws, origin_ipv6="")) if node["tag"].endswith("ws+tls")] == [
-    "192.0.2.30", STATE["tls_domain"],
+    "192.0.2.30",
 ]
 legacy = dict(STATE, ws_mode="argo")
 legacy.pop("enabled_ws_argo")
 legacy_nodes = SUB["installed_nodes"](legacy)
-assert [node["server"] for node in legacy_nodes if "transport" in node] == ["edge.example.com", "argo.example.com"]
+assert [node["server"] for node in legacy_nodes if "transport" in node] == ["edge.example.com"]
 assert not any("-argo" in node["tag"] for node in SUB["installed_nodes"](dict(STATE, argo_mode="quick", argo_port=None)))
 
 with TemporaryDirectory(prefix="jiedian-subscription-") as work:
@@ -143,7 +148,8 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 config = json.loads(data)
                 selectable = config["outbounds"][0]["outbounds"]
                 assert config["outbounds"][0]["default"] == selectable[0]
-                assert len(set(selectable)) == 18
+                assert len(set(selectable)) == len(selectable)
+                assert {node["server"] for node in config["outbounds"] if "transport" in node} == {STATE["ws_server"], STATE["argo_server"]}
                 assert selectable == [node["tag"] for node in config["outbounds"][1:-1]]
                 assert not any(node["type"] == "urltest" for node in config["outbounds"])
                 assert "gstatic.com/generate_204" not in json.dumps(config)
@@ -178,7 +184,7 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 assert records[-1]["proxies"] == [proxy["name"] for proxy in records[:-1]]
             with opener.open(f"{origin}/v2rayn.txt?refresh=1", timeout=5) as response:
                 links = [urlsplit(link) for link in base64.b64decode(response.read()).decode("utf-8").splitlines()]
-                assert len(links) == 14
+                assert {link.hostname for link in links if parse_qs(link.query).get("type") == ["ws"]} == {STATE["ws_server"], STATE["argo_server"]}
                 ipv6_ss = next(link for link in links if link.scheme == "ss" and link.hostname == "2001:db8::20")
                 assert unquote(ipv6_ss.password) == "abc+/=="
                 argo = next(link for link in links if link.hostname == "192.0.2.30")

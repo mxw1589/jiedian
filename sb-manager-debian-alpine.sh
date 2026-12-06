@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.25
+# PROJECT_VERSION=1.5.26
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -55,7 +55,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='8b2507c384298ef558d427e078b6eaf714ea50b224f21d436d11c3724542f245'
+SUBSCRIPTION_SHA256='21ed09843f65fbb83dfa97fbba05f6ea015973f09db7f9a7e9527dbde9075379'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_PROXY_PORT=40000
 MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
@@ -4050,19 +4050,8 @@ node_address_allowed() {
 }
 
 ws_direct_node_addresses() {
-    # Preferred endpoints and names can reach a CDN over either client address
-    # family. Apply the VPS IP mode only to the native origin addresses.
-    ws_seen='|'
-    set --
-    if node_mode_allows_ipv4 && node_address_allowed "$ORIGIN_ADDR"; then set -- "$@" "$ORIGIN_ADDR"; fi
-    if node_mode_allows_ipv6 && node_address_allowed "$ORIGIN_IPV6"; then set -- "$@" "$ORIGIN_IPV6"; fi
-    for ws_candidate in "$WS_SERVER" "$TLS_DOMAIN" "$@"; do
-        [ -n "$ws_candidate" ] || continue
-        case "$ws_seen" in *"|$ws_candidate|"*) continue ;; esac
-        printf '%s\n' "$ws_candidate"
-        ws_seen="${ws_seen}${ws_candidate}|"
-    done
-    return 0
+    ws_endpoint=${WS_SERVER:-${TLS_DOMAIN:-}}
+    [ -z "$ws_endpoint" ] || printf '%s\n' "$ws_endpoint"
 }
 
 first_public_subscription_ip() {
@@ -4371,15 +4360,10 @@ show_nodes() {
 sb-manager nodes\n\n'
             else
                 argo_path_enc=$(jq -nr --arg path "$ARGO_PATH" '$path | @uri')
-                argo_previous_endpoint=''
-                for argo_endpoint in "$argo_node_server" "$argo_node_host"; do
-                    [ "$argo_endpoint" != "$argo_previous_endpoint" ] || continue
-                    argo_previous_endpoint=$argo_endpoint
-                    argo_server_uri=$(uri_host "$argo_endpoint")
-                    tag=$(node_tag_single vless+ws+tls-argo "$argo_endpoint"); tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
-                    ARGO_LINK="vless://${ARGO_UUID}@${argo_server_uri}:443?encryption=none&security=tls&sni=${argo_node_host}&alpn=http%2F1.1&type=ws&host=${argo_node_host}&path=${argo_path_enc}#${tag_uri}"
-                    printf '[%s] VLESS + WebSocket + TLS（Argo） | 客户端端口：443 | 本机端口：%s\n%s\n\n' "$tag" "$ARGO_PORT" "$ARGO_LINK"
-                done
+                argo_server_uri=$(uri_host "$argo_node_server")
+                tag=$(node_tag_single vless+ws+tls-argo "$argo_node_server"); tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
+                ARGO_LINK="vless://${ARGO_UUID}@${argo_server_uri}:443?encryption=none&security=tls&sni=${argo_node_host}&alpn=http%2F1.1&type=ws&host=${argo_node_host}&path=${argo_path_enc}#${tag_uri}"
+                printf '[%s] VLESS + WebSocket + TLS（Argo） | 客户端端口：443 | 本机端口：%s\n%s\n\n' "$tag" "$ARGO_PORT" "$ARGO_LINK"
             fi
         fi
 

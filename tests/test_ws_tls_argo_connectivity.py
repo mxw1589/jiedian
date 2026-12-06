@@ -19,12 +19,8 @@ def extract(name, next_name=None):
     return SOURCE[start:end]
 
 
-# A pure IPv6 origin must still publish the TLS domain as an optional edge
-# endpoint, so a Cloudflare-proxied hostname can accept IPv4-only clients.
-helpers = "\n".join(extract(name) for name in (
-    "valid_ipv4_address", "node_mode_allows_ipv4", "node_mode_allows_ipv6",
-    "node_address_allowed", "ws_direct_node_addresses",
-))
+# The configured edge can use either address family independently of the VPS.
+helpers = extract("ws_direct_node_addresses")
 with tempfile.TemporaryDirectory(prefix="jiedian-ws-addresses-") as td:
     harness = Path(td) / "addresses.sh"
     body = """#!/bin/sh
@@ -36,28 +32,21 @@ check() {
 }
 NODE_IP_MODE=ipv6
 WS_SERVER=ws.example.test TLS_DOMAIN=ws.example.test ORIGIN_ADDR= ORIGIN_IPV6=2a01:4f9::10
-check 'ws.example.test
-2a01:4f9::10'
+check 'ws.example.test'
 NODE_IP_MODE=dual
 WS_SERVER=edge.example.test TLS_DOMAIN=ws.example.test ORIGIN_ADDR=198.51.100.10 ORIGIN_IPV6=2001:db8::10
-check 'edge.example.test
-ws.example.test
-198.51.100.10
-2001:db8::10'
+check 'edge.example.test'
 NODE_IP_MODE=ipv4
 WS_SERVER=ws.example.test TLS_DOMAIN=ws.example.test ORIGIN_ADDR=198.51.100.10 ORIGIN_IPV6=2001:db8::10
-check 'ws.example.test
-198.51.100.10'
+check 'ws.example.test'
 NODE_IP_MODE=ipv6
 WS_SERVER=198.51.100.20
-check '198.51.100.20
-ws.example.test
-2001:db8::10'
+check '198.51.100.20'
 NODE_IP_MODE=ipv4
 WS_SERVER=2001:db8::20
-check '2001:db8::20
-ws.example.test
-198.51.100.10'
+check '2001:db8::20'
+WS_SERVER=
+check 'ws.example.test'
 """
     harness.write_text("#!/bin/sh\n" + helpers + "\n" + body, encoding="utf-8")
     subprocess.run(["sh", str(harness)], check=True)

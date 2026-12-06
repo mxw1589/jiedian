@@ -8,7 +8,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
 
-assert '# PROJECT_VERSION=1.5.23' in SOURCE
+assert '# PROJECT_VERSION=1.5.24' in SOURCE
 assert 'add|create|wizard) shift 2; set -- add-nodes "$@"' in SOURCE
 assert 'refresh) [ "$#" -eq 2 ] || err' in SOURCE
 assert 'check) [ "$#" -eq 2 ] || err' in SOURCE
