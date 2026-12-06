@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.24
+# PROJECT_VERSION=1.5.25
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -55,7 +55,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='87d29902725e0aa4fc19d0fa742f0450567fa55633941853ef9c78659c5edf3e'
+SUBSCRIPTION_SHA256='8b2507c384298ef558d427e078b6eaf714ea50b224f21d436d11c3724542f245'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_PROXY_PORT=40000
 MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
@@ -4438,7 +4438,7 @@ sb-manager nodes\n\n'
                 if [ -f "$APP_DIR/naive-client-ipv6.json" ]; then
                     printf 'IPv6 源站：[%s]\nIPv6 客户端 JSON：%s/naive-client-ipv6.json（TCP）、%s/naive-client-ipv6-uot.json（TCP + UDP-over-TCP v2）\n' "$ORIGIN_IPV6" "$APP_DIR" "$APP_DIR"
                 fi
-                printf '说明：连接使用源站 IP，TLS SNI / 证书验证使用域名；请导入 JSON，不要使用域名 naive+https 分享链接。\n\n'
+                printf '说明：连接使用源站 IP，TLS SNI / 证书验证使用域名；Karing 可通过“添加配置链接”导入上方 naive.json 订阅，或导入本地 TCP JSON；请导入 JSON，不要使用域名 naive+https 分享链接。\n\n'
             else
                 printf '[NaiveProxy] 未生成客户端配置：请设置实际源站 IPv4 / IPv6；不会回退到 TLS 域名或 Cloudflare 边缘 IP。\n\n'
             fi

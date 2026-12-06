@@ -1,4 +1,8 @@
-# Jiedian 管理器 1.5.24
+# Jiedian 管理器 1.5.25
+
+## 1.5.25 更新内容
+
+- 为 Karing 增加仅包含 NaiveProxy 的 `naive.json` 私有订阅。安装或升级后执行 `sb-manager nodes` 获取链接，也可以导入 VPS 上的 `naive-client.json`。Naive 节点继续使用数值型源站 IP 和独立的证书 SNI。
 
 新版优先覆盖 PATH 中已有的 sb-manager，Argo 默认使用临时隧道。卸载会清理本管理器的端口记录、安装日志和更新备份。
 

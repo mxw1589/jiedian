@@ -273,9 +273,14 @@ def sing_box_json(nodes):
     return (json.dumps(config, ensure_ascii=False, indent=2) + "\n").encode("utf-8") if config else None
 
 
+def naive_json(nodes):
+    return sing_box_json([node for node in nodes if node["type"] == "naive"])
+
+
 FORMATS = {
     "v2rayn.txt": ("v2rayN", "text/plain; charset=utf-8", v2rayn_subscription),
     "sing-box.json": ("sing-box", "application/json", sing_box_json),
+    "naive.json": ("Karing / sing-box（仅 NaiveProxy）", "application/json", naive_json),
     "clash.yaml": ("Clash/Mihomo（兼容旧内核）", "application/yaml; charset=utf-8", clash_yaml),
     "mihomo.yaml": ("Mihomo 1.19.34+（含 Snell v6）", "application/yaml; charset=utf-8", mihomo_yaml),
 }

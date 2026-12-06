@@ -152,6 +152,13 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 assert next(n for n in config["outbounds"] if n["type"] == "naive")["tls"]["server_name"] == "tls.example.com"
                 snell = [n for n in config["outbounds"] if n["type"] == "snell"]
                 assert len(snell) == 2 and all(n["version"] == 6 and n["mode"] == "unshaped" for n in snell)
+            with opener.open(f"{origin}/naive.json", timeout=5) as response:
+                naive_config = json.load(response)
+            naive_nodes = [node for node in naive_config["outbounds"] if node["type"] == "naive"]
+            assert {node["server"] for node in naive_nodes} == {STATE["origin_addr"], STATE["origin_ipv6"]}
+            assert all(node["tls"]["server_name"] == "tls.example.com" for node in naive_nodes)
+            assert {node["type"] for node in naive_config["outbounds"]} == {"selector", "naive", "direct"}
+            assert naive_config["outbounds"][0]["outbounds"] == [node["tag"] for node in naive_nodes]
             with opener.open(f"{origin}/clash.yaml", timeout=5) as response:
                 yaml = response.read().decode("utf-8")
                 records = [json.loads(line[4:]) for line in yaml.splitlines() if line.startswith("  - {")]
