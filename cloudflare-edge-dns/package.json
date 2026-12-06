@@ -1,0 +1,8 @@
+{
+  "name": "cloudflare-edge-dns",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

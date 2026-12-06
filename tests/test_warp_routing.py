@@ -52,7 +52,7 @@ assert "warp_wireproxy_start_and_verify && return 0" in connect
 assert "warp_disable_routing" in connect
 assert "sb-manager warp recover" in shell
 
-backend_functions = shell[shell.index("warp_settings_is_proxy() {"):shell.index("warp_wireproxy_install() {")]
+backend_functions = shell[shell.index("warp_settings_is_proxy() {"):shell.index("warp_wireproxy_install() {")].replace("warp-cli", "warp_cli")
 fixture = r"""
 set -eu
 WARP_PROXY_PORT=40000
@@ -68,7 +68,7 @@ ss() {
     [ -n "$owner" ] || return 0
     printf 'LISTEN 0 1024 127.0.0.1:40000 0.0.0.0:* users:(("%s",pid=999,fd=4))\n' "$owner"
 }
-warp-cli() {
+warp_cli() {
     case "$1" in
         settings) printf '%s\n' "$settings" ;;
         connect) printf '%s\n' CONNECTED ;;

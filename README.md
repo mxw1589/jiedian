@@ -1,9 +1,12 @@
-# Jiedian 管理器 1.5.22
+# Jiedian 管理器 1.5.23
 
 新版优先覆盖 PATH 中已有的 sb-manager，Argo 默认使用临时隧道。卸载会清理本管理器的端口记录、安装日志和更新备份。
 
-## 1.5.22 更新内容
+## 1.5.23 更新内容
 
+- 新增 `sb-manager nodes wizard` / `sb-manager nodes add` 交互式节点向导别名，仍只添加未安装协议并保留现有凭据。
+- 新增 `sb-manager nodes refresh`：检查 Argo 本机 WS 监听，确保临时 Tunnel 服务已启用；已有域名有效时复用，否则启动并等待 Cloudflare 注册，再重新输出节点与订阅地址。
+- 新增 `sb-manager nodes check`：只读检查 sing-box 配置、服务状态、每个已安装协议的 TCP 监听，以及 Shadowsocks 2022 的 TCP/UDP 监听和 Argo 注册状态。
 - 修复双栈 WS TLS 的端口冲突。sing-box 使用单个 `::` 通配套接字接收 IPv4 和 IPv6，在 `bindv6only=1` 的 VPS 上也无需再绑定同端口的 IPv4 套接字。
 - 直连 WS 与固定 Argo 的优选地址可跨地址族使用，例如给 IPv6-only VPS 配置 Cloudflare IPv4 边缘入口。节点链接和订阅都保留该入口。
 - 菜单重启 sing-box 时复用运行中的 cloudflared，减少临时 Tunnel 域名变更。固定 Tunnel 自动选择 QUIC 或 HTTP/2，并等待本次启动成功注册。
@@ -88,9 +91,51 @@
 
 - 主菜单 `1` 和 `sb-manager nodes` 先显示 HTTPS 订阅链接，再显示各协议节点。已有 VPS 可在新版发布到 GitHub 后运行 `sb-manager update` 升级。
 
+## 命令行节点生成与恢复
+
+已有 VPS 完成首次安装后，可直接在 root SSH 终端使用：
+
+```sh
+# 交互式节点向导：选择尚未安装的协议，并按提示填写必要参数
+sb-manager nodes wizard
+# 等价命令
+sb-manager nodes add
+
+# 也可指定要添加的协议编号（仍会询问必要参数）
+sb-manager nodes add 2 6
+
+# 检查所有已安装协议的本机配置、服务和监听
+sb-manager nodes check
+
+# VPS 重启后，等待/恢复临时 Argo Tunnel 并重新输出节点和订阅地址
+sb-manager nodes refresh
+```
+
+协议编号：1 AnyTLS、2 VLESS WS TLS 直连、3 VLESS Reality、4 NaiveProxy、5 AnyTLS + Reality、6 VLESS WS Argo、7 Shadowsocks 2022、8 Snell v6。已安装协议不会出现在“可添加”列表中；新增流程会保留旧节点的端口、UUID、密码、PSK、证书和 WS 路径。
+
+`nodes refresh` 只适用于临时 Quick Tunnel。它会检查 sing-box 的本机 Argo 端口、重新确保 cloudflared 服务已启用开机启动；若当前隧道已注册则复用现有域名，若未注册则启动并等待新域名。Cloudflare 临时域名可能在 VPS / cloudflared 重启后变化，完成刷新后请在客户端更新订阅或重新导入节点。固定 Tunnel 不需要此命令。
+
+## 网络优化与诊断
+
+```sh
+# 尝试启用并持久化 TCP BBR + fq（内核不支持时会明确提示并跳过）
+sb-manager bbr
+
+# 按 VPS 实际带宽和线路类型调整 TCP 缓冲区、队列和 UDP socket 缓冲区
+sb-manager tcp-tune apply 1000 overseas
+
+# 查看当前参数
+sb-manager tcp-tune status
+
+# 诊断 VLESS WS TLS / Argo 的本机及公网 WebSocket 握手
+sb-manager ws-check
+```
+
+`1000` 必须替换为 VPS 服务商标称或实测的 Mbps 带宽；`asia` 适用于亚太线路，`overseas` 适用于美国 / 欧洲线路。BBR 主要影响 TCP；UDP 协议的实际表现仍取决于内核 UDP 缓冲、丢包、MTU、线路拥塞和客户端网络。任何 sysctl 参数都不能保证所有地区、运营商和客户端获得相同吞吐量。应用前应先保存 VPS 快照或确认可以通过 SSH / 控制台恢复。
+
 ## Argo 隧道
 
-- 固定隧道适合长期使用。填写 Cloudflare Zero Trust 的 Public Hostname 和 Tunnel Token。将公开应用路由的 Service URL 设为安装时显示的 `http://127.0.0.1:本机端口`，然后确认 Connector 为 Healthy。
+- 固定隧道适合长期使用.填写 Cloudflare Zero Trust 的 Public Hostname 和 Tunnel Token。将公开应用路由的 Service URL 设为安装时显示的 `http://127.0.0.1:本机端口`，然后确认 Connector 为 Healthy。
 - 临时隧道适合短期测试。网页和命令行向导均可选择这一模式。Cloudflare 注册成功后，执行 `sb-manager nodes` 获取 `*.trycloudflare.com` 节点。cloudflared 进程重启或本机端口变更后，请重新获取并导入节点。
 - 两种模式均由 cloudflared 出站连接，客户端通过 TLS 443 访问。VPS 的 VLESS WebSocket 入站只监听 `127.0.0.1`。
 
@@ -392,7 +437,7 @@ sh tests/run-tests.sh
 ./tests/run-tests.sh
 ```
 
-测试覆盖 POSIX Shell / dash / BusyBox ash、网页 HTML ID 与 JavaScript 引用、网页安装器完整性、端口冲突、NaiveProxy 配置、Snell v6 版本门槛和客户端 JSON、证书 / ACME 回滚、Cloudflare 凭据、NAT64 / HTTP-01 诊断、Cron 所有权、管理器锁和 systemd / OpenRC 检测。
+测试覆盖 POSIX Shell / dash / BusyBox ash、网页 HTML ID 与 JavaScript 引用、网页安装器完整性、协议端口与配置、NaiveProxy / Snell v6 客户端配置、Argo 开机恢复与节点刷新、全部协议本机监听诊断、证书 / ACME 回滚、Cloudflare 凭据、NAT64 / HTTP-01 诊断、Cron 所有权、管理器锁和 systemd / OpenRC 检测。
 
 ## 验证边界
 

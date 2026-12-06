@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.22
+# PROJECT_VERSION=1.5.23
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -2165,6 +2165,14 @@ tcp_listener_present() {
         END { exit(found ? 0 : 1) }'
 }
 
+udp_listener_present() {
+    listener_port=$1
+    command -v ss >/dev/null 2>&1 || return 1
+    ss -H -lnup 2>/dev/null | awk -v suffix=":${listener_port}" '
+        $4 ~ (suffix "$") && index($0, "sing-box") > 0 { found=1 }
+        END { exit(found ? 0 : 1) }'
+}
+
 wait_for_singbox_tcp_listener() {
     listener_port=$1
     listener_label=$2
@@ -3093,7 +3101,8 @@ start_pre() {
 }
 EOF_CF_SERVICE
         chmod 0755 "/etc/init.d/$CLOUDFLARED_SERVICE"
-        rc-update add "$CLOUDFLARED_SERVICE" default >/dev/null 2>&1 || true
+        rc-update add "$CLOUDFLARED_SERVICE" default >/dev/null 2>&1 ||
+            err "无法将 Cloudflare Tunnel 加入 OpenRC default 启动级别；请检查 rc-update。"
     else
         err '无法识别 systemd / OpenRC，不能创建 Cloudflare Tunnel 服务。'
     fi
@@ -3345,12 +3354,38 @@ cloudflared_status() {
 
 argo_connection_info() {
     if [ "$ARGO_MODE" = quick ]; then
-        msg '临时隧道使用 Cloudflare 分配的域名。cloudflared 重启后请执行
-sb-manager nodes'
+        msg '临时隧道使用 Cloudflare 分配的域名。cloudflared 重启或 VPS 重启后，请执行
+sb-manager nodes refresh
+获取本次注册的节点，并刷新客户端订阅。'
     else
         msg "请在 Cloudflare Zero Trust 确认 Connector 已连接，并设置 Public Hostname：$ARGO_HOST → http://127.0.0.1:$ARGO_PORT"
     fi
 }
+
+refresh_argo_nodes() (
+    set -eu
+    [ "$ENABLE_WS_ARGO" = 1 ] || err '当前没有启用 VLESS + WS + Argo。'
+    [ "${ARGO_MODE:-fixed}" = quick ] || err '当前使用固定 Argo Tunnel；固定域名不需要临时隧道刷新。'
+    [ -x "$CLOUDFLARED_BIN" ] || err "找不到可执行的 cloudflared：$CLOUDFLARED_BIN"
+    wait_for_singbox_tcp_listener "$ARGO_PORT" 'Argo 本机 WebSocket' ||
+        err 'Argo 本机入口没有正常监听；请先检查 sing-box 服务和 sb-manager ws-check。'
+
+    # Recreate the unit/wrapper idempotently so boot-start remains enabled even
+    # if a previous manual repair removed the service registration.
+    create_cloudflared_service
+
+    if cloudflared_service_active && refreshed_argo_host=$(argo_quick_hostname); then
+        msg "复用当前已注册的临时 Tunnel：$refreshed_argo_host"
+    else
+        msg '临时 Tunnel 尚未完成注册，正在启动并等待 Cloudflare 分配域名……'
+        start_cloudflared_service || err '临时 Tunnel 启动或注册失败；请检查 /run/cloudflared-sb-tunnel/quick.log 和 VPS 出站网络。'
+        refreshed_argo_host=$(argo_quick_hostname) || err 'Tunnel 已启动，但没有读取到有效的 trycloudflare.com 域名。'
+    fi
+    [ -n "$refreshed_argo_host" ] || err '没有可用的临时 Tunnel 域名。'
+    msg "当前临时 Argo 域名：$refreshed_argo_host"
+    msg '正在重新生成节点文件并显示现有订阅地址……'
+    show_nodes with-subscriptions
+)
 
 save_state() {
     tmp=$(umask 077; mktemp "$STATE_FILE.tmp.XXXXXX") || { warn '无法创建安全的管理状态临时文件。'; return 1; }
@@ -4427,6 +4462,89 @@ sb-manager nodes\n\n'
     printf '节点文件：%s/nodes.txt\n' "$APP_DIR"
     printf '===========================================\n'
 }
+
+check_protocol_listener() {
+    check_function=$1
+    check_label=$2
+    check_port=$3
+    if "$check_function" "$check_port"; then
+        printf '[通过] %-24s %s/%s（sing-box）\n' "$check_label" "$check_port" "$([ "$check_function" = udp_listener_present ] && printf UDP || printf TCP)"
+        return 0
+    fi
+    printf '[失败] %-24s %s/%s 未检测到 sing-box 监听\n' "$check_label" "$check_port" "$([ "$check_function" = udp_listener_present ] && printf UDP || printf TCP)" >&2
+    return 1
+}
+
+check_installed_nodes() (
+    check_failed=0
+    printf '\n========== 已安装协议健康检查（只读） ==========\n'
+    if "$SB_BIN" check -c "$CONFIG_FILE" >/dev/null 2>&1; then
+        printf '[通过] sing-box 配置语法与结构检查\n'
+    else
+        printf '[失败] sing-box check -c %s\n' "$CONFIG_FILE" >&2
+        check_failed=1
+    fi
+
+    if [ "$SERVICE_KIND" = systemd ]; then
+        if systemctl is-active --quiet sing-box; then
+            printf '[通过] sing-box 服务正在运行\n'
+        else
+            printf '[失败] sing-box systemd 服务未运行\n' >&2
+            check_failed=1
+        fi
+    elif [ "$SERVICE_KIND" = openrc ]; then
+        if rc-service sing-box status >/dev/null 2>&1; then
+            printf '[通过] sing-box OpenRC 服务正在运行\n'
+        else
+            printf '[失败] sing-box OpenRC 服务未运行\n' >&2
+            check_failed=1
+        fi
+    else
+        printf '[失败] 未识别 systemd / OpenRC 服务管理器\n' >&2
+        check_failed=1
+    fi
+
+    [ "$ENABLE_ANYTLS" = 0 ] || check_protocol_listener tcp_listener_present AnyTLS "$ANYTLS_PORT" || check_failed=1
+    [ "$ENABLE_WS_TLS" = 0 ] || check_protocol_listener tcp_listener_present 'VLESS WS TLS' "$WS_PORT" || check_failed=1
+    [ "$ENABLE_VLESS_REALITY" = 0 ] || check_protocol_listener tcp_listener_present 'VLESS Reality' "$REALITY_PORT" || check_failed=1
+    [ "$ENABLE_NAIVE" = 0 ] || check_protocol_listener tcp_listener_present NaiveProxy "$NAIVE_PORT" || check_failed=1
+    [ "$ENABLE_ANYTLS_REALITY" = 0 ] || check_protocol_listener tcp_listener_present 'AnyTLS + Reality' "$ANYREALITY_PORT" || check_failed=1
+    if [ "$ENABLE_WS_ARGO" = 1 ]; then
+        check_protocol_listener tcp_listener_present 'Argo loopback WS' "$ARGO_PORT" || check_failed=1
+        if cloudflared_service_active; then
+            if [ "$ARGO_MODE" = quick ]; then
+                if checked_argo_host=$(argo_quick_hostname); then
+                    printf '[通过] Cloudflare Quick Tunnel 已注册：%s\n' "$checked_argo_host"
+                else
+                    printf '[失败] Cloudflare Quick Tunnel 尚未注册；执行 sb-manager nodes refresh\n' >&2
+                    check_failed=1
+                fi
+            elif grep -Fq 'Registered tunnel connection' "$CLOUDFLARED_RUNTIME/fixed.log" 2>/dev/null; then
+                printf '[通过] Cloudflare 固定 Tunnel 已注册\n'
+            else
+                printf '[失败] Cloudflare 固定 Tunnel 尚未确认注册\n' >&2
+                check_failed=1
+            fi
+        else
+            printf '[失败] Cloudflare Tunnel 服务未运行\n' >&2
+            check_failed=1
+        fi
+    fi
+    if [ "$ENABLE_SS2022" = 1 ]; then
+        check_protocol_listener tcp_listener_present 'Shadowsocks 2022 TCP' "$SS2022_PORT" || check_failed=1
+        check_protocol_listener udp_listener_present 'Shadowsocks 2022 UDP' "$SS2022_PORT" || check_failed=1
+    fi
+    [ "$ENABLE_SNELL_V6" = 0 ] || check_protocol_listener tcp_listener_present 'Snell v6' "$SNELL_V6_PORT" || check_failed=1
+
+    printf '\n'
+    if [ "$check_failed" -eq 0 ]; then
+        printf '%s\n' '结果：所有已安装协议的本机配置、服务和监听检查均通过。'
+        printf '%s\n' '注意：本检查不等于从外部网络完成客户端握手或测速。'
+        return 0
+    fi
+    printf '%s\n' '结果：发现一项或多项异常。请检查服务日志、防火墙 / 安全组 / NAT 端口映射。' >&2
+    return 1
+)
 
 show_install_results() (
     subscription_ready=1
@@ -8290,10 +8408,12 @@ sb-manager install-web-config /path/to/config.json'
     if [ "${1:-}" = nodes ]; then
         case "${2:-}" in
             '') [ "$#" -eq 1 ] || err '用法：sb-manager nodes'; load_state; show_nodes with-subscriptions; return $? ;;
-            add) shift 2; set -- add-nodes "$@" ;;
+            add|create|wizard) shift 2; set -- add-nodes "$@" ;;
             remove) shift 2; set -- remove-nodes "$@" ;;
             regenerate) shift 2; set -- regenerate-nodes "$@" ;;
-            *) err '用法：sb-manager nodes [add|remove|regenerate]' ;;
+            refresh) [ "$#" -eq 2 ] || err '用法：sb-manager nodes refresh'; set -- refresh-argo-nodes ;;
+            check) [ "$#" -eq 2 ] || err '用法：sb-manager nodes check'; set -- check-installed-nodes ;;
+            *) err '用法：sb-manager nodes [add|wizard|remove|regenerate|refresh|check]' ;;
         esac
     fi
     if [ "${1:-}" = ws-check ] || [ "${1:-}" = ws-diagnose ]; then
@@ -8358,12 +8478,14 @@ sb-manager subscription {setup|update|rotate}' ;; esac
             add|add-node|add-nodes) shift; add_missing_protocols "$@" ;;
             remove-nodes) shift; remove_protocol "$@" ;;
             regenerate-nodes) [ "$#" -eq 1 ] || err '用法：sb-manager nodes regenerate'; regenerate_installed_nodes ;;
+            refresh-argo-nodes) [ "$#" -eq 1 ] || err '用法：sb-manager nodes refresh'; refresh_argo_nodes ;;
+            check-installed-nodes) [ "$#" -eq 1 ] || err '用法：sb-manager nodes check'; check_installed_nodes ;;
             '') if is_downloaded_manager; then run_manager_install overlay_install; else menu; fi ;;
             *) err "未知管理器命令：$1" ;;
         esac
     else
         case "${1:-}" in
-            add|add-node|add-nodes|remove-nodes|regenerate-nodes) err '请先完成 sing-box 首次安装。' ;;
+            add|add-node|add-nodes|remove-nodes|regenerate-nodes|refresh-argo-nodes|check-installed-nodes) err '请先完成 sing-box 首次安装。' ;;
             install|--install)
                 [ "$#" -eq 1 ] || err '用法：sb-manager install'
                 run_manager_install install_wizard
