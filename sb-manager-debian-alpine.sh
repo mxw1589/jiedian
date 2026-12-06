@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.23
+# PROJECT_VERSION=1.5.24
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -3310,19 +3310,23 @@ ws_diagnose() {
 
     if curl -4 --noproxy '*' -fsS --connect-timeout 3 --max-time 6 https://www.cloudflare.com/cdn-cgi/trace >/dev/null 2>&1; then
         msg 'VPS IPv4 出站：可用'
+        if jq -e '.route.default_domain_resolver.strategy == "ipv6_only" or
+            any(.route.rules[]?; .action == "reject" and .ip_cidr == ["0.0.0.0/0"])' "$CONFIG_FILE" >/dev/null 2>&1; then
+            warn '系统 IPv4 出站可用，但当前 sing-box 配置限制了 IPv4 出站。请用新版管理器重新应用配置。'
+        fi
     else
         warn 'VPS 原生 IPv4 出站：不可用'
+        nat64_diag=$(detect_nat64_public_ipv4 2>/dev/null || true)
+        if valid_ipv4_address "$nat64_diag"; then
+            msg "NAT64 IPv4 出站：可用（$nat64_diag）；该地址不能用于公网 IPv4 入站。"
+        elif [ "${NODE_IP_MODE:-dual}" = ipv6 ]; then
+            warn '未检测到原生 IPv4 或 NAT64 出站；IPv4-only 目标网站需要可用的 IPv4 出站。'
+        fi
     fi
     if curl -6 --noproxy '*' -fsS --connect-timeout 3 --max-time 6 https://www.cloudflare.com/cdn-cgi/trace >/dev/null 2>&1; then
         msg 'VPS IPv6 出站：可用'
     else
         warn 'VPS 原生 IPv6 出站：不可用'
-    fi
-    nat64_diag=$(detect_nat64_public_ipv4 2>/dev/null || true)
-    if valid_ipv4_address "$nat64_diag"; then
-        msg "NAT64 IPv4 出站：可用（$nat64_diag）；该地址不是公网 IPv4 入站地址。"
-    elif [ "${NODE_IP_MODE:-dual}" = ipv6 ]; then
-        warn '当前为 IPv6-only，且未检测到 NAT64；IPv4-only 目标网站需要启用 WARP IPv4 出站或向服务商增加原生 IPv4。'
     fi
     msg '诊断只读取配置、服务和网络状态；没有修改节点、证书、防火墙或默认路由。'
 }
@@ -3567,7 +3571,12 @@ build_config() {
             # Bind the IPv6 wildcard, not one selected source address. This
             # survives address changes and listens on every assigned global v6.
             listen_addr="::"
-            direct_strategy=ipv6_only; rejected_cidr="0.0.0.0/0"
+            # IPv6 ingress can coexist with IPv4 egress via a NAT gateway.
+            if [ -n "$(native_route_source 4)" ]; then
+                direct_strategy=prefer_ipv6; rejected_cidr=""
+            else
+                direct_strategy=ipv6_only; rejected_cidr="0.0.0.0/0"
+            fi
             ;;
         *)
             if ipv6_kernel_enabled; then
@@ -5277,7 +5286,7 @@ resolve_install_addresses() {
                 msg 'IPv4 / IPv6 双栈条件满足：将生成双族客户端入口，服务端使用双栈监听，出站保留两种原生地址族。'
             elif [ -n "$usable_v6" ]; then
                 NODE_IP_MODE=ipv6
-                warn '仅检测到可用的 IPv6 原生入口与出站路由，自动降级为 IPv6-only；NAT64 IPv4 出口不计作 IPv4 入站或原生 IPv4 出站。'
+                warn '自动选择仅 IPv6 节点；可用的 IPv4 系统路由仍可用于 sing-box 出站。'
             elif [ -n "$usable_v4" ]; then
                 NODE_IP_MODE=ipv4
                 warn '仅检测到可用的 IPv4 原生入口与出站路由，自动降级为 IPv4-only。'

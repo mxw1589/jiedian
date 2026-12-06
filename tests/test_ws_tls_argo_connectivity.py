@@ -102,6 +102,7 @@ chown() { :; }
 service_restart() { :; }
 save_state() { :; }
 ipv6_kernel_enabled() { return 0; }
+native_route_source() { :; }
 cat() {
   if [ "${1:-}" = /proc/sys/net/ipv6/bindv6only ]; then printf '%s\\n' "${TEST_BINDV6ONLY:-0}";
   else command cat "$@"; fi

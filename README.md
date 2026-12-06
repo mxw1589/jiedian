@@ -1,6 +1,11 @@
-# Jiedian 管理器 1.5.23
+# Jiedian 管理器 1.5.24
 
 新版优先覆盖 PATH 中已有的 sb-manager，Argo 默认使用临时隧道。卸载会清理本管理器的端口记录、安装日志和更新备份。
+
+## 1.5.24 更新内容
+
+- 修复仅 IPv6 节点在拥有 IPv4 出站路由（含 NAT）的 VPS 上无法访问 IPv4 目标的情况。直连 WS 与 Argo 共用该出站策略。
+- `sb-manager ws-check` 会提示系统 IPv4 可用但旧 sing-box 配置限制 IPv4 的情况。
 
 ## 1.5.23 更新内容
 

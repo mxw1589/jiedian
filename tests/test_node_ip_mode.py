@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from pathlib import Path
 import json
+import os
 import subprocess
 import tempfile
 import shutil
@@ -146,30 +147,36 @@ NAIVE_PORT= NAIVE_USERNAME= NAIVE_PASSWORD= ANYREALITY_PORT= ANYREALITY_PASSWORD
 SNELL_V6_PORT= SNELL_V6_PSK= SNELL_V6_MODE= TLS_DOMAIN= CERT_FILE= KEY_FILE=
 ARGO_PORT=12345 ARGO_UUID=test-id ARGO_PATH=/argo
 SS2022_PORT=12346 SS2022_METHOD=2022-blake3-aes-128-gcm SS2022_PASSWORD=test-secret
-ip() { printf 'local %s dev lo\\n' "$4"; }
+ip() {
+    [ "$1 $2 $3 $4" = '-4 route get 1.1.1.1' ] || return 1
+    [ -n "$IPV4_ROUTE_SOURCE" ] || return 1
+    printf '1.1.1.1 via 172.16.0.1 dev eth0 src %s\\n' "$IPV4_ROUTE_SOURCE"
+}
 chown() { :; }
 ipv6_kernel_enabled() { :; }
 service_restart() { :; }
 save_state() { :; }
 msg() { :; }
 warn() { printf '%s\\n' "$*" >&2; }
-""" + extract("build_config") + "\nbuild_config\n", encoding="utf-8")
+""" + extract("native_route_source") + "\n" + extract("build_config") + "\nbuild_config\n", encoding="utf-8")
         core = root / "test-core"
         core.write_text("#!/bin/sh\nexec jq -e . \"$3\" >/dev/null\n", encoding="utf-8")
         core.chmod(0o700)
-        for mode, listener, strategy, rejected in (
-            ("dual", "::", None, None),
-            ("ipv4", "0.0.0.0", "ipv4_only", "::/0"),
-            ("ipv6", "::", "ipv6_only", "0.0.0.0/0"),
+        for mode, ipv4_route, listener, strategy, rejected in (
+            ("dual", "", "::", None, None),
+            ("ipv4", "172.16.0.2", "0.0.0.0", "ipv4_only", "::/0"),
+            ("ipv6", "", "::", "ipv6_only", "0.0.0.0/0"),
+            ("ipv6", "172.16.0.2", "::", "prefer_ipv6", None),
         ):
-            subprocess.run(["sh", str(harness), mode], cwd=root, check=True)
+            subprocess.run(["sh", str(harness), mode], cwd=root, check=True,
+                           env={**os.environ, "IPV4_ROUTE_SOURCE": ipv4_route})
             config = json.loads((root / "config.json").read_text())
             assert {node["tag"]: node["listen"] for node in config["inbounds"]} == {
                 "vless-ws-argo-in": "127.0.0.1", "ss2022-in": listener,
             }
             assert config["route"]["default_domain_resolver"].get("strategy") == strategy
             assert config["route"].get("rules") == ([{"ip_cidr": [rejected], "action": "reject"}] if rejected else None)
-    print("PASS: direct listeners, local Argo ingress, and family-aware outbound settings")
+    print("PASS: IPv6-only node export mode permits NAT IPv4 egress when the system has an IPv4 route")
 
 def profile_functions(kind):
     if kind == "snell":

@@ -59,7 +59,9 @@ tail -n 80 /run/cloudflared-sb-tunnel/fixed.log
 
 ## 4. IPv6-only 的出站边界
 
-IPv6-only VPS 没有原生 IPv4 出站时，IPv4-only 目标网站无法直接访问。若没有 NAT64，也没有已启用且健康的 WARP IPv4 出站，就需要为 VPS 增加原生 IPv4，或配置合适的 IPv4 出站方案。
+选择「仅 IPv6」时，管理器仍会根据 VPS 的系统路由决定出站策略。有 IPv4 路由时（包括经私网网关 NAT 出站），sing-box 优先使用 IPv6，并允许 IPv4 出站。缺少 IPv4 路由时，访问仅提供 IPv4 的网站需要 NAT64 或已配置的 WARP 分流。
+
+如果 `ws-check` 显示 `HTTP 101` 且 VPS 的 IPv4 出站可用，但提示 sing-box 配置限制 IPv4，请更新管理器并重新应用现有配置。完成后在客户端重测。`HTTP 101` 只验证 WebSocket 握手，完整的节点测速还需要通过 VLESS 认证并访问测速网址。
 
 这与 VLESS WS TLS / Argo 的入站握手是两个不同问题：
 
