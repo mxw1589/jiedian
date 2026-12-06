@@ -632,7 +632,7 @@ def configured_args(arguments):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="通过 VPS IP 提供 Clash/Mihomo、sing-box 和 v2rayN 订阅。")
-    parser.add_argument("action", choices=("install", "serve", "urls", "rotate", "check", "run-service"))
+    parser.add_argument("action", choices=("install", "serve", "urls", "rotate", "check", "run-service", "export"))
     parser.add_argument("--ip", type=ip_address, help="客户端访问的 VPS IPv4 或 IPv6")
     parser.add_argument("--port", type=listen_port, default=8443, help="HTTPS 监听端口")
     parser.add_argument("--public-port", type=listen_port, help="NAT 公网端口，与监听端口相同时可省略")
@@ -645,6 +645,12 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     args = parser.parse_args(argv)
     try:
+        if args.action == "export":
+            profile = sing_box_json(installed_nodes(read_state(args.state)))
+            if profile is None:
+                parser.error("没有可导出的节点。")
+            sys.stdout.buffer.write(profile)
+            return
         if args.action == "run-service" or (args.action in ("urls", "install", "rotate", "check") and args.ip is None):
             if not SERVICE_CONFIG.is_file():
                 if args.action == "rotate":

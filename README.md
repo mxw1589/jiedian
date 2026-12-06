@@ -1,4 +1,12 @@
-# Jiedian 管理器 1.5.27
+# Jiedian 管理器 1.5.29
+
+## 1.5.29 更新内容
+
+- 新增 `sb-manager nodes copy`，输出与 `sing-box.json` 订阅相同的完整配置，可一次粘贴导入 Karing。Naive 保留源站 IP、当前端口及 TLS SNI。
+
+## 1.5.28 更新内容
+
+- 修复 NaiveProxy 诊断误报。OpenSSL 输出保留 ALPN 协商结果，已启用的 Naive 探测失败时保留实际报错。
 
 ## 1.5.27 更新内容
 

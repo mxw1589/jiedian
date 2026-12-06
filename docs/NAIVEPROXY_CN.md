@@ -38,9 +38,9 @@
 
 ## 3. 节点列表与导入方式
 
-`nodes.txt` 会显示 Naive 的 `server` IP、`server_port`、TLS SNI 域名和客户端 JSON 文件路径。请把 `naive-client.json` 导入支持 sing-box 配置的客户端（例如支持自定义 sing-box 配置的客户端）。如果证书域名直接解析到 VPS，可以把 `naive+https://` 与其他协议链接一起复制到 Karing。
+`nodes.txt` 会显示 Naive 的 `server` IP、`server_port`、TLS SNI 域名和客户端 JSON 文件路径。请把 `naive-client.json` 导入支持 sing-box 配置的客户端（例如支持自定义 sing-box 配置的客户端）。运行 `sb-manager nodes copy` 并把完整 JSON 粘贴到 Karing 的添加配置入口，可以一次导入全部节点。
 
-标准 `naive+https://` URI 的主机字段同时承担连接目标和 TLS 身份，不能通用地表达“连接 IP + 独立 TLS SNI”。如果证书域名启用了 Cloudflare 橙云代理，请导入 JSON，让客户端连接 VPS 公网 IP。
+标准 `naive+https://` URI 的主机字段同时承担连接目标和 TLS 身份，不能通用地表达“连接 IP + 独立 TLS SNI”。批量复制与订阅使用同一份 JSON 配置，连接地址保留为源站 IP。
 
 两份文件均包含认证凭据，权限设为 `0600`。只通过安全方式传输，不要放入公开仓库或公开订阅。
 

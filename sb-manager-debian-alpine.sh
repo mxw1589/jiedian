@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.27
+# PROJECT_VERSION=1.5.29
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -55,7 +55,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='21ed09843f65fbb83dfa97fbba05f6ea015973f09db7f9a7e9527dbde9075379'
+SUBSCRIPTION_SHA256='ac1851306690cbdb040d68c54022116ea881f226c1c9d8637920a9a6bbc9b5cd'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_PROXY_PORT=40000
 MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
@@ -4417,15 +4417,12 @@ sb-manager nodes\n\n'
                 tag=$(node_tag_single naiveproxy "$NAIVE_CLIENT_SERVER")
                 printf '[%s] NaiveProxy | server：%s | server_port：%s | tls.server_name：%s\n' \
                     "$tag" "$NAIVE_CLIENT_SERVER" "$NAIVE_PORT" "$TLS_DOMAIN"
-                jq -nr --arg user "$NAIVE_USERNAME" --arg pass "$NAIVE_PASSWORD" \
-                    --arg host "$TLS_DOMAIN" --arg port "$NAIVE_PORT" --arg tag "$tag" \
-                    '"naive+https://\($user | @uri):\($pass | @uri)@\($host):\($port)/#\($tag | @uri)"'
                 printf 'sing-box 客户端 JSON：%s/naive-client.json（TCP）\n' "$APP_DIR"
                 printf 'sing-box 客户端 JSON：%s/naive-client-uot.json（TCP + UDP-over-TCP v2）\n' "$APP_DIR"
                 if [ -f "$APP_DIR/naive-client-ipv6.json" ]; then
                     printf 'IPv6 源站：[%s]\nIPv6 客户端 JSON：%s/naive-client-ipv6.json（TCP）、%s/naive-client-ipv6-uot.json（TCP + UDP-over-TCP v2）\n' "$ORIGIN_IPV6" "$APP_DIR" "$APP_DIR"
                 fi
-                printf '说明：连接使用源站 IP，TLS SNI / 证书验证使用域名；Karing 可通过“添加配置链接”导入上方 naive.json 订阅，或导入本地 TCP JSON；复制 naive+https 链接时，证书域名必须通过 DNS 直达 VPS。使用 Cloudflare 橙云时请导入 JSON。\n\n'
+                printf '说明：连接使用源站 IP，TLS SNI / 证书验证使用域名；Karing 可通过“添加配置链接”导入上方 naive.json 订阅，或导入本地 TCP JSON；批量复制到 Karing：执行 sb-manager nodes copy，并完整复制输出的 JSON。\n\n'
             else
                 printf '[NaiveProxy] 未生成客户端配置：请设置实际源站 IPv4 / IPv6；不会回退到 TLS 域名或 Cloudflare 边缘 IP。\n\n'
             fi
@@ -7183,17 +7180,16 @@ diagnose_naive() {
             -servername "$TLS_DOMAIN" \
             -alpn h2 \
             -verify_hostname "$TLS_DOMAIN" \
-            -verify_return_error \
-            -brief </dev/null > "$probe_tmp" 2>&1 &&
-            grep -qi 'ALPN protocol: h2' "$probe_tmp"; then
-            cat "$probe_tmp"
+            -verify_return_error </dev/null > "$probe_tmp" 2>&1 &&
+            grep -qx 'ALPN protocol: h2' "$probe_tmp"; then
+            grep -E '^(ALPN protocol:|Verification:|Verify return code:)' "$probe_tmp"
             probe_ok=1
             rm -f "$probe_tmp"
             break
         fi
         {
             printf '\n--- 本机探测目标 %s ---\n' "$probe_target"
-            cat "$probe_tmp"
+            grep -Ei '(^ALPN protocol:|^No ALPN|^Verification:|^Verify return code:|error|refused|timed out)' "$probe_tmp" || true
         } >> "$probe_log"
         rm -f "$probe_tmp"
     done
@@ -7207,7 +7203,7 @@ diagnose_naive() {
     rm -f "$probe_log"
     msg 'NaiveProxy 本机检查通过：TLS 证书验证成功，ALPN 协商为 HTTP/2（h2）。'
     msg '外网还需确认：DNS A/AAAA 直达源站、TCP 端口放行，并从另一条网络实际连接测试。'
-    msg '证书域名通过 DNS 直达 VPS 时，可以使用节点列表中的分享链接；否则导入 IP 连接版 naive-client.json。'
+    msg '批量复制到 Karing 请执行 sb-manager nodes copy。也可导入 IP 连接版 naive-client.json。'
 }
 
 
@@ -8242,7 +8238,13 @@ menu() {
             16) restart_singbox_from_menu && msg '服务已重启。' ;;
             17) service_status ;;
             18) show_logs ;;
-            19) [ "$ENABLE_NAIVE" = 1 ] && diagnose_naive || warn '当前未安装 NaiveProxy。' ;;
+            19)
+                if [ "$ENABLE_NAIVE" = 1 ]; then
+                    diagnose_naive || true
+                else
+                    warn '当前未安装 NaiveProxy。'
+                fi
+                ;;
             20) [ "$ENABLE_WS_ARGO" = 1 ] && cloudflared_status || warn '当前未启用 Argo Tunnel。' ;;
             21) (ws_diagnose) || true ;;
             22)
@@ -8404,12 +8406,22 @@ sb-manager install-web-config /path/to/config.json'
     if [ "${1:-}" = nodes ]; then
         case "${2:-}" in
             '') [ "$#" -eq 1 ] || err '用法：sb-manager nodes'; load_state; show_nodes with-subscriptions; return $? ;;
+            copy)
+                [ "$#" -eq 2 ] || err '用法：sb-manager nodes copy'
+                copy_helper=$SUBSCRIPTION_BIN
+                if [ ! -s "$copy_helper" ]; then
+                    copy_helper="$(dirname "$0")/scripts/sb-subscription.py"
+                fi
+                [ -s "$copy_helper" ] || err '找不到节点导出程序，请先运行 sb-manager subscription setup。'
+                python3 "$copy_helper" export --state "$STATE_FILE"
+                return $?
+                ;;
             add|create|wizard) shift 2; set -- add-nodes "$@" ;;
             remove) shift 2; set -- remove-nodes "$@" ;;
             regenerate) shift 2; set -- regenerate-nodes "$@" ;;
             refresh) [ "$#" -eq 2 ] || err '用法：sb-manager nodes refresh'; set -- refresh-argo-nodes ;;
             check) [ "$#" -eq 2 ] || err '用法：sb-manager nodes check'; set -- check-installed-nodes ;;
-            *) err '用法：sb-manager nodes [add|wizard|remove|regenerate|refresh|check]' ;;
+            *) err '用法：sb-manager nodes [copy|add|wizard|remove|regenerate|refresh|check]' ;;
         esac
     fi
     if [ "${1:-}" = ws-check ] || [ "${1:-}" = ws-diagnose ]; then

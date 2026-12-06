@@ -25,10 +25,12 @@ assert '"insecure"' not in SOURCE[SOURCE.index('write_naive_client_profile() {')
 assert 'NAIVE_CLIENT_SERVER=$(naive_client_server_address)' in SOURCE
 assert "NaiveProxy 客户端 server 使用源站 IP" in SOURCE
 assert "node_tag_single naiveproxy \"$NAIVE_CLIENT_SERVER\"" in SOURCE
-assert "证书域名必须通过 DNS 直达 VPS" in SOURCE
 assert "不会解析 TLS 域名" in SOURCE
-assert r'naive+https://\($user | @uri):\($pass | @uri)@\($host):\($port)/#\($tag | @uri)' in SOURCE
 assert "naive_resolve_host_ip" not in SOURCE
+diagnosis = SOURCE.split("\ndiagnose_naive() {", 1)[1].split("\n}\n", 1)[0]
+assert "-alpn h2" in diagnosis and "-brief" not in diagnosis
+assert "grep -qx 'ALPN protocol: h2'" in diagnosis
+assert "diagnose_naive || true" in SOURCE
 
 
 def extract(name, next_name):

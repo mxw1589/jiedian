@@ -145,6 +145,10 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 assert response.headers["Cache-Control"] == "private, no-store"
                 data = response.read()
                 assert b"private-reality-key" not in data and b"private-cloudflare-token" not in data
+                copied = subprocess.check_output(
+                    [sys.executable, str(ROOT / "scripts" / "sb-subscription.py"), "export", "--state", str(state_file)]
+                )
+                assert copied == data
                 config = json.loads(data)
                 selectable = config["outbounds"][0]["outbounds"]
                 assert config["outbounds"][0]["default"] == selectable[0]
