@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.30
+# PROJECT_VERSION=1.5.32
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -15,6 +15,7 @@
 # WARP_BACKEND_SELECTION=1; prefer healthy active backend and avoid SOCKS port conflicts
 # NAIVE_CLIENT_IP_TARGET=1; Naive sing-box client JSON connects to numeric IP and retains TLS SNI
 # NAIVE_ORIGIN_IP_ONLY=1; never resolve TLS / CDN domains as Naive server endpoints
+# NAIVE_SHARE_URI=1; generate standard naive+https:// links using the TLS domain as endpoint/SNI
 # WEB_ARGO_QUICK_TUNNEL=1; fixed token or temporary Quick Tunnel
 # WEB_IP_SUBSCRIPTIONS=1; install and display private IP subscriptions
 # SUBSCRIPTION_DEFAULT_NODE=1; sing-box starts with a real node, not an external urltest probe
@@ -40,12 +41,12 @@ PORT_HISTORY_FILTER='
     def usable_ports:
         if type == "object" then
             with_entries(select(.key as $key |
-                (["anytls","ws_tls","ws_argo","vless_reality","naive","anytls_reality","ss2022","snell_v6"] | index($key)) != null and
+                (["trojan","anytls","ws_tls","ws_argo","vless_reality","naive","anytls_reality","ss2022","snell_v6"] | index($key)) != null and
                 (.value | type == "number" and . >= 1024 and . <= 65535 and floor == .)))
         else {} end;
     def active_ports:
         (.ws_mode == "argo" and (has("enabled_ws_argo") | not)) as $legacy_argo |
-        {anytls:.anytls_port,
+        {trojan:.trojan_port,anytls:.anytls_port,
          ws_tls:(if $legacy_argo then null else .ws_port end),
          ws_argo:(if $legacy_argo then .ws_port else .argo_port end),
          vless_reality:.reality_port,naive:.naive_port,anytls_reality:.anyreality_port,ss2022:.ss2022_port,snell_v6:.snell_v6_port} |
@@ -55,7 +56,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='ac1851306690cbdb040d68c54022116ea881f226c1c9d8637920a9a6bbc9b5cd'
+SUBSCRIPTION_SHA256='06e0d0806574cb76bc89ef2e25efb6b8bc60a52e983def38f72925e341fc55a4'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_PROXY_PORT=40000
 MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
@@ -74,6 +75,9 @@ CF_ZONE_ID_FILE="$APP_DIR/cloudflare-zone-id"
 CF_ZONE_NAME=""
 NODE_PREFIX=""
 NODE_IP_MODE=dual
+ENABLE_TROJAN=0
+TROJAN_PORT=""
+TROJAN_PASSWORD=""
 NAIVE_PORT=""
 NAIVE_USERNAME=""
 NAIVE_PASSWORD=""
@@ -1360,6 +1364,8 @@ reserve_history_port() {
 }
 
 assign_ports() {
+    TROJAN_PORT=$(normalize_optional_port "${TROJAN_PORT:-}" 'Trojan') || exit 1
+    [ "${ENABLE_TROJAN:-0}" = 1 ] || TROJAN_PORT=""
     ANYTLS_PORT=$(normalize_optional_port "$ANYTLS_PORT" 'AnyTLS') || exit 1
     SS2022_PORT=$(normalize_optional_port "$SS2022_PORT" 'Shadowsocks 2022') || exit 1
     ARGO_PORT=$(normalize_optional_port "$ARGO_PORT" 'VLESS WS Argo') || exit 1
@@ -1381,10 +1387,11 @@ assign_ports() {
     used_ports=""
     reserved_ports=""
     if [ "${web_schema:-}" = 7 ] || [ "${web_schema:-}" = 8 ] || [ "${web_schema:-}" = 9 ] || [ "${web_schema:-}" = 10 ] || [ "${web_schema:-}" = 11 ] || [ "$PORT_HISTORY" != '{}' ]; then
-        reserved_ports="$ANYTLS_PORT $WS_PORT $ARGO_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT"
+        reserved_ports="$TROJAN_PORT $ANYTLS_PORT $WS_PORT $ARGO_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT"
     fi
     if [ "$PORT_HISTORY" != '{}' ] && [ "${web_replace_config:-0}" = 0 ]; then
         reserve_history_port "$ENABLE_ANYTLS" "$ANYTLS_PORT" anytls 0; ANYTLS_PORT=${history_choice:-$ANYTLS_PORT}
+        reserve_history_port "${ENABLE_TROJAN:-0}" "$TROJAN_PORT" trojan 0; TROJAN_PORT=${history_choice:-$TROJAN_PORT}
         reserve_history_port "$ENABLE_WS_TLS" "$WS_PORT" ws_tls 0; WS_PORT=${history_choice:-$WS_PORT}
         reserve_history_port "$ENABLE_WS_ARGO" "$ARGO_PORT" ws_argo 0; ARGO_PORT=${history_choice:-$ARGO_PORT}
         reserve_history_port "$ENABLE_VLESS_REALITY" "$REALITY_PORT" vless_reality 0; REALITY_PORT=${history_choice:-$REALITY_PORT}
@@ -1394,9 +1401,10 @@ assign_ports() {
         reserve_history_port "$ENABLE_SNELL_V6" "$SNELL_V6_PORT" snell_v6 0; SNELL_V6_PORT=${history_choice:-$SNELL_V6_PORT}
     fi
     PORT_FALLBACK_USED=0
-    for protocol_name in 'AnyTLS' 'VLESS WS TLS' 'VLESS WS Argo' 'VLESS Reality' 'NaiveProxy' 'AnyTLS + Reality' 'Shadowsocks 2022' 'Snell v6'; do
+    for protocol_name in 'Trojan' 'AnyTLS' 'VLESS WS TLS' 'VLESS WS Argo' 'VLESS Reality' 'NaiveProxy' 'AnyTLS + Reality' 'Shadowsocks 2022' 'Snell v6'; do
         case "$protocol_name" in
             'AnyTLS') enabled=$ENABLE_ANYTLS; item_port=$ANYTLS_PORT ;;
+            'Trojan') enabled=${ENABLE_TROJAN:-0}; item_port=$TROJAN_PORT ;;
             'VLESS WS TLS') enabled=$ENABLE_WS_TLS; item_port=$WS_PORT ;;
             'VLESS WS Argo') enabled=$ENABLE_WS_ARGO; item_port=$ARGO_PORT ;;
             'Shadowsocks 2022') enabled=$ENABLE_SS2022; item_port=$SS2022_PORT ;;
@@ -1418,7 +1426,7 @@ assign_ports() {
                 *)
                     if ! check_udp_port="$([ "$protocol_name" = 'Shadowsocks 2022' ] && printf 1 || printf 0)" manual_port_available "$item_port" \
                         "$PREVIOUS_ANYTLS_PORT" "$PREVIOUS_WS_PORT" "$PREVIOUS_REALITY_PORT" \
-                        "$PREVIOUS_NAIVE_PORT" "$PREVIOUS_ANYREALITY_PORT" "${PREVIOUS_ARGO_PORT:-}" "${PREVIOUS_SS2022_PORT:-}" "${PREVIOUS_SNELL_V6_PORT:-}"; then
+                        "$PREVIOUS_NAIVE_PORT" "$PREVIOUS_ANYREALITY_PORT" "${PREVIOUS_ARGO_PORT:-}" "${PREVIOUS_SS2022_PORT:-}" "${PREVIOUS_SNELL_V6_PORT:-}" "${PREVIOUS_TROJAN_PORT:-}"; then
                         [ "${web_schema:-}" != 7 ] && [ "${web_schema:-}" != 8 ] && [ "${web_schema:-}" != 9 ] && [ "${web_schema:-}" != 10 ] && [ "${web_schema:-}" != 11 ] || err "$protocol_name 的端口 $item_port 已被占用。请修改网页端口后重试。"
                         warn "$protocol_name 指定 TCP 端口 $item_port 已被其他程序占用；将自动随机分配。"
                         item_port=""
@@ -1439,6 +1447,7 @@ assign_ports() {
         used_ports="$used_ports $item_port"
         case "$protocol_name" in
             'AnyTLS') ANYTLS_PORT=$item_port ;;
+            'Trojan') TROJAN_PORT=$item_port ;;
             'VLESS WS TLS') WS_PORT=$item_port ;;
             'VLESS WS Argo') ARGO_PORT=$item_port ;;
             'Shadowsocks 2022') SS2022_PORT=$item_port ;;
@@ -1449,13 +1458,17 @@ assign_ports() {
         esac
     done
 
-    msg "已选择协议端口：AnyTLS=${ANYTLS_PORT:-未安装}，WS TLS=${WS_PORT:-未安装}，Argo=${ARGO_PORT:-未安装}，VLESS Reality=${REALITY_PORT:-未安装}，NaiveProxy=${NAIVE_PORT:-未安装}，AnyTLS Reality=${ANYREALITY_PORT:-未安装}，Shadowsocks 2022=${SS2022_PORT:-未安装}，Snell v6=${SNELL_V6_PORT:-未安装}"
+    msg "已选择协议端口：Trojan=${TROJAN_PORT:-未安装}，AnyTLS=${ANYTLS_PORT:-未安装}，WS TLS=${WS_PORT:-未安装}，Argo=${ARGO_PORT:-未安装}，VLESS Reality=${REALITY_PORT:-未安装}，NaiveProxy=${NAIVE_PORT:-未安装}，AnyTLS Reality=${ANYREALITY_PORT:-未安装}，Shadowsocks 2022=${SS2022_PORT:-未安装}，Snell v6=${SNELL_V6_PORT:-未安装}"
     if [ "$PORT_FALLBACK_USED" -eq 1 ]; then
         warn '至少一个手动端口发生冲突，已自动改用空闲随机端口。请检查 NAT 映射和防火墙。'
     fi
 }
 
 ask_ports() {
+    if [ "${ENABLE_TROJAN:-0}" = 1 ]; then
+        ask_value 'Trojan TCP 端口（留空自动分配）' "${TROJAN_PORT:-}"
+        TROJAN_PORT=$REPLY
+    fi
     msg '端口留空时优先沿用上次端口，没有可用记录则自动分配；手动填写范围为 1024–65535。'
     if [ "$ENABLE_ANYTLS" = 1 ]; then
         ask_value 'AnyTLS TCP 端口（留空随机选 10000–65535）' "${ANYTLS_PORT:-}"
@@ -3394,6 +3407,7 @@ refresh_argo_nodes() (
 save_state() {
     tmp=$(umask 077; mktemp "$STATE_FILE.tmp.XXXXXX") || { warn '无法创建安全的管理状态临时文件。'; return 1; }
     if ! jq -n \
+      --arg enable_trojan "${ENABLE_TROJAN:-0}" --arg trojan_port "${TROJAN_PORT:-}" --arg trojan_password "${TROJAN_PASSWORD:-}" \
       --argjson saved_ports "$PORT_HISTORY" \
       --arg origin_addr "$ORIGIN_ADDR" \
       --arg origin_ipv6 "$ORIGIN_IPV6" \
@@ -3447,7 +3461,7 @@ save_state() {
       --arg enable_vless_reality "$ENABLE_VLESS_REALITY" \
       --arg enable_naive "$ENABLE_NAIVE" \
       --arg enable_anytls_reality "$ENABLE_ANYTLS_REALITY" \
-      "$PORT_HISTORY_FILTER"'{origin_addr:$origin_addr,origin_ipv6:$origin_ipv6,preferred_ip:$preferred_ip,preferred_ipv6:$preferred_ipv6,ws_server:$ws_server,enabled_ws_argo:($enable_ws_argo=="1"),enabled_ss2022:($enable_ss2022=="1"),ss2022_port:(if $enable_ss2022=="1" then ($ss2022_port|tonumber) else null end),ss2022_password:$ss2022_password,enabled_snell_v6:($enable_snell_v6=="1"),snell_v6_port:(if $enable_snell_v6=="1" then ($snell_v6_port|tonumber) else null end),snell_v6_psk:$snell_v6_psk,snell_v6_mode:$snell_v6_mode,argo_port:(if $enable_ws_argo=="1" then ($argo_port|tonumber) else null end),argo_mode:$argo_mode,argo_server:$argo_server,argo_uuid:$argo_uuid,argo_path:$argo_path,argo_host:$argo_host,argo_tunnel_name:$argo_tunnel_name,tls_domain:$tls_domain,ws_host:$ws_host,reality_sni:$reality_sni,enabled_anytls:($enable_anytls=="1"),enabled_ws_tls:($enable_ws_tls=="1"),enabled_vless_reality:($enable_vless_reality=="1"),enabled_naive:($enable_naive=="1"),enabled_anytls_reality:($enable_anytls_reality=="1"),anytls_port:(if $enable_anytls=="1" then ($anytls_port|tonumber) else null end),ws_port:(if $enable_ws_tls=="1" then ($ws_port|tonumber) else null end),reality_port:(if $enable_vless_reality=="1" then ($reality_port|tonumber) else null end),naive_port:(if $enable_naive=="1" then ($naive_port|tonumber) else null end),anyreality_port:(if $enable_anytls_reality=="1" then ($anyreality_port|tonumber) else null end),naive_username:$naive_username,naive_password:$naive_password,anyreality_password:$anyreality_password,anyreality_private:$anyreality_private,anyreality_public:$anyreality_public,anyreality_sid:$anyreality_sid,anytls_password:$anytls_password,ws_uuid:$ws_uuid,reality_uuid:$reality_uuid,reality_private:$reality_private,reality_public:$reality_public,reality_sid:$reality_sid,ws_path:$ws_path,cert_file:$cert_file,key_file:$key_file,cert_mode:$cert_mode,cf_zone_name:$cf_zone_name,node_prefix:$node_prefix,node_ip_mode:$node_ip_mode} | .port_history = ($saved_ports + active_ports)' > "$tmp"; then
+      "$PORT_HISTORY_FILTER"'{enabled_trojan:($enable_trojan=="1"),trojan_port:(if $enable_trojan!="1" then null else ($trojan_port|tonumber) end),trojan_password:$trojan_password,origin_addr:$origin_addr,origin_ipv6:$origin_ipv6,preferred_ip:$preferred_ip,preferred_ipv6:$preferred_ipv6,ws_server:$ws_server,enabled_ws_argo:($enable_ws_argo=="1"),enabled_ss2022:($enable_ss2022=="1"),ss2022_port:(if $enable_ss2022=="1" then ($ss2022_port|tonumber) else null end),ss2022_password:$ss2022_password,enabled_snell_v6:($enable_snell_v6=="1"),snell_v6_port:(if $enable_snell_v6=="1" then ($snell_v6_port|tonumber) else null end),snell_v6_psk:$snell_v6_psk,snell_v6_mode:$snell_v6_mode,argo_port:(if $enable_ws_argo=="1" then ($argo_port|tonumber) else null end),argo_mode:$argo_mode,argo_server:$argo_server,argo_uuid:$argo_uuid,argo_path:$argo_path,argo_host:$argo_host,argo_tunnel_name:$argo_tunnel_name,tls_domain:$tls_domain,ws_host:$ws_host,reality_sni:$reality_sni,enabled_anytls:($enable_anytls=="1"),enabled_ws_tls:($enable_ws_tls=="1"),enabled_vless_reality:($enable_vless_reality=="1"),enabled_naive:($enable_naive=="1"),enabled_anytls_reality:($enable_anytls_reality=="1"),anytls_port:(if $enable_anytls=="1" then ($anytls_port|tonumber) else null end),ws_port:(if $enable_ws_tls=="1" then ($ws_port|tonumber) else null end),reality_port:(if $enable_vless_reality=="1" then ($reality_port|tonumber) else null end),naive_port:(if $enable_naive=="1" then ($naive_port|tonumber) else null end),anyreality_port:(if $enable_anytls_reality=="1" then ($anyreality_port|tonumber) else null end),naive_username:$naive_username,naive_password:$naive_password,anyreality_password:$anyreality_password,anyreality_private:$anyreality_private,anyreality_public:$anyreality_public,anyreality_sid:$anyreality_sid,anytls_password:$anytls_password,ws_uuid:$ws_uuid,reality_uuid:$reality_uuid,reality_private:$reality_private,reality_public:$reality_public,reality_sid:$reality_sid,ws_path:$ws_path,cert_file:$cert_file,key_file:$key_file,cert_mode:$cert_mode,cf_zone_name:$cf_zone_name,node_prefix:$node_prefix,node_ip_mode:$node_ip_mode} | .port_history = ($saved_ports + active_ports)' > "$tmp"; then
         rm -f "$tmp"
         warn '无法生成 manager.json；原有管理状态未更改。'
         return 1
@@ -3463,6 +3477,9 @@ save_state() {
 load_state() {
     [ -s "$STATE_FILE" ] || err '没有找到配置。请先运行安装向导。'
     PORT_HISTORY=$(jq -c "$PORT_HISTORY_FILTER"'(.port_history | usable_ports) + active_ports' "$STATE_FILE")
+    ENABLE_TROJAN=$(jq -r 'if .enabled_trojan == true then 1 else 0 end' "$STATE_FILE")
+    TROJAN_PORT=$(jq -r '.trojan_port // empty' "$STATE_FILE")
+    TROJAN_PASSWORD=$(jq -r '.trojan_password // empty' "$STATE_FILE")
     ORIGIN_ADDR=$(jq -r '.origin_addr // ""' "$STATE_FILE")
     ORIGIN_IPV6=$(jq -r '.origin_ipv6 // ""' "$STATE_FILE")
     PREFERRED_IP=$(jq -r '.preferred_ip // ""' "$STATE_FILE")
@@ -3548,6 +3565,7 @@ derive_runtime_needs() {
     NEED_CERT=0
     NEED_ORIGIN=0
     [ "$ENABLE_ANYTLS" = 1 ] && NEED_CERT=1 && NEED_ORIGIN=1
+    [ "${ENABLE_TROJAN:-0}" = 1 ] && NEED_CERT=1 && NEED_ORIGIN=1
     [ "$ENABLE_NAIVE" = 1 ] && NEED_CERT=1 && NEED_ORIGIN=1
     [ "$ENABLE_VLESS_REALITY" = 1 ] && NEED_ORIGIN=1
     [ "$ENABLE_ANYTLS_REALITY" = 1 ] && NEED_ORIGIN=1
@@ -3591,6 +3609,7 @@ build_config() {
     esac
 
     jq -n \
+      --arg enable_trojan "${ENABLE_TROJAN:-0}" --arg trojan_port "${TROJAN_PORT:-}" --arg trojan_password "${TROJAN_PASSWORD:-}" \
       --arg listen_addr "$listen_addr" \
       --arg direct_strategy "$direct_strategy" \
       --arg rejected_cidr "$rejected_cidr" \
@@ -3633,6 +3652,7 @@ build_config() {
       --argjson enable_anytls_reality "$([ "$ENABLE_ANYTLS_REALITY" = 1 ] && printf true || printf false)" \
       '{log:{level:"info",timestamp:true},dns:{servers:[{type:"local",tag:"system-dns"}],final:"system-dns"},inbounds:[
         (if $enable_anytls then {type:"anytls",tag:"anytls-in",listen:$listen_addr,listen_port:($anytls_port|tonumber),users:[{name:"primary",password:$anytls_password}],tls:{enabled:true,server_name:$tls_domain,certificate_path:$cert_file,key_path:$key_file}} else empty end),
+        (if $enable_trojan == "1" then {type:"trojan",tag:"trojan-in",listen:$listen_addr,listen_port:($trojan_port|tonumber),users:[{name:"primary",password:$trojan_password}],tls:{enabled:true,server_name:$tls_domain,certificate_path:$cert_file,key_path:$key_file}} else empty end),
         (if $enable_ws_tls then {type:"vless",tag:"vless-ws-tls-in",listen:$listen_addr,listen_port:($ws_port|tonumber),users:[{uuid:$ws_uuid}],tls:{enabled:true,server_name:$tls_domain,alpn:["http/1.1"],certificate_path:$cert_file,key_path:$key_file},transport:{type:"ws",path:$ws_path}} else empty end),
         (if $enable_ss2022 then {type:"shadowsocks",tag:"ss2022-in",listen:$listen_addr,listen_port:($ss2022_port|tonumber),method:$ss2022_method,password:$ss2022_password} else empty end),
         (if $enable_snell_v6 then {type:"snell",tag:"snell-v6-in",listen:$listen_addr,listen_port:($snell_v6_port|tonumber),version:6,psk:$snell_v6_psk,mode:$snell_v6_mode} else empty end),
@@ -4308,6 +4328,23 @@ copy_nodes() {
     python3 "$copy_helper" export --state "$STATE_FILE"
 }
 
+copy_naive_nodes() {
+    bundled_helper="$(dirname "$0")/scripts/sb-subscription.py"
+    if [ -s "$bundled_helper" ]; then
+        copy_helper=$bundled_helper
+    elif [ -s "$SUBSCRIPTION_BIN" ]; then
+        installed_helper_hash=$(sha256sum "$SUBSCRIPTION_BIN" 2>/dev/null || true)
+        if [ "${installed_helper_hash%% *}" != "$SUBSCRIPTION_SHA256" ]; then
+            warn '订阅导出程序版本过旧；请先运行 sb-manager subscription update，再重新复制 Naive 分享链接。'
+            return 1
+        fi
+        copy_helper=$SUBSCRIPTION_BIN
+    else
+        err '找不到节点导出程序，请先运行 sb-manager subscription setup。'
+    fi
+    python3 "$copy_helper" export --state "$STATE_FILE" --format naive.txt
+}
+
 show_nodes() {
     argo_node_host=${ARGO_HOST:-}
     argo_node_server=${ARGO_SERVER:-$argo_node_host}
@@ -4327,6 +4364,14 @@ show_nodes() {
     if ! write_snell_v6_client_json; then
         warn 'Snell v6 客户端配置生成失败；请检查所选源站地址和配置目录。'
     fi
+    copy_config=""
+    naive_share_links=""
+    if [ "$ENABLE_NAIVE" = 1 ]; then
+        naive_share_links=$(copy_naive_nodes 2>/dev/null) || naive_share_links=""
+    fi
+    if [ "$NAIVE_CLIENT_READY" = 1 ] || [ "${2:-}" = with-copy ]; then
+        copy_config=$(copy_nodes) || copy_config=""
+    fi
     WS_PATH_ENC=$(jq -nr --arg path "$WS_PATH" '$path | @uri')
     nodes_tmp=$(umask 077; mktemp "$APP_DIR/nodes.txt.tmp.XXXXXX") || { warn '无法创建安全的节点信息临时文件。'; return 1; }
     {
@@ -4342,6 +4387,11 @@ show_nodes() {
                 tag=$(node_tag "$origin_family" "$ORIGIN_ADDR" anytls); tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
                 ANYTLS_LINK="anytls://${ANYTLS_PASSWORD}@${origin_uri}:${ANYTLS_PORT}/?sni=${TLS_DOMAIN}#${tag_uri}"
                 printf '[%s] AnyTLS | 地址：%s | TCP：%s\n%s\n\n' "$tag" "$ORIGIN_ADDR" "$ANYTLS_PORT" "$ANYTLS_LINK"
+            fi
+            if [ "${ENABLE_TROJAN:-0}" = 1 ]; then
+                tag=$(node_tag "$origin_family" "$ORIGIN_ADDR" trojan); tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
+                TROJAN_LINK="trojan://${TROJAN_PASSWORD}@${origin_uri}:${TROJAN_PORT}?security=tls&type=tcp&sni=${TLS_DOMAIN}#${tag_uri}"
+                printf '[%s] Trojan | 地址：%s | TCP：%s\n%s\n\n' "$tag" "$ORIGIN_ADDR" "$TROJAN_PORT" "$TROJAN_LINK"
             fi
             if [ "$ENABLE_ANYTLS_REALITY" = 1 ]; then
                 tag=$(node_tag "$origin_family" "$ORIGIN_ADDR" anytls+reality); tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
@@ -4384,6 +4434,11 @@ sb-manager nodes\n\n'
                 ANYTLS6_LINK="anytls://${ANYTLS_PASSWORD}@${origin6_uri}:${ANYTLS_PORT}/?sni=${TLS_DOMAIN}#${tag_uri}"
                 printf '[%s] AnyTLS | 地址：[%s] | TCP：%s\n%s\n\n' "$tag" "$ORIGIN_IPV6" "$ANYTLS_PORT" "$ANYTLS6_LINK"
             fi
+            if [ "${ENABLE_TROJAN:-0}" = 1 ]; then
+                tag=$(node_tag IPv6 "$ORIGIN_IPV6" trojan); tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
+                TROJAN6_LINK="trojan://${TROJAN_PASSWORD}@${origin6_uri}:${TROJAN_PORT}?security=tls&type=tcp&sni=${TLS_DOMAIN}#${tag_uri}"
+                printf '[%s] Trojan | 地址：[%s] | TCP：%s\n%s\n\n' "$tag" "$ORIGIN_IPV6" "$TROJAN_PORT" "$TROJAN6_LINK"
+            fi
             if [ "$ENABLE_ANYTLS_REALITY" = 1 ]; then
                 tag=$(node_tag IPv6 "$ORIGIN_IPV6" anytls+reality); tag_uri=$(jq -nr --arg tag "$tag" '$tag | @uri')
                 ANYREALITY6_LINK="anytls://${ANYREALITY_PASSWORD}@${origin6_uri}:${ANYREALITY_PORT}?security=reality&type=tcp&sni=${REALITY_SNI}&fp=chrome&pbk=${ANYREALITY_PUBLIC}&sid=${ANYREALITY_SID}#${tag_uri}"
@@ -4423,21 +4478,39 @@ sb-manager nodes\n\n'
 
         if [ "$ENABLE_NAIVE" = 1 ]; then
             if [ "$NAIVE_CLIENT_READY" = 1 ]; then
-                tag=$(node_tag_single naiveproxy "$NAIVE_CLIENT_SERVER")
+                tag=$(node_tag_single "${NAIVE_PORT}-naiveproxy" "$NAIVE_CLIENT_SERVER")
                 printf '[%s] NaiveProxy | server：%s | server_port：%s | tls.server_name：%s\n' \
                     "$tag" "$NAIVE_CLIENT_SERVER" "$NAIVE_PORT" "$TLS_DOMAIN"
+                if [ -n "$naive_share_links" ]; then
+                    printf 'NaiveProxy 标准分享链接（naive+https://）：\n%s\n' "$naive_share_links"
+                    printf '单独复制 Naive 分享链接：sb-manager nodes naive-copy\n'
+                    printf 'Naive 专用订阅：在上方 HTTPS 订阅列表中选择 naive.txt。\n'
+                    printf '重要：此标准 URI 使用 TLS 域名作为连接地址和 SNI；该域名必须 DNS Only 直达 VPS，不能使用 Cloudflare 橙云代理。\n'
+                else
+                    printf 'NaiveProxy 分享链接未生成：请检查 Naive 用户名、密码、端口和 TLS 域名。\n'
+                fi
+                if [ -n "$copy_config" ]; then
+                    printf 'Naive 单节点复制：每行 JSON 可独立粘贴到 Karing。\n'
+                    printf '%s' "$copy_config" | jq -c '
+                        . as $profile | .outbounds[] | select(.type == "naive") | . as $node |
+                        $profile | .outbounds = [(.outbounds[0] | .outbounds = [$node.tag] | .default = $node.tag), $node, .outbounds[-1]]'
+                else
+                    jq -c . "$APP_DIR/naive-client.json"
+                    if [ -s "$APP_DIR/naive-client-ipv6.json" ]; then jq -c . "$APP_DIR/naive-client-ipv6.json"; fi
+                fi
                 printf 'sing-box 客户端 JSON：%s/naive-client.json（TCP）\n' "$APP_DIR"
                 printf 'sing-box 客户端 JSON：%s/naive-client-uot.json（TCP + UDP-over-TCP v2）\n' "$APP_DIR"
                 if [ -f "$APP_DIR/naive-client-ipv6.json" ]; then
                     printf 'IPv6 源站：[%s]\nIPv6 客户端 JSON：%s/naive-client-ipv6.json（TCP）、%s/naive-client-ipv6-uot.json（TCP + UDP-over-TCP v2）\n' "$ORIGIN_IPV6" "$APP_DIR" "$APP_DIR"
                 fi
-                printf '说明：连接使用源站 IP，TLS SNI / 证书验证使用域名；Karing 可通过“添加配置链接”导入上方 naive.json 订阅，或导入本地 TCP JSON；批量复制到 Karing 请使用节点页面末尾的完整 JSON，也可运行 sb-manager nodes copy。\n\n'
+                printf '说明：naive+https:// 标准分享链接使用域名直连；若域名经过 Cloudflare 橙云代理，请改用 naive-client.json（源站 IP + 独立 TLS SNI），不要导入标准 URI。\n'
+                printf 'JSON 批量导入：sb-manager nodes copy；Naive 分享链接批量复制：sb-manager nodes naive-copy。\n\n'
             else
                 printf '[NaiveProxy] 未生成客户端配置：请设置实际源站 IPv4 / IPv6；不会回退到 TLS 域名或 Cloudflare 边缘 IP。\n\n'
             fi
         fi
 
-        if [ "$ENABLE_WS_TLS" = 0 ] && [ "$ENABLE_WS_ARGO" = 0 ] && [ "$ENABLE_SS2022" = 0 ] && [ "$ENABLE_ANYTLS" = 0 ] && [ "$ENABLE_VLESS_REALITY" = 0 ] && [ "$ENABLE_NAIVE" = 0 ] && [ "$ENABLE_ANYTLS_REALITY" = 0 ] && [ "$ENABLE_SNELL_V6" = 0 ]; then
+        if [ "${ENABLE_TROJAN:-0}" = 0 ] && [ "$ENABLE_WS_TLS" = 0 ] && [ "$ENABLE_WS_ARGO" = 0 ] && [ "$ENABLE_SS2022" = 0 ] && [ "$ENABLE_ANYTLS" = 0 ] && [ "$ENABLE_VLESS_REALITY" = 0 ] && [ "$ENABLE_NAIVE" = 0 ] && [ "$ENABLE_ANYTLS_REALITY" = 0 ] && [ "$ENABLE_SNELL_V6" = 0 ]; then
             printf '没有启用任何协议。\n'
         fi
     } > "$nodes_tmp"
@@ -4464,7 +4537,7 @@ sb-manager nodes\n\n'
     printf '节点文件：%s/nodes.txt\n' "$APP_DIR"
     printf '===========================================\n'
     if [ "${2:-}" = with-copy ]; then
-        if copy_config=$(copy_nodes); then
+        if [ -n "$copy_config" ]; then
             printf '\n批量导入 Karing / sing-box：复制下方从 { 到 } 的完整 JSON，配置含节点凭据。\n'
             printf '%s\n' "$copy_config"
         else
@@ -4515,6 +4588,7 @@ check_installed_nodes() (
     fi
 
     [ "$ENABLE_ANYTLS" = 0 ] || check_protocol_listener tcp_listener_present AnyTLS "$ANYTLS_PORT" || check_failed=1
+    [ "${ENABLE_TROJAN:-0}" = 0 ] || check_protocol_listener tcp_listener_present Trojan "$TROJAN_PORT" || check_failed=1
     [ "$ENABLE_WS_TLS" = 0 ] || check_protocol_listener tcp_listener_present 'VLESS WS TLS' "$WS_PORT" || check_failed=1
     [ "$ENABLE_VLESS_REALITY" = 0 ] || check_protocol_listener tcp_listener_present 'VLESS Reality' "$REALITY_PORT" || check_failed=1
     [ "$ENABLE_NAIVE" = 0 ] || check_protocol_listener tcp_listener_present NaiveProxy "$NAIVE_PORT" || check_failed=1
@@ -4578,7 +4652,7 @@ overlay_install() {
     [ -s "$STATE_FILE" ] || err '找不到现有 manager.json，不能执行覆盖安装。'
     manager_state_is_valid || err '现有 manager.json 缺少已启用协议所需参数；为避免破坏原配置，停止覆盖安装。'
 
-    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6))
+    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ${ENABLE_TROJAN:-0}))
     [ "$selected_count" -gt 0 ] || err '当前没有启用的协议。'
     derive_runtime_needs
     if [ "$NEED_CERT" = 1 ]; then
@@ -4849,8 +4923,8 @@ select_protocols() (
     protocol_filter=$1
     shift
     set -f
-    protocol_status="$ENABLE_ANYTLS $ENABLE_WS_TLS $ENABLE_VLESS_REALITY $ENABLE_NAIVE $ENABLE_ANYTLS_REALITY $ENABLE_WS_ARGO $ENABLE_SS2022 $ENABLE_SNELL_V6"
-    protocol_labels='AnyTLS|VLESS WS TLS 直连|VLESS + Reality|NaiveProxy|AnyTLS + Reality|VLESS WS TLS Argo|Shadowsocks 2022|Snell v6'
+    protocol_status="$ENABLE_ANYTLS $ENABLE_WS_TLS $ENABLE_VLESS_REALITY $ENABLE_NAIVE $ENABLE_ANYTLS_REALITY $ENABLE_WS_ARGO $ENABLE_SS2022 $ENABLE_SNELL_V6 ${ENABLE_TROJAN:-0}"
+    protocol_labels='AnyTLS|VLESS WS TLS 直连|VLESS + Reality|NaiveProxy|AnyTLS + Reality|VLESS WS TLS Argo|Shadowsocks 2022|Snell v6|Trojan'
     protocol_available=''
     protocol_number=0
     for protocol_enabled in $protocol_status; do
@@ -4921,6 +4995,7 @@ add_missing_protocols() (
     add_reality=0
     add_naive=0
     add_anyreality=0
+    add_trojan=0
     add_snell_v6=0
 
     msg '========== 增量添加 sing-box 节点 =========='
@@ -4948,6 +5023,7 @@ add_missing_protocols() (
             5) add_anyreality=1; ENABLE_ANYTLS_REALITY=1 ;;
             6) add_argo=1; ENABLE_WS_ARGO=1 ;;
             7) add_ss2022=1; ENABLE_SS2022=1 ;;
+            9) add_trojan=1; ENABLE_TROJAN=1 ;;
             8) add_snell_v6=1; ENABLE_SNELL_V6=1 ;;
         esac
     done
@@ -5006,13 +5082,18 @@ apply_added_protocols() {
 
     resolve_install_addresses
 
-    add_reserved_ports="$ARGO_PORT $SS2022_PORT $SNELL_V6_PORT"
+    add_reserved_ports="${TROJAN_PORT:-} $ARGO_PORT $SS2022_PORT $SNELL_V6_PORT"
     [ "$add_old_anytls" = 0 ] || add_reserved_ports="$add_reserved_ports $add_old_anytls_port"
     [ "$add_old_ws" = 0 ] || add_reserved_ports="$add_reserved_ports $add_old_ws_port"
     [ "$add_old_reality" = 0 ] || add_reserved_ports="$add_reserved_ports $add_old_reality_port"
     [ "$add_old_naive" = 0 ] || add_reserved_ports="$add_reserved_ports $add_old_naive_port"
     [ "$add_old_anyreality" = 0 ] || add_reserved_ports="$add_reserved_ports $add_old_anyreality_port"
 
+    if [ "${add_trojan:-0}" -eq 1 ]; then
+        ask_value '新增 Trojan TCP 端口（留空自动分配）' ''
+        TROJAN_PORT=$(add_pick_port "$(trim_value "$REPLY")" Trojan tcp "$add_reserved_ports" trojan)
+        add_reserved_ports="$add_reserved_ports $TROJAN_PORT"
+    fi
     if [ "$add_anytls" -eq 1 ]; then
         ask_value '新增 AnyTLS TCP 端口（留空自动分配）' ''
         ANYTLS_PORT=$(add_pick_port "$(trim_value "$REPLY")" 'AnyTLS' tcp "$add_reserved_ports" anytls)
@@ -5114,6 +5195,7 @@ install_wizard() {
     ENABLE_ANYTLS=0; ENABLE_WS_TLS=0; ENABLE_WS_ARGO=0; ENABLE_SS2022=0; ENABLE_VLESS_REALITY=0; ENABLE_NAIVE=0; ENABLE_ANYTLS_REALITY=0; ENABLE_SNELL_V6=0; SNELL_V6_MODE=default
     msg '========== sing-box 选择性安装向导 =========='
     ask_value '安装普通 AnyTLS？(y/N)' 'n'; case "$REPLY" in y|Y|yes|YES) ENABLE_ANYTLS=1 ;; esac
+    ask_value '安装 Trojan？(y/N)' 'n'; case "$REPLY" in y|Y|yes|YES) ENABLE_TROJAN=1 ;; *) ENABLE_TROJAN=0 ;; esac
     ask_value '安装 VLESS + WS + TLS 直连？(y/N)' 'n'; case "$REPLY" in y|Y|yes|YES) ENABLE_WS_TLS=1 ;; esac
     ask_value '安装 VLESS + WS + TLS Argo？(Y/n)' 'y'; case "$REPLY" in y|Y|yes|YES) ENABLE_WS_ARGO=1 ;; esac
     ask_value '安装 VLESS + Reality？(y/N)' 'n'; case "$REPLY" in y|Y|yes|YES) ENABLE_VLESS_REALITY=1 ;; esac
@@ -5126,7 +5208,7 @@ install_wizard() {
         SNELL_V6_MODE=$(trim_value "$REPLY")
         case "$SNELL_V6_MODE" in default|unshaped) ;; *) err 'Snell v6 模式只允许 default 或 unshaped。' ;; esac
     fi
-    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6))
+    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ${ENABLE_TROJAN:-0}))
     [ "$selected_count" -gt 0 ] || err '至少选择一种协议。'
 
     ARGO_HOST=""; ARGO_TUNNEL_NAME=""; ARGO_TOKEN=""; ARGO_SERVER=""
@@ -5343,6 +5425,10 @@ generate_install_credentials() {
         PREVIOUS_WS_PORT= PREVIOUS_ARGO_PORT= PREVIOUS_NAIVE_PORT=
         PREVIOUS_REALITY_PORT= PREVIOUS_ANYREALITY_PORT=
     fi
+    if [ "${ENABLE_TROJAN:-0}" = 0 ]; then TROJAN_PASSWORD=""
+    elif [ -z "${TROJAN_PASSWORD:-}" ] || [ "${1:-}" = rotate ]; then
+        TROJAN_PASSWORD=$(openssl rand -hex 24) || err 'Trojan 密码生成失败。'
+    fi
     if [ "$ENABLE_ANYTLS" = 0 ]; then ANYTLS_PASSWORD=""
     elif [ -z "${PREVIOUS_ANYTLS_PORT:-}" ]; then ANYTLS_PASSWORD=$(openssl rand -hex 24) || err 'AnyTLS 密码生成失败。'; fi
     if [ "$ENABLE_SS2022" = 0 ]; then SS2022_PASSWORD=""
@@ -5403,7 +5489,7 @@ reuse_web_certificate() {
 
 install_from_config() {
     selected_count=0
-    for enabled in "$ENABLE_ANYTLS" "$ENABLE_WS_TLS" "$ENABLE_WS_ARGO" "$ENABLE_VLESS_REALITY" "$ENABLE_NAIVE" "$ENABLE_ANYTLS_REALITY" "$ENABLE_SS2022" "$ENABLE_SNELL_V6"; do
+    for enabled in "$ENABLE_ANYTLS" "$ENABLE_WS_TLS" "$ENABLE_WS_ARGO" "$ENABLE_VLESS_REALITY" "$ENABLE_NAIVE" "$ENABLE_ANYTLS_REALITY" "$ENABLE_SS2022" "$ENABLE_SNELL_V6" "${ENABLE_TROJAN:-0}"; do
         [ "$enabled" = 1 ] && selected_count=$((selected_count + 1))
     done
     [ "$selected_count" -gt 0 ] || err '至少选择一种协议。'
@@ -5528,6 +5614,7 @@ install_from_config() {
     install_progress 96 '配置 HTTPS IP 订阅并生成客户端节点'
     show_install_results
     msg '需要公网入站放行的 TCP 端口（Argo WS 不需要 NAT 入站端口）：'
+    [ "${ENABLE_TROJAN:-0}" = 0 ] || printf '  Trojan: %s/tcp\n' "$TROJAN_PORT"
     [ "$ENABLE_ANYTLS" = 0 ] || printf '  AnyTLS: %s/tcp\n' "$ANYTLS_PORT"
     [ "$ENABLE_VLESS_REALITY" = 0 ] || printf '  VLESS Reality: %s/tcp\n' "$REALITY_PORT"
     [ "$ENABLE_NAIVE" = 0 ] || printf '  NaiveProxy: %s/tcp\n' "$NAIVE_PORT"
@@ -5595,6 +5682,7 @@ manager_state_is_valid() {
       def enabled($k): if has($k) then .[$k] == true else true end;
       def nonempty($v): ($v | type == "string" and length > 0);
       type == "object" and
+      ((.enabled_trojan != true) or (nonempty(.trojan_password) and (.trojan_port | type == "number" and floor == . and . >= 1024 and . <= 65535))) and
       ((enabled("enabled_anytls") | not) or (nonempty(.anytls_password) and (.anytls_port | type == "number"))) and
       ((enabled("enabled_ws_tls") | not) or (nonempty(.ws_uuid) and (.ws_port | type == "number") and nonempty(.ws_path) and
         (if .ws_mode == "argo" then nonempty(.argo_host) else nonempty(.tls_domain) and ((.ws_host // "") | type == "string") end))) and
@@ -5608,15 +5696,17 @@ manager_state_is_valid() {
       ((enabled("enabled_vless_reality") | not) or (nonempty(.reality_uuid) and nonempty(.reality_private) and nonempty(.reality_public) and nonempty(.reality_sid) and (.reality_port | type == "number") and nonempty(.reality_sni))) and
       ((enabled("enabled_naive") | not) or (nonempty(.naive_username) and nonempty(.naive_password) and (.naive_port | type == "number") and nonempty(.tls_domain))) and
       ((enabled("enabled_anytls_reality") | not) or (nonempty(.anyreality_password) and nonempty(.anyreality_private) and nonempty(.anyreality_public) and nonempty(.anyreality_sid) and (.anyreality_port | type == "number") and nonempty(.reality_sni))) and
-      (if (.enabled_ss2022 == true or enabled("enabled_anytls") or enabled("enabled_naive") or enabled("enabled_vless_reality") or enabled("enabled_anytls_reality") or (.enabled_snell_v6 == true)) then (nonempty(.origin_addr) or nonempty(.origin_ipv6)) else true end) and
-      (if (enabled("enabled_anytls") or enabled("enabled_naive") or (enabled("enabled_ws_tls") and (.ws_mode // "direct") == "direct")) then nonempty(.tls_domain) and nonempty(.cert_file) and nonempty(.key_file) and nonempty(.cert_mode) else true end)
+      (if (.enabled_trojan == true or .enabled_ss2022 == true or enabled("enabled_anytls") or enabled("enabled_naive") or enabled("enabled_vless_reality") or enabled("enabled_anytls_reality") or (.enabled_snell_v6 == true)) then (nonempty(.origin_addr) or nonempty(.origin_ipv6)) else true end) and
+      (if (.enabled_trojan == true or enabled("enabled_anytls") or enabled("enabled_naive") or (enabled("enabled_ws_tls") and (.ws_mode // "direct") == "direct")) then nonempty(.tls_domain) and nonempty(.cert_file) and nonempty(.key_file) and nonempty(.cert_mode) else true end)
     ' "$STATE_FILE" >/dev/null 2>&1
 }
 
 capture_web_state() {
+    PREVIOUS_TROJAN_PORT=""
     PREVIOUS_ANYTLS_PORT=""; PREVIOUS_WS_PORT=""; PREVIOUS_ARGO_PORT=""
     PREVIOUS_REALITY_PORT=""; PREVIOUS_NAIVE_PORT=""; PREVIOUS_ANYREALITY_PORT=""; PREVIOUS_SS2022_PORT=""; PREVIOUS_SNELL_V6_PORT=""
     [ "$ENABLE_ANYTLS" = 0 ] || PREVIOUS_ANYTLS_PORT=$ANYTLS_PORT
+    [ "${ENABLE_TROJAN:-0}" = 0 ] || PREVIOUS_TROJAN_PORT=$TROJAN_PORT
     [ "$ENABLE_WS_TLS" = 0 ] || PREVIOUS_WS_PORT=$WS_PORT
     [ "$ENABLE_WS_ARGO" = 0 ] || PREVIOUS_ARGO_PORT=$ARGO_PORT
     [ "$ENABLE_VLESS_REALITY" = 0 ] || PREVIOUS_REALITY_PORT=$REALITY_PORT
@@ -5655,6 +5745,11 @@ apply_web_protocol_policy() {
     web_requested_snell_v6=$ENABLE_SNELL_V6
 
     web_preserve_old_tls=0
+    if [ "${web_old_enable_trojan:-0}" = 1 ]; then
+        [ "${ENABLE_TROJAN:-0}" = 1 ] || web_preserve_old_tls=1
+        ENABLE_TROJAN=1
+        TROJAN_PORT=${TROJAN_PORT:-$PREVIOUS_TROJAN_PORT}
+    fi
     web_preserve_old_reality=0
     web_preserve_old_argo=0
     web_preserve_old_snell=0
@@ -5838,7 +5933,7 @@ install_web_config() {
       (.argo_mode == null or .argo_mode == "fixed" or (.schema == 11 and .argo_mode == "quick")) and
       ([.origin_ipv4,.origin_ipv6,.ws_server,.argo_server,.ws_mode,.argo_host,.argo_tunnel_name,.argo_token,.tls_domain,.ws_host,.reality_sni,.node_label,.node_prefix,.snell_v6_mode,.node_ip_mode,.cert_mode,.cf_zone_name,.cf_token,.cf_email,.cf_zone_id,.manual_cert_path,.manual_key_path]
         | all(. == null or text)) and
-      (.ports | type == "object")
+      (.protocols.trojan == null or (.protocols.trojan | type == "boolean")) and (.ports | type == "object")
     ' "$web_cfg" >/dev/null 2>&1 || err '网页配置 JSON 格式不正确或版本不匹配，请刷新最新版 HTML 后重新生成命令。'
 
     web_schema=$(jq -r '.schema' "$web_cfg")
@@ -5861,6 +5956,7 @@ install_web_config() {
         fi
         web_protocol_sync=1
         capture_web_state
+        web_old_enable_trojan=${ENABLE_TROJAN:-0}
         web_old_enable_anytls=$ENABLE_ANYTLS
         web_old_enable_ws=$ENABLE_WS_TLS
         web_old_enable_argo=$ENABLE_WS_ARGO
@@ -5920,6 +6016,8 @@ install_web_config() {
         esac
     fi
     REALITY_PORT=$(web_port vless_reality "${PREVIOUS_REALITY_PORT:-}")
+    ENABLE_TROJAN=$(jq -r 'if .protocols.trojan == true then 1 else 0 end' "$web_cfg")
+    TROJAN_PORT=$(web_port trojan "${PREVIOUS_TROJAN_PORT:-}")
     NAIVE_PORT=$(web_port naive "${PREVIOUS_NAIVE_PORT:-}")
     ANYREALITY_PORT=$(web_port anytls_reality "${PREVIOUS_ANYREALITY_PORT:-}")
     cert_mode=$(web_string cert_mode); CF_ZONE_NAME=$(web_string cf_zone_name)
@@ -5928,7 +6026,7 @@ install_web_config() {
     apply_web_protocol_policy
     case "$cert_mode" in cloudflare) CERT_MODE=cloudflare ;; http01) CERT_MODE=standalone ;; manual) CERT_MODE=manual ;; none|'') CERT_MODE=none ;; *) err '不支持的证书方式。' ;; esac
 
-    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6))
+    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ${ENABLE_TROJAN:-0}))
     [ "$selected_count" -gt 0 ] || err '请至少选择一种协议。'
     derive_runtime_needs
     if [ "$NEED_CERT" = 1 ] && [ "$CERT_MODE" = manual ] && [ -n "$web_manual_cert_path$web_manual_key_path" ]; then
@@ -6378,6 +6476,7 @@ change_single_port() {
     selected_choice=${1:-}
     if [ -z "$selected_choice" ]; then
         printf '\n当前协议端口：\n'
+        printf '9. Trojan              %s/tcp\n' "$TROJAN_PORT"
         printf '1. AnyTLS              %s/tcp\n' "$ANYTLS_PORT"
         printf '2. VLESS + WS + TLS 直连 %s/tcp\n' "$WS_PORT"
         printf '3. VLESS + Reality     %s/tcp\n' "$REALITY_PORT"
@@ -6392,6 +6491,13 @@ change_single_port() {
     fi
 
     case "$selected_choice" in
+        9)
+            [ "${ENABLE_TROJAN:-0}" = 1 ] || { warn '当前未安装 Trojan。'; return 0; }
+            selected_name=Trojan
+            selected_current=$TROJAN_PORT
+            other_ports="$ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $ARGO_PORT $SS2022_PORT $SNELL_V6_PORT"
+            selected_kind=range
+            ;;
         1)
             [ "$ENABLE_ANYTLS" = 1 ] || { warn '当前未安装 AnyTLS。'; return 0; }
             selected_name='AnyTLS'
@@ -6452,6 +6558,7 @@ change_single_port() {
         *) warn '无效选择。'; return 0 ;;
     esac
 
+    [ "$selected_choice" = 9 ] || other_ports="$other_ports ${TROJAN_PORT:-}"
     selected_udp=0
     selected_transport=tcp
     if [ "$selected_kind" = ss2022 ]; then selected_udp=1; selected_transport='tcp + udp'; fi
@@ -6523,6 +6630,7 @@ change_single_port() {
 
     old_selected_port=$selected_current
     case "$selected_choice" in
+        9) TROJAN_PORT=$selected_new_port ;;
         1) ANYTLS_PORT=$selected_new_port ;;
         2) WS_PORT=$selected_new_port ;;
         6) ARGO_PORT=$selected_new_port ;;
@@ -6538,6 +6646,7 @@ change_single_port() {
     if [ "$selected_kind" = argo ] && [ "$ARGO_MODE" = quick ]; then argo_port_update=1; fi
     if ! argo_installing=$argo_port_update build_config; then
         case "$selected_choice" in
+            9) TROJAN_PORT=$old_selected_port ;;
             1) ANYTLS_PORT=$old_selected_port ;;
             2) WS_PORT=$old_selected_port ;;
             6) ARGO_PORT=$old_selected_port ;;
@@ -6559,6 +6668,8 @@ change_ports() {
     [ "$ENABLE_WS_ARGO" = 0 ] || printf 'Argo 本机端口：%s/tcp\n' "$ARGO_PORT"
     [ "$ENABLE_SS2022" = 0 ] || printf 'Shadowsocks 2022 端口：%s/tcp + udp\n' "$SS2022_PORT"
     printf '当前端口：AnyTLS=%s, WS+TLS=%s, VLESS Reality=%s, NaiveProxy=%s, AnyTLS Reality=%s, Snell v6=%s\n' "$ANYTLS_PORT" "$WS_PORT" "$REALITY_PORT" "$NAIVE_PORT" "$ANYREALITY_PORT" "$SNELL_V6_PORT"
+    old_trojan=${TROJAN_PORT:-}
+    PREVIOUS_TROJAN_PORT=$old_trojan
     old_anytls=$ANYTLS_PORT
     old_ws=$WS_PORT
     old_argo=$ARGO_PORT
@@ -6580,6 +6691,7 @@ change_ports() {
     argo_port_update=0
     if [ "$ARGO_MODE" = quick ] && [ "$ARGO_PORT" != "$old_argo" ]; then argo_port_update=1; fi
     if ! argo_installing=$argo_port_update build_config; then
+        TROJAN_PORT=$old_trojan
         ANYTLS_PORT=$old_anytls
         WS_PORT=$old_ws
         ARGO_PORT=$old_argo
@@ -6661,6 +6773,7 @@ print_protocol_field_guide() {
         6)
             msg 'Argo VLESS WS TLS：需要 Tunnel Public Hostname 和 Token，可修改连接地址、备注、本机端口、UUID 和路径。'
             msg '客户端使用 Cloudflare TLS 443；源站不需要 TLS 证书或公网入站端口。' ;;
+        9) msg 'Trojan 使用源站地址、TCP 端口、独立密码和共享 TLS 证书域名。' ;;
         7) msg 'Shadowsocks 2022 不需要证书或 SNI；使用源站地址与 TCP/UDP 端口，密钥可在专属参数中轮换。' ;;
         8) msg 'Snell v6 不需要 TLS 证书或 SNI；需要 sing-box 1.14.0+、源站 IPv4/IPv6、TCP 端口和 12–255 字节 PSK。PSK 自动生成，可在专属参数中轮换；默认 mode=default。' ;;
         3)
@@ -6689,15 +6802,15 @@ print_protocol_field_guide() {
 change_protocol_extra_settings() {
     selected_protocol=$1
     case "$selected_protocol" in
-        1)
-            old_secret=$ANYTLS_PASSWORD
-            ask_secret '新的 AnyTLS 密码（留空保持；输入 - 随机生成）'
+        1|9)
+            if [ "$selected_protocol" = 9 ]; then protocol_label=Trojan; else protocol_label=AnyTLS; fi
+            ask_secret "新的 $protocol_label 密码（留空保持；输入 - 随机生成）"
             new_secret=$(trim_value "$REPLY")
             [ -n "$new_secret" ] || return 0
             if [ "$new_secret" = '-' ]; then new_secret=$(openssl rand -hex 24); fi
             case "$new_secret" in *[!A-Za-z0-9._~-]*) warn '密码只允许字母、数字、点、下划线、波浪线和短横线。'; return 0 ;; esac
             [ "${#new_secret}" -ge 8 ] && [ "${#new_secret}" -le 128 ] || { warn '密码长度必须为 8–128 个字符。'; return 0; }
-            ANYTLS_PASSWORD=$new_secret
+            if [ "$selected_protocol" = 9 ]; then TROJAN_PASSWORD=$new_secret; else ANYTLS_PASSWORD=$new_secret; fi
             ;;
         7)
             ask_value '重新生成 Shadowsocks 2022 密钥？旧客户端需要更新节点。(y/N)' 'n'
@@ -6847,11 +6960,12 @@ remove_protocol() (
             5) ENABLE_ANYTLS_REALITY=0; ANYREALITY_PORT=""; ANYREALITY_PASSWORD=""; ANYREALITY_PRIVATE=""; ANYREALITY_PUBLIC=""; ANYREALITY_SID="" ;;
             6) ENABLE_WS_ARGO=0; removed_argo=1; ARGO_PORT=""; ARGO_UUID=""; ARGO_PATH=""; ARGO_SERVER=""; ARGO_HOST=""; ARGO_TUNNEL_NAME=""; ARGO_TOKEN="" ;;
             7) ENABLE_SS2022=0; SS2022_PORT=""; SS2022_PASSWORD="" ;;
+            9) ENABLE_TROJAN=0; TROJAN_PORT=""; TROJAN_PASSWORD="" ;;
             8) ENABLE_SNELL_V6=0; SNELL_V6_PORT=""; SNELL_V6_PSK=""; SNELL_V6_MODE=default ;;
         esac
     done
 
-    remaining_protocols=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6))
+    remaining_protocols=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ${ENABLE_TROJAN:-0}))
     if [ "$remaining_protocols" -eq 0 ]; then
         warn '不能删除最后一个协议。若要移除整个 sing-box 安装，请使用菜单 29 或执行
 sb-manager uninstall'
@@ -6889,6 +7003,7 @@ edit_selected_protocol() {
     load_state
     derive_runtime_needs
     msg '========== 选择协议并修改参数 =========='
+    printf '9. Trojan              %s\n' "$([ "$ENABLE_TROJAN" = 1 ] && printf 已安装 || printf 未安装)"
     printf '1. AnyTLS              %s\n' "$([ "$ENABLE_ANYTLS" = 1 ] && printf 已安装 || printf 未安装)"
     printf '2. VLESS WS TLS 直连   %s\n' "$([ "$ENABLE_WS_TLS" = 1 ] && printf 已安装 || printf 未安装)"
     printf '3. VLESS + Reality     %s\n' "$([ "$ENABLE_VLESS_REALITY" = 1 ] && printf 已安装 || printf 未安装)"
@@ -6901,6 +7016,7 @@ edit_selected_protocol() {
     printf '选择要修改的协议：'
     IFS= read -r selected_protocol || selected_protocol=0
     case "$selected_protocol" in
+        9) [ "$ENABLE_TROJAN" = 1 ] || { warn 'Trojan 当前未安装。'; return 0; } ;;
         1) [ "$ENABLE_ANYTLS" = 1 ] || { warn 'AnyTLS 当前未安装。'; return 0; } ;;
         2) [ "$ENABLE_WS_TLS" = 1 ] || { warn '直连 WS 当前未安装。'; return 0; } ;;
         6) [ "$ENABLE_WS_ARGO" = 1 ] || { warn 'Argo WS 当前未安装。'; return 0; } ;;
@@ -6927,7 +7043,7 @@ edit_selected_protocol() {
         case "$edit_choice" in
             1)
                 case "$selected_protocol" in
-                    1|4) change_tls_sni ;;
+                    1|4|9) change_tls_sni ;;
                     2) change_tls_sni ;;
                     6) change_argo_binding ;;
                     3|5) change_reality_sni ;;
@@ -6940,7 +7056,7 @@ edit_selected_protocol() {
             3)
                 if [ "$selected_protocol" = 6 ]; then
                     change_argo_binding
-                elif [ "$CERT_MODE" = cloudflare ] && { [ "$selected_protocol" = 1 ] || [ "$selected_protocol" = 4 ] || [ "$selected_protocol" = 2 ]; }; then
+                elif [ "$CERT_MODE" = cloudflare ] && { [ "$selected_protocol" = 1 ] || [ "$selected_protocol" = 4 ] || [ "$selected_protocol" = 9 ] || [ "$selected_protocol" = 2 ]; }; then
                     change_cloudflare_zone
                 else
                     warn '当前协议没有可编辑的 Cloudflare 域名绑定：Argo WS 修改 Public Hostname；DNS-01 TLS 协议修改 Cloudflare Zone / 证书域名。'
@@ -8187,6 +8303,7 @@ menu() {
                 printf '\n固定 Tunnel：%s | Public Hostname：%s | 连接地址：%s | 本机端口：%s' "${ARGO_TUNNEL_NAME:-未命名}" "$ARGO_HOST" "$ARGO_SERVER" "$ARGO_PORT"
             fi
         fi
+        [ "${ENABLE_TROJAN:-0}" = 0 ] || printf '\nTrojan：%s/tcp' "$TROJAN_PORT"
         [ "$ENABLE_SS2022" = 0 ] || printf '\nShadowsocks 2022：%s/tcp + udp' "$SS2022_PORT"
         [ "$ENABLE_SNELL_V6" = 0 ] || printf '\nSnell v6：%s/tcp | mode=%s' "$SNELL_V6_PORT" "$SNELL_V6_MODE"
         printf '\nReality SNI（VLESS Reality + AnyTLS Reality；默认 www.bing.com）：%s' "$REALITY_SNI"
@@ -8428,12 +8545,17 @@ sb-manager install-web-config /path/to/config.json'
                 copy_nodes
                 return $?
                 ;;
+            naive-copy)
+                [ "$#" -eq 2 ] || err '用法：sb-manager nodes naive-copy'
+                copy_naive_nodes
+                return $?
+                ;;
             add|create|wizard) shift 2; set -- add-nodes "$@" ;;
             remove) shift 2; set -- remove-nodes "$@" ;;
             regenerate) shift 2; set -- regenerate-nodes "$@" ;;
             refresh) [ "$#" -eq 2 ] || err '用法：sb-manager nodes refresh'; set -- refresh-argo-nodes ;;
             check) [ "$#" -eq 2 ] || err '用法：sb-manager nodes check'; set -- check-installed-nodes ;;
-            *) err '用法：sb-manager nodes [copy|add|wizard|remove|regenerate|refresh|check]' ;;
+            *) err '用法：sb-manager nodes [copy|naive-copy|add|wizard|remove|regenerate|refresh|check]' ;;
         esac
     fi
     if [ "${1:-}" = ws-check ] || [ "${1:-}" = ws-diagnose ]; then

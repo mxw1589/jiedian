@@ -70,7 +70,7 @@ const document = {
   }
 };
 eval(ui + `
-for(const id of ["pAnytls","pWs","pArgo","pSS2022","pReality","pNaive","pAnyReality","pSnell"]) fields[id].checked=true;
+for(const id of ["pTrojan","pAnytls","pWs","pArgo","pSS2022","pReality","pNaive","pAnyReality","pSnell"]) fields[id].checked=true;
 fields.argoMode.value="quick";
 fields.tlsDomain.value="edge.example.com";
 fields.snellMode.value="default";
@@ -94,7 +94,7 @@ process.stdout.write(JSON.stringify({http,dns,manual,relativePathRejected}));`);
     ))
     assert configs["http"]["cert_mode"] == "http01"
     assert configs["http"]["protocol_policy"] == "preserve" and configs["http"]["node_ip_mode"] == "dual"
-    assert len(configs["http"]["protocols"]) == 8 and all(configs["http"]["protocols"].values())
+    assert len(configs["http"]["protocols"]) == 9 and all(configs["http"]["protocols"].values())
     assert configs["dns"]["cf_zone_name"] == "example.com" and configs["dns"]["cf_token"] == "fixture-token"
     assert configs["manual"]["manual_cert_path"] == "/etc/ssl/fullchain.pem"
     assert configs["manual"]["manual_key_path"] == "/etc/ssl/privkey.pem"

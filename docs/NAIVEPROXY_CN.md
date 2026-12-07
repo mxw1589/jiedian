@@ -1,4 +1,4 @@
-# NaiveProxy 配置与排障指南（Jiedian Manager 1.5.6）
+# NaiveProxy 配置与排障指南（Jiedian Manager 1.5.32）
 
 ## 1. 服务端条件
 
@@ -38,11 +38,24 @@
 
 ## 3. 节点列表与导入方式
 
-`nodes.txt` 会显示 Naive 的 `server` IP、`server_port`、TLS SNI 域名和客户端 JSON 文件路径。请把 `naive-client.json` 导入支持 sing-box 配置的客户端（例如支持自定义 sing-box 配置的客户端）。运行 `sb-manager nodes copy` 并把完整 JSON 粘贴到 Karing 的添加配置入口，可以一次导入全部节点。
+`nodes.txt` 同时显示标准 `naive+https://` 分享链接、Naive 服务端口、TLS 域名，以及源站 IP + 独立 SNI 的 sing-box JSON 文件路径。标准分享链接可逐行复制，也可通过 `sb-manager nodes naive-copy` 输出纯文本链接列表；HTTPS 订阅中的 `naive.txt` 也只包含 Naive 分享链接。需要 JSON 导入时，使用 `naive-client.json`，或运行 `sb-manager nodes copy` 复制完整 sing-box 配置。
 
-标准 `naive+https://` URI 的主机字段同时承担连接目标和 TLS 身份，不能通用地表达“连接 IP + 独立 TLS SNI”。批量复制与订阅使用同一份 JSON 配置，连接地址保留为源站 IP。
+### 标准分享链接（naive+https://）
 
-两份文件均包含认证凭据，权限设为 `0600`。只通过安全方式传输，不要放入公开仓库或公开订阅。
+管理器同时生成标准 NaiveProxy 分享链接，格式为：
+
+```text
+naive+https://用户名:密码@TLS域名:端口#节点名称
+```
+
+- `naive+https://` 是 NaiveProxy 的通用分享 URI scheme；用户名、密码和节点名称会进行 URL 百分号编码。
+- URI 的主机字段同时承担连接目标与 TLS SNI / 证书身份。为保证可连接，`TLS_DOMAIN` 必须配置为 DNS Only，A / AAAA 记录直接指向 VPS 的公网源站地址。
+- 如果 `TLS_DOMAIN` 使用 Cloudflare 橙云代理，标准 URI 会连接到 Cloudflare 边缘地址，而 Naive 入站的独立 TCP 端口不能由普通 Cloudflare 橙云代理转发。此时标准 URI 不可用，应继续使用 `naive-client.json`：它连接数值型源站 IP，并将 `tls.server_name` 单独设为证书域名。
+- 若希望标准 URI 和其他 Cloudflare 橙云域名共存，需要为 Naive 单独准备一个 DNS Only 域名，并确保该域名被服务端证书覆盖；当前版本的标准 URI 使用现有 `TLS_DOMAIN`，不附加客户端不一定识别的非标准 `sni=` 参数。
+
+节点输出会显示 `naive+https://` 分享链接；运行 `sb-manager nodes naive-copy` 可只输出 Naive 分享链接，适合复制粘贴导入；HTTPS 订阅还提供 `naive.txt`（纯文本 URI 列表）。原有 `naive.json`、`naive-client.json` 和完整 sing-box JSON 仍保留，用于需要“源站 IP + 独立 SNI”的场景。
+
+分享链接、`naive.txt` 订阅以及两份客户端 JSON 均包含认证凭据。客户端 JSON 权限设为 `0600`；订阅 URL 使用私有随机令牌并设置 `Cache-Control: private, no-store`。请勿公开分享节点链接或订阅令牌。
 
 导入后，客户端本地提供 `127.0.0.1:2080` mixed 入站（HTTP + SOCKS）。如客户端本机端口冲突，先修改 JSON 中的 `listen_port`。
 

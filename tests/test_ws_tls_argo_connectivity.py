@@ -78,6 +78,7 @@ CERT_MODE=cloudflare
 CF_ZONE_NAME=example.test
 NODE_PREFIX=test
 NODE_IP_MODE=$1
+ENABLE_TROJAN=1 TROJAN_PORT=30443 TROJAN_PASSWORD=test-only
 ENABLE_ANYTLS=0 ENABLE_WS_TLS=1 ENABLE_WS_ARGO=1 ENABLE_VLESS_REALITY=0 ENABLE_NAIVE=0 ENABLE_ANYTLS_REALITY=0 ENABLE_SS2022=0 ENABLE_SNELL_V6=0
 ANYTLS_PASSWORD= ANYTLS_PORT= WS_PORT=2053 WS_UUID=11111111-1111-4111-8111-111111111111 WS_PATH=/ws-test
 REALITY_SNI= REALITY_UUID= REALITY_PRIVATE= REALITY_PUBLIC= REALITY_SID= REALITY_PORT=
@@ -111,6 +112,9 @@ cat() {
             assert ws == expected_ws, (mode, bindv6only, ws)
             assert all(i["tls"]["alpn"] == ["http/1.1"] for i in cfg["inbounds"]
                        if i["tag"].startswith("vless-ws-tls-in"))
+            trojan = next(i for i in cfg["inbounds"] if i["type"] == "trojan")
+            assert trojan["listen_port"] == 30443 and trojan["users"][0]["password"] == "test-only"
+            assert trojan["tls"]["server_name"] == "ws.example.test"
             argo = next(i for i in cfg["inbounds"] if i["tag"] == "vless-ws-argo-in")
             assert argo["listen"] == "127.0.0.1" and argo["listen_port"] == 25000
             assert argo["transport"] == {"type": "ws", "path": "/argo-test"}
@@ -162,7 +166,7 @@ sh -n connector
 CF_ARGS_FILE="$PWD/fixed.args" ./connector
 """
     harness.write_text("#!/bin/sh\nset -eu\n" + create + "\n" + body, encoding="utf-8")
-    env = dict(os.environ, PATH=f"{bin_dir}:{os.environ.get('PATH','')}")
+    env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH','')}")
     subprocess.run(["sh", str(harness)], cwd=work, env=env, check=True)
     for name, protocol in (("quick.args", "http2"), ("fixed.args", "auto")):
         args = (work / name).read_text()

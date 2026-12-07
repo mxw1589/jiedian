@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """CLI node wizard, all-protocol listener audit, and post-reboot Quick Tunnel recovery."""
 from pathlib import Path
+import json
 import os
 import subprocess
 import tempfile
@@ -8,12 +9,14 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
 
-assert '# PROJECT_VERSION=1.5.24' in SOURCE
+assert '# PROJECT_VERSION=' + json.loads((ROOT / 'release.json').read_text())['version'] in SOURCE
 assert 'add|create|wizard) shift 2; set -- add-nodes "$@"' in SOURCE
 assert 'refresh) [ "$#" -eq 2 ] || err' in SOURCE
 assert 'check) [ "$#" -eq 2 ] || err' in SOURCE
 assert 'sb-manager nodes refresh' in SOURCE
 assert 'sb-manager nodes check' in SOURCE
+assert 'naive-copy)' in SOURCE
+assert 'sb-manager nodes naive-copy' in SOURCE
 
 refresh = SOURCE[SOURCE.index('refresh_argo_nodes() ('):SOURCE.index('\nsave_state() {', SOURCE.index('refresh_argo_nodes() ('))]
 checker_start = SOURCE.index('check_protocol_listener() {')

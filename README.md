@@ -1,4 +1,14 @@
-# Jiedian 管理器 1.5.30
+# Jiedian 管理器 1.5.32
+
+## 1.5.32 更新内容
+
+- 恢复并完善 NaiveProxy 标准 `naive+https://` 分享 URI；节点列表直接显示链接，`sb-manager nodes naive-copy` 仅输出 Naive URI，HTTPS 订阅新增 `naive.txt`。凭据和节点标签按 URI 规则进行百分号编码。
+- 标准 URI 使用 TLS 域名作为连接目标和 SNI；该域名必须 DNS Only 直达 VPS。保留 sing-box JSON 的“源站 IP + 独立 SNI”模式，供 Cloudflare 橙云域名使用。
+
+## 1.5.31 更新内容
+
+- 网页或安装向导可选择 Trojan TLS，已安装的 VPS 可运行 `sb-manager nodes add 9` 增加 Trojan。节点支持 TCP 分享链接、Karing / sing-box、v2rayN 和 Clash / Mihomo 订阅。
+- 节点页面为每个 Naive 地址输出一行可独立复制的 JSON，使用订阅中的源站 IP、端口、密码和 TLS SNI。节点名称包含端口，便于辨认重新分配端口后的旧配置。
 
 ## 1.5.30 更新内容
 
@@ -120,6 +130,17 @@
 
 - 主菜单 `1` 和 `sb-manager nodes` 先显示 HTTPS 订阅链接，再显示各协议节点。已有 VPS 可在新版发布到 GitHub 后运行 `sb-manager update` 升级。
 
+## 双机串联部署工具（WS 优选 IP → 中转机 → 直连落地机）
+
+项目包额外提供两个独立部署脚本：
+
+- `deploy_landing.sh`：部署 VLESS Reality 落地机，出口为 direct。
+- `deploy_relay.sh`：部署 VLESS WS + TLS 中转机，客户端通过 Cloudflare 优选 IP 进入中转机；中转机再以数值型公网 IP 通过 VLESS Reality 直连落地机。
+
+两个脚本使用独立的 `/etc/jiedian-chain/` 配置和独立 systemd 服务，不覆盖本管理器的 `/etc/sing-box/config.json`。仅支持 Debian / Ubuntu + systemd；详细步骤、Cloudflare 设置、交接文件和排错命令见 [`docs/TWO_HOP_DEPLOY_CN.md`](docs/TWO_HOP_DEPLOY_CN.md)。
+
+部署顺序：先在落地机运行 `sh deploy_landing.sh`，将 `/root/jiedian-chain-landing-info.txt` 安全复制到中转机，再在中转机运行 `sh deploy_relay.sh`。中转机部署完成会输出可导入 Karing 等客户端的 `vless://` 节点链接。
+
 ## 命令行节点生成与恢复
 
 已有 VPS 完成首次安装后，可直接在 root SSH 终端使用：
@@ -136,11 +157,14 @@ sb-manager nodes add 2 6
 # 检查所有已安装协议的本机配置、服务和监听
 sb-manager nodes check
 
+# 只输出 NaiveProxy naive+https:// 分享链接（纯文本，可复制粘贴导入）
+sb-manager nodes naive-copy
+
 # VPS 重启后，等待/恢复临时 Argo Tunnel 并重新输出节点和订阅地址
 sb-manager nodes refresh
 ```
 
-协议编号：1 AnyTLS、2 VLESS WS TLS 直连、3 VLESS Reality、4 NaiveProxy、5 AnyTLS + Reality、6 VLESS WS Argo、7 Shadowsocks 2022、8 Snell v6。已安装协议不会出现在“可添加”列表中；新增流程会保留旧节点的端口、UUID、密码、PSK、证书和 WS 路径。
+协议编号：1 AnyTLS、2 VLESS WS TLS 直连、3 VLESS Reality、4 NaiveProxy、5 AnyTLS + Reality、6 VLESS WS Argo、7 Shadowsocks 2022、8 Snell v6、9 Trojan。已安装协议不会出现在“可添加”列表中；新增流程会保留旧节点的端口、UUID、密码、PSK、证书和 WS 路径。
 
 `nodes refresh` 只适用于临时 Quick Tunnel。它会检查 sing-box 的本机 Argo 端口、重新确保 cloudflared 服务已启用开机启动；若当前隧道已注册则复用现有域名，若未注册则启动并等待新域名。Cloudflare 临时域名可能在 VPS / cloudflared 重启后变化，完成刷新后请在客户端更新订阅或重新导入节点。固定 Tunnel 不需要此命令。
 
@@ -180,7 +204,7 @@ sb-manager ws-check
 - sing-box Naive TCP / UoT 客户端 JSON 的 `outbounds[].server` 只使用明确配置的 VPS 源站 IPv4 / IPv6，并遵守 IPv4 / IPv6 节点模式。
 - 禁止解析 TLS 域名或主机名回退来填充 `server`，避免把 Cloudflare 的 `104.21.x.x`、`172.67.x.x`、`2606:4700:...` 边缘 IP 当作 VPS 源站。
 - `tls.server_name` 继续使用证书域名，TLS 验证保持开启，不生成 `tls.insecure`。
-- `nodes.txt` 不再生成可能通过 Cloudflare DNS 连接的域名 `naive+https://` 分享链接，而是显示源站 IP、端口、TLS SNI 和 sing-box JSON 路径。请导入 `naive-client.json`；需要 UDP-over-TCP 时导入 `naive-client-uot.json`。
+- `nodes.txt` 同时显示标准 `naive+https://` 分享链接和 sing-box 源站 IP + 独立 TLS SNI 客户端 JSON。标准 URI 要求 TLS 域名 DNS Only 直达 VPS；若使用 Cloudflare 橙云，请改用 `naive-client.json` 或 `naive-client-uot.json`。
 - 如果没有明确配置的数值型源站 IP，管理器停止生成并清理旧 Naive 客户端 JSON，提示填写 VPS 实际公网地址；NAT VPS 应填写服务商提供的公网映射 IP。
 
 ## 1.5.4 更新内容
@@ -269,13 +293,13 @@ NaiveProxy 用源站数值型 IP 作为 `server`，证书域名保留在 `tls.se
 
 ### VPS IP 订阅
 
-订阅服务从 VPS 的 `/etc/sing-box/manager.json` 读取已安装节点。三个客户端使用同一个 VPS IP 和不同的订阅路径。每次拉取都会读取当前状态，包括端口、凭据和协议开关。节点的连接地址、证书 SNI 和 WebSocket Host 沿用管理器设置。
+订阅服务从 VPS 的 `/etc/sing-box/manager.json` 读取已安装节点。各客户端格式使用同一个 HTTPS 订阅服务和随机令牌，但有独立的订阅路径。每次拉取都会读取当前状态，包括端口、凭据和协议开关。节点的连接地址、证书 SNI 和 WebSocket Host 沿用管理器设置。
 
 安装完成时先显示订阅链接，再显示节点。主菜单 `1` 或 `sb-manager nodes` 可再次查看。每个客户端名称下方会单独显示完整链接，格式为 `https://公网IP:端口/sub/随机令牌/客户端配置`，IPv6 地址自动加方括号。
 
 自动安装优先使用节点配置中的公网 IP，必要时检测 VPS 公网地址。默认使用 TCP 8443，若已占用则选一个其他空闲端口。请按安装输出放行或映射实际订阅端口。Let's Encrypt IP 证书默认通过公网 TCP 443 验证；本机 443 被占用而 80 空闲时使用公网 TCP 80 验证。请放行或映射对应端口，并为后续自动续期保留验证入口。[Let's Encrypt IP 证书说明](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability)
 
-如果公网 IP 或证书验证失败，安装仍会保留并显示节点。修复后执行 `sb-manager subscription setup` 重新启用订阅。NAT VPS 可在首次启用前设置 `SB_SUBSCRIPTION_IP`、`SB_SUBSCRIPTION_PORT` 和 `SB_SUBSCRIPTION_PUBLIC_PORT`，依次指定对外 IP、本机订阅监听端口和公网映射端口。
+如果公网 IP 或证书验证失败，安装仍会保留并显示节点。修复后执行 `sb-manager subscription setup` 重新启用订阅。NAT VPS 可在首次启用前设置 `SB_SUBSCRIPTION_IP`、`SB_SUBSCRIPTION_PORT` 和 `SB_SUBSCRIPTION_PUBLIC_PORT`，依次指定对外 IP、本机订阅监听端口和公网映射端口。Naive 的 `naive.txt` 仅是分享链接列表，不通过 IP 订阅服务代理 Naive 流量；客户端最终仍会连接 `TLS_DOMAIN`。
 
 已有可信 IP 证书时，也可手动安装。把 [sb-subscription.py](scripts/sb-subscription.py) 放到 VPS，用 root 执行以下命令，并换成实际 IP 和 PEM 路径。
 
@@ -289,10 +313,11 @@ python3 scripts/sb-subscription.py install --ip 203.0.113.10 --port 8443 \
 
 | 客户端 | 订阅内容 |
 | --- | --- |
-| Clash / Mihomo 兼容订阅 | 导入 `clash.yaml`。包含 VLESS、AnyTLS TLS 和 Shadowsocks 2022。 |
+| Clash / Mihomo 兼容订阅 | 导入 `clash.yaml`。包含 Trojan、VLESS、AnyTLS TLS 和 Shadowsocks 2022。 |
 | Mihomo 1.19.34+ | 导入 `mihomo.yaml`。包含兼容订阅的协议及 Snell v6。Clash Verge 使用此订阅前需更新其 Mihomo 内核。 |
-| sing-box | 添加远程 JSON 配置。包含已安装的八种协议，NaiveProxy 和 Snell v6 需要支持相应协议的客户端内核。 |
-| v2rayN | 添加订阅并更新。包含 VLESS、AnyTLS 和 Shadowsocks 2022 分享链接。AnyTLS 需使用支持它的客户端和内核。 |
+| sing-box | 添加远程 JSON 配置。按已安装状态导出九种协议，NaiveProxy 和 Snell v6 需要支持相应协议的客户端内核。 |
+| v2rayN | 添加订阅并更新。包含 Trojan、VLESS、AnyTLS 和 Shadowsocks 2022 分享链接。AnyTLS 需使用支持它的客户端和内核。 |
+| NaiveProxy 分享链接客户端 | 添加 `naive.txt`。内容是标准 `naive+https://` URI 纯文本列表；TLS 域名必须 DNS Only 直达 VPS。Cloudflare 橙云域名请改用 sing-box `naive.json` / 本地 `naive-client.json`。 |
 
 当 VPS 没有安装某个客户端兼容的协议时，对应订阅会返回错误。
 

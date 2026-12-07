@@ -41,6 +41,7 @@ else
   echo "SKIP: node not installed; JavaScript syntax test skipped"
 fi
 sh "$ROOT/tests/test-node-export.sh"
+python3 "$ROOT/tests/test_two_hop_deploy.py"
 python3 "$ROOT/tests/test_project.py"
 python3 "$ROOT/tests/test_ports.py"
 python3 "$ROOT/tests/test_http01.py"

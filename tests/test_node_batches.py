@@ -106,11 +106,13 @@ esac
     ).encode("utf-8"))
 
     def run(*args, data=None, **flags):
-        return subprocess.run(["sh", str(harness), *args], input=data, capture_output=True,
-                              encoding="utf-8", env=dict(os.environ, **flags))
+        result = subprocess.run(["sh", str(harness), *args], input=(data or "").encode(), capture_output=True,
+                                env=dict(os.environ, **flags))
+        return subprocess.CompletedProcess(result.args, result.returncode, result.stdout.decode(), result.stderr.decode())
 
     assert run("select", "1", "6,2;6 1").stdout.split() == ["6", "2", "1"]
     assert run("select", "0", data="3;7,3\n").stdout.split() == ["3", "7"]
+    assert run("select", "0", "9").stdout.strip() == "9"
     invalid = run("select", "1", "6 7")
     assert invalid.returncode != 0 and not invalid.stdout
     assert run("select", "0", data="0\n").stdout == ""

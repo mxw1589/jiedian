@@ -2,6 +2,7 @@
 """Regression tests for IP-only NaiveProxy client generation and TLS SNI."""
 from pathlib import Path
 import json
+import os
 import subprocess
 import tempfile
 
@@ -14,6 +15,9 @@ assert "# NAIVE_ORIGIN_IP_ONLY=1" in SOURCE
 assert 'udp_over_tcp:{enabled:true,version:2}' in SOURCE
 assert 'quic:false' in SOURCE
 assert 'naive-client-uot.json' in SOURCE
+assert 'NAIVE_SHARE_URI=1' in SOURCE
+assert 'sb-manager nodes naive-copy' in SOURCE
+assert 'naive+https://' in SOURCE
 assert 'cert_matches_domain "$CERT_FILE" "$TLS_DOMAIN"' in SOURCE and "does match certificate" in SOURCE
 assert 'openssl x509 -in "$CERT_FILE" -noout -checkend 604800' in SOURCE
 assert 'openssl pkey -in "$KEY_FILE" -pubout' in SOURCE
@@ -24,7 +28,7 @@ assert '--arg server_name "$TLS_DOMAIN"' in SOURCE
 assert '"insecure"' not in SOURCE[SOURCE.index('write_naive_client_profile() {'):SOURCE.index('\nwrite_naive_client_json() {')]
 assert 'NAIVE_CLIENT_SERVER=$(naive_client_server_address)' in SOURCE
 assert "NaiveProxy 客户端 server 使用源站 IP" in SOURCE
-assert "node_tag_single naiveproxy \"$NAIVE_CLIENT_SERVER\"" in SOURCE
+assert 'node_tag_single "${NAIVE_PORT}-naiveproxy" "$NAIVE_CLIENT_SERVER"' in SOURCE
 assert "不会解析 TLS 域名" in SOURCE
 assert "naive_resolve_host_ip" not in SOURCE
 diagnosis = SOURCE.split("\ndiagnose_naive() {", 1)[1].split("\n}\n", 1)[0]
@@ -107,8 +111,10 @@ with tempfile.TemporaryDirectory(prefix="jiedian-naive-test-") as td:
     uot_out = next(x for x in uot["outbounds"] if x["type"] == "naive")
     assert "udp_over_tcp" not in tcp_out
     assert uot_out["udp_over_tcp"] == {"enabled": True, "version": 2}
-    assert (tcp_path.stat().st_mode & 0o777) == 0o600
-    assert (uot_path.stat().st_mode & 0o777) == 0o600
+    assert 'chmod 0600 "$client_json_tmp" ||' in PROFILE
+    if os.name == "posix":
+        assert (tcp_path.stat().st_mode & 0o777) == 0o600
+        assert (uot_path.stat().st_mode & 0o777) == 0o600
     ipv6_out = next(x for x in ipv6_config["outbounds"] if x["type"] == "naive")
     assert ipv6_out["server"] == "2001:db8::44"
     assert ipv6_out["tls"]["server_name"] == "proxy.example.test"

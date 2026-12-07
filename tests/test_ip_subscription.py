@@ -40,7 +40,7 @@ STATE = {
     "enabled_vless_reality": True, "reality_port": 24447, "reality_uuid": UUID,
     "reality_sni": "reality.example.com", "reality_public": "public-only", "reality_sid": "1234",
     "reality_private": "private-reality-key",
-    "enabled_naive": True, "naive_port": 24448, "naive_username": "naive", "naive_password": "naive-pass",
+    "enabled_naive": True, "naive_port": 24448, "naive_username": "naive:user@x", "naive_password": "naive:pass@/ with%chars",
     "enabled_anytls_reality": True, "anyreality_port": 24449, "anyreality_password": "reality-pass",
     "anyreality_public": "other-public-only", "anyreality_sid": "abcd",
     "enabled_snell_v6": True, "snell_v6_port": 24450, "snell_v6_psk": "a" * 64, "snell_v6_mode": "unshaped",
@@ -57,6 +57,17 @@ def assert_status(opener, url, status):
     else:
         raise AssertionError(f"Expected HTTP {status}")
 
+
+trojan_state = dict(STATE, enabled_trojan=True, trojan_password="test-only", trojan_port=30443)
+trojans = [n for n in SUB["installed_nodes"](trojan_state) if n["type"] == "trojan"]
+assert {n["server"] for n in trojans} == {STATE["origin_addr"], STATE["origin_ipv6"]}
+for node in trojans:
+    uri = urlsplit(SUB["v2rayn_uri"](node))
+    assert (uri.scheme, uri.hostname, uri.port, uri.username) == ("trojan", node["server"], 30443, "test-only")
+    assert parse_qs(uri.query)["sni"] == [STATE["tls_domain"]]
+    proxy = SUB["mihomo_proxy"](node)
+    assert proxy["password"] == node["password"] and proxy["sni"] == node["tls"]["server_name"]
+assert not any(n["type"] == "trojan" for n in SUB["installed_nodes"](STATE))
 
 nodes = SUB["installed_nodes"](dict(STATE, node_ip_mode="ipv6"))
 assert all("192.0.2." not in node["server"] for node in nodes if "transport" not in node)
@@ -169,13 +180,29 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             assert all(node["tls"]["server_name"] == "tls.example.com" for node in naive_nodes)
             assert {node["type"] for node in naive_config["outbounds"]} == {"selector", "naive", "direct"}
             assert naive_config["outbounds"][0]["outbounds"] == [node["tag"] for node in naive_nodes]
+            with opener.open(f"{origin}/naive.txt", timeout=5) as response:
+                assert response.headers["Content-Type"].startswith("text/plain")
+                assert response.headers["Cache-Control"] == "private, no-store"
+                naive_links = response.read().decode("utf-8").splitlines()
+            assert len(naive_links) == 1  # Dual-stack outbounds share one domain-based URI.
+            naive_link = urlsplit(naive_links[0])
+            assert naive_link.scheme == "naive+https"
+            assert naive_link.hostname == "tls.example.com" and naive_link.port == 24448
+            assert unquote(naive_link.username) == "naive:user@x"
+            assert unquote(naive_link.password) == "naive:pass@/ with%chars"
+            assert unquote(naive_link.fragment).startswith("测试-domain-tls.example.com-")
+            assert naive_link.hostname not in {"192.0.2.20", "2001:db8::20"}
+            copied_naive = subprocess.check_output(
+                [sys.executable, str(ROOT / "scripts" / "sb-subscription.py"), "export", "--state", str(state_file), "--format", "naive.txt"]
+            ).decode("utf-8")
+            assert copied_naive == naive_links[0] + "\n"
             with opener.open(f"{origin}/clash.yaml", timeout=5) as response:
                 yaml = response.read().decode("utf-8")
                 records = [json.loads(line[4:]) for line in yaml.splitlines() if line.startswith("  - {")]
                 assert {proxy["type"] for proxy in records[:-1]} == {"ss", "anytls", "vless"}
                 assert records[-1]["proxies"] == [proxy["name"] for proxy in records[:-1]]
                 assert STATE["snell_v6_psk"] not in yaml
-                assert "naive-pass" not in yaml and "reality-pass" not in yaml
+                assert "naive:pass@/ with%chars" not in yaml and "reality-pass" not in yaml
             with opener.open(f"{origin}/mihomo.yaml", timeout=5) as response:
                 assert response.headers["Content-Type"].startswith("application/yaml")
                 records = [json.loads(line[4:]) for line in response.read().decode("utf-8").splitlines()
@@ -419,6 +446,23 @@ write_snell_v6_client_json() { :; }
     copied = combined[combined.index(marker):].split("\n", 1)[1]
     assert copied.encode("utf-8") == clipboard
     assert any(node["type"] == "naive" for node in json.loads(copied)["outbounds"])
+    naive_setup = setup + """
+ENABLE_NAIVE=1
+TLS_DOMAIN=tls.example.com
+NAIVE_PORT=24448
+node_tag_single() { printf 'test-naive'; }
+write_naive_client_json() { NAIVE_CLIENT_SERVER=192.0.2.20; }
+"""
+    harness.write_bytes((naive_setup + display + '\ncopy_nodes() { cat clipboard.json; }\nshow_nodes "$@"\n').encode())
+    lines = show("with-subscriptions", "with-copy").splitlines()
+    singles = [json.loads(line) for line in lines if line.startswith('{"log"')]
+    original_nodes = [node for node in json.loads(copied)["outbounds"] if node["type"] == "naive"]
+    assert [profile["outbounds"][1] for profile in singles] == original_nodes
+    for profile in singles:
+        selector, naive, direct = profile["outbounds"]
+        assert selector["outbounds"] == [naive["tag"]] and selector["default"] == naive["tag"]
+        assert direct["type"] == "direct" and profile["route"]["final"] == selector["tag"]
+
 
 
     harness.write_bytes((setup + display + """

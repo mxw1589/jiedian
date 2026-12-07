@@ -127,6 +127,9 @@ def installed_nodes(state):
         if state.get("enabled_ss2022") and state.get("ss2022_password"):
             add("ss2022", "shadowsocks", host, state.get("ss2022_port"),
                 method=SS2022_METHOD, password=state["ss2022_password"])
+        if state.get("enabled_trojan") is True and state.get("trojan_password") and tls_domain:
+            add("trojan", "trojan", host, state.get("trojan_port"), password=state["trojan_password"],
+                tls=tls_settings(tls_domain))
         if state.get("enabled_anytls", True) and state.get("anytls_password") and tls_domain:
             add("anytls", "anytls", host, state.get("anytls_port"),
                 password=state["anytls_password"], tls=tls_settings(tls_domain))
@@ -147,7 +150,7 @@ def installed_nodes(state):
     if state.get("enabled_naive", True) and state.get("naive_username") and state.get("naive_password") and tls_domain:
         for host in origins:
             if address_ip(host):
-                add("naiveproxy", "naive", host, state.get("naive_port"), username=state["naive_username"],
+                add(f"{state.get('naive_port')}-naiveproxy", "naive", host, state.get("naive_port"), username=state["naive_username"],
                     password=state["naive_password"], tls=tls_settings(tls_domain))
 
     preferred = state.get("ws_server") or state.get("preferred_ip") or state.get("preferred_ipv6")
@@ -196,7 +199,7 @@ def mihomo_proxy(node, *, snell_v6=False):
     if protocol == "snell":
         if not snell_v6:
             return None
-    elif protocol not in ("shadowsocks", "anytls", "vless") or (protocol == "anytls" and reality):
+    elif protocol not in ("shadowsocks", "anytls", "vless", "trojan") or (protocol == "anytls" and reality):
         return None
     proxy = {"name": node["tag"], "type": protocol, "server": node["server"], "port": node["server_port"],
              "udp": True}
@@ -204,7 +207,7 @@ def mihomo_proxy(node, *, snell_v6=False):
         proxy.update(version=node["version"], psk=node["psk"], mode=node["mode"])
     elif protocol == "shadowsocks":
         proxy.update(type="ss", cipher=node["method"], password=node["password"])
-    elif protocol == "anytls":
+    elif protocol in ("anytls", "trojan"):
         proxy.update(password=node["password"], sni=tls["server_name"])
     elif protocol == "vless":
         proxy.update(uuid=node["uuid"], tls=True, servername=tls["server_name"])
@@ -241,12 +244,12 @@ def v2rayn_uri(node):
     fragment = quote(node["tag"], safe="")
     if protocol == "shadowsocks":
         return f'ss://{quote(node["method"], safe="")}:{quote(node["password"], safe="")}@{host_port}#{fragment}'
-    if protocol not in ("vless", "anytls"):
+    if protocol not in ("vless", "anytls", "trojan"):
         return None
     tls = node["tls"]
     reality = tls.get("reality")
     query = {"sni": tls["server_name"], "security": "tls"}
-    userinfo = node["password"] if protocol == "anytls" else node["uuid"]
+    userinfo = node["password"] if protocol in ("anytls", "trojan") else node["uuid"]
     if protocol == "vless":
         query["encryption"] = "none"
     if reality:
@@ -258,6 +261,59 @@ def v2rayn_uri(node):
         ws = node["transport"]
         query.update(type="ws", host=ws["headers"]["Host"], path=ws["path"], alpn=",".join(tls["alpn"]))
     return f'{protocol}://{quote(userinfo, safe="")}@{host_port}?{urlencode(query, quote_via=quote)}#{fragment}'
+
+
+def naive_share_uri(node):
+    """Build the de-facto NaiveProxy share URI.
+
+    The URI host is also the TLS certificate identity/SNI.  It therefore uses
+    tls.server_name, not node.server (which may be a numeric origin IP).
+    """
+    if node.get("type") != "naive":
+        return None
+    tls = node.get("tls") or {}
+    host = tls.get("server_name")
+    if not isinstance(host, str) or not host:
+        return None
+    if address_ip(host) is None and HOST_PATTERN.fullmatch(host) is None:
+        return None
+    port = node.get("server_port")
+    username = node.get("username")
+    password = node.get("password")
+    if type(port) is not int or not 1 <= port <= 65535:
+        return None
+    if not isinstance(username, str) or not username or not isinstance(password, str) or not password:
+        return None
+    # The sing-box outbounds are duplicated by origin family, but this URI
+    # dials the TLS domain. Do not label a dual-stack domain URI as IPv4/IPv6.
+    label = node.get("tag") or f"NaiveProxy-{host}-{port}"
+    origin = node.get("server")
+    suffix = f"-{origin}-{port}-naiveproxy" if isinstance(origin, str) else ""
+    if suffix and label.endswith(suffix):
+        prefix_family = label[:-len(suffix)]
+        prefix, separator, family = prefix_family.rpartition("-")
+        if separator and family in ("ipv4", "ipv6", "domain"):
+            label = f"{prefix + '-' if prefix else ''}domain-{host}-{port}-naiveproxy"
+    return (f"naive+https://{quote(username, safe='')}:{quote(password, safe='')}@"
+            f"{uri_host(host)}:{port}#{quote(label, safe='')}")
+
+
+def naive_subscription(nodes):
+    links = []
+    seen = set()
+    for node in nodes:
+        link = naive_share_uri(node)
+        if not link:
+            continue
+        # IPv4 and IPv6 JSON outbounds may share the same domain-based URI.
+        # A single domain link lets client DNS select the address family.
+        parsed_key = (node.get("tls", {}).get("server_name"), node.get("server_port"),
+                      node.get("username"), node.get("password"))
+        if parsed_key in seen:
+            continue
+        seen.add(parsed_key)
+        links.append(link)
+    return ("\n".join(links) + "\n").encode("utf-8") if links else None
 
 
 def v2rayn_subscription(nodes):
@@ -277,7 +333,8 @@ def naive_json(nodes):
 FORMATS = {
     "v2rayn.txt": ("v2rayN", "text/plain; charset=utf-8", v2rayn_subscription),
     "sing-box.json": ("sing-box", "application/json", sing_box_json),
-    "naive.json": ("Karing / sing-box（仅 NaiveProxy）", "application/json", naive_json),
+    "naive.json": ("Karing / sing-box（仅 NaiveProxy JSON）", "application/json", naive_json),
+    "naive.txt": ("NaiveProxy（naive+https:// 分享链接）", "text/plain; charset=utf-8", naive_subscription),
     "clash.yaml": ("Clash/Mihomo（兼容旧内核）", "application/yaml; charset=utf-8", clash_yaml),
     "mihomo.yaml": ("Mihomo 1.19.34+（含 Snell v6）", "application/yaml; charset=utf-8", mihomo_yaml),
 }
@@ -638,6 +695,8 @@ def main(argv=None):
     parser.add_argument("--public-port", type=listen_port, help="NAT 公网端口，与监听端口相同时可省略")
     parser.add_argument("--listen", type=ip_address, help="监听 IP，默认监听所选地址族的所有接口")
     parser.add_argument("--state", type=Path, default=APP_DIR / "manager.json")
+    parser.add_argument("--format", choices=tuple(FORMATS), default="sing-box.json",
+                        help="导出格式；默认 sing-box.json，也可指定 naive.txt")
     parser.add_argument("--token-file", type=Path, default=APP_DIR / "subscription.token")
     parser.add_argument("--cert", type=Path, help="包含该 IP 的证书链 PEM")
     parser.add_argument("--key", type=Path, help="证书私钥 PEM")
@@ -646,9 +705,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.action == "export":
-            profile = sing_box_json(installed_nodes(read_state(args.state)))
+            nodes = installed_nodes(read_state(args.state))
+            renderer = FORMATS[args.format][2]
+            profile = renderer(nodes)
             if profile is None:
-                parser.error("没有可导出的节点。")
+                parser.error("没有可导出的兼容节点。")
             sys.stdout.buffer.write(profile)
             return
         if args.action == "run-service" or (args.action in ("urls", "install", "rotate", "check") and args.ip is None):
