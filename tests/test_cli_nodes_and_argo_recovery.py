@@ -89,7 +89,7 @@ CONFIG_FILE="$PWD/config.json"
 SERVICE_KIND=systemd
 systemctl() { [ "$1 $2 $3" = 'is-active --quiet sing-box' ]; }
 tcp_listener_present() { [ " ${MISSING_TCP:-} " != " $1 " ]; }
-udp_listener_present() { [ "${UDP_READY:-yes}" = yes ] && [ "$1" = 2022 ]; }
+udp_listener_present() { [ "${UDP_READY:-yes}" = yes ] && [ "${MISSING_UDP:-}" != "$1" ] && { [ "$1" = 2022 ] || [ "$1" = 24453 ]; }; }
 cloudflared_service_active() { [ "${TUNNEL_READY:-yes}" = yes ]; }
 argo_quick_hostname() { [ "${TUNNEL_READY:-yes}" = yes ] && printf 'test.trycloudflare.com'; }
 ENABLE_ANYTLS=1 ANYTLS_PORT=1001
@@ -100,6 +100,7 @@ ENABLE_ANYTLS_REALITY=1 ANYREALITY_PORT=1005
 ENABLE_WS_ARGO=1 ARGO_MODE=quick ARGO_PORT=1006
 ENABLE_SS2022=1 SS2022_PORT=2022
 ENABLE_SNELL_V6=1 SNELL_V6_PORT=1008
+ENABLE_TUIC=1 TUIC_PORT=24453
 '''
     script = work / "check.sh"
     script.write_text(harness + "\n" + checker + r'''
@@ -108,12 +109,15 @@ check_installed_nodes
     result = subprocess.run(["sh", str(script)], cwd=work, text=True, capture_output=True)
     assert result.returncode == 0, result.stdout + result.stderr
     for label in ("AnyTLS", "VLESS WS TLS", "VLESS Reality", "NaiveProxy", "AnyTLS + Reality",
-                  "Argo loopback WS", "Shadowsocks 2022 TCP", "Shadowsocks 2022 UDP", "Snell v6"):
+                  "Argo loopback WS", "Shadowsocks 2022 TCP", "Shadowsocks 2022 UDP", "Snell v6", "TUIC v5"):
         assert label in result.stdout, (label, result.stdout)
 
     failed = subprocess.run(["sh", str(script)], cwd=work, text=True, capture_output=True,
                             env=dict(os.environ, MISSING_TCP="1003"))
     assert failed.returncode != 0
     assert "VLESS Reality" in failed.stderr
+    udp_failed = subprocess.run(["sh", str(script)], cwd=work, text=True, capture_output=True,
+                                env=dict(os.environ, MISSING_UDP="24453"))
+    assert udp_failed.returncode != 0 and "TUIC v5" in udp_failed.stderr, udp_failed.stdout + udp_failed.stderr
 
 print("PASS: CLI wizard aliases, Quick Tunnel post-reboot recovery/reuse, and all-protocol TCP/UDP listener audit")

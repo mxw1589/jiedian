@@ -130,6 +130,14 @@ def installed_nodes(state):
         if state.get("enabled_trojan") is True and state.get("trojan_password") and tls_domain:
             add("trojan", "trojan", host, state.get("trojan_port"), password=state["trojan_password"],
                 tls=tls_settings(tls_domain))
+        if (state.get("enabled_tuic") is True and state.get("tuic_uuid") and state.get("tuic_password")
+                and tls_domain and state.get("tuic_congestion_control", "bbr") in ("bbr", "cubic", "new_reno")):
+            tuic_tls = tls_settings(tls_domain)
+            tuic_tls["alpn"] = ["h3"]
+            add("tuic", "tuic", host, state.get("tuic_port"), uuid=state["tuic_uuid"],
+                password=state["tuic_password"], congestion_control=state.get("tuic_congestion_control", "bbr"),
+                udp_relay_mode="native", zero_rtt_handshake=False,
+                heartbeat="10s", tls=tuic_tls)
         if state.get("enabled_anytls", True) and state.get("anytls_password") and tls_domain:
             add("anytls", "anytls", host, state.get("anytls_port"),
                 password=state["anytls_password"], tls=tls_settings(tls_domain))
@@ -199,7 +207,7 @@ def mihomo_proxy(node, *, snell_v6=False):
     if protocol == "snell":
         if not snell_v6:
             return None
-    elif protocol not in ("shadowsocks", "anytls", "vless", "trojan") or (protocol == "anytls" and reality):
+    elif protocol not in ("shadowsocks", "anytls", "vless", "trojan", "tuic") or (protocol == "anytls" and reality):
         return None
     proxy = {"name": node["tag"], "type": protocol, "server": node["server"], "port": node["server_port"],
              "udp": True}
@@ -209,6 +217,16 @@ def mihomo_proxy(node, *, snell_v6=False):
         proxy.update(type="ss", cipher=node["method"], password=node["password"])
     elif protocol in ("anytls", "trojan"):
         proxy.update(password=node["password"], sni=tls["server_name"])
+    elif protocol == "tuic":
+        if not snell_v6:
+            return None
+        proxy.update(uuid=node["uuid"], password=node["password"], sni=tls["server_name"],
+                     alpn=tls.get("alpn", ["h3"]), **{
+                         "congestion-controller": node.get("congestion_control", "bbr"),
+                         "udp-relay-mode": node.get("udp_relay_mode", "native"),
+                         "reduce-rtt": True,
+                         "skip-cert-verify": False,
+                     })
     elif protocol == "vless":
         proxy.update(uuid=node["uuid"], tls=True, servername=tls["server_name"])
         if reality:
@@ -244,6 +262,17 @@ def v2rayn_uri(node):
     fragment = quote(node["tag"], safe="")
     if protocol == "shadowsocks":
         return f'ss://{quote(node["method"], safe="")}:{quote(node["password"], safe="")}@{host_port}#{fragment}'
+    if protocol == "tuic":
+        tls = node.get("tls", {})
+        query = {
+            "congestion_control": node.get("congestion_control", "bbr"),
+            "udp_relay_mode": node.get("udp_relay_mode", "native"),
+            "alpn": ",".join(tls.get("alpn", ["h3"])),
+            "sni": tls.get("server_name", ""),
+            "allow_insecure": "0",
+        }
+        userinfo = f'{quote(node["uuid"], safe="")}:{quote(node["password"], safe="")}'
+        return f'tuic://{userinfo}@{host_port}?{urlencode(query, quote_via=quote)}#{fragment}'
     if protocol not in ("vless", "anytls", "trojan"):
         return None
     tls = node["tls"]
@@ -330,13 +359,24 @@ def naive_json(nodes):
     return sing_box_json([node for node in nodes if node["type"] == "naive"])
 
 
+def tuic_subscription(nodes):
+    links = [link for node in nodes if node.get("type") == "tuic" if (link := v2rayn_uri(node))]
+    return ("\n".join(links) + "\n").encode("utf-8") if links else None
+
+
+def tuic_json(nodes):
+    return sing_box_json([node for node in nodes if node.get("type") == "tuic"])
+
+
 FORMATS = {
     "v2rayn.txt": ("v2rayN", "text/plain; charset=utf-8", v2rayn_subscription),
     "sing-box.json": ("sing-box", "application/json", sing_box_json),
     "naive.json": ("Karing / sing-box（仅 NaiveProxy JSON）", "application/json", naive_json),
     "naive.txt": ("NaiveProxy（naive+https:// 分享链接）", "text/plain; charset=utf-8", naive_subscription),
+    "tuic.txt": ("TUIC v5（tuic:// 分享链接）", "text/plain; charset=utf-8", tuic_subscription),
+    "tuic.json": ("sing-box（仅 TUIC v5）", "application/json", tuic_json),
     "clash.yaml": ("Clash/Mihomo（兼容旧内核）", "application/yaml; charset=utf-8", clash_yaml),
-    "mihomo.yaml": ("Mihomo 1.19.34+（含 Snell v6）", "application/yaml; charset=utf-8", mihomo_yaml),
+    "mihomo.yaml": ("Mihomo（含 TUIC v5 / Snell v6）", "application/yaml; charset=utf-8", mihomo_yaml),
 }
 
 
@@ -696,7 +736,7 @@ def main(argv=None):
     parser.add_argument("--listen", type=ip_address, help="监听 IP，默认监听所选地址族的所有接口")
     parser.add_argument("--state", type=Path, default=APP_DIR / "manager.json")
     parser.add_argument("--format", choices=tuple(FORMATS), default="sing-box.json",
-                        help="导出格式；默认 sing-box.json，也可指定 naive.txt")
+                        help="导出格式；默认 sing-box.json，也可指定 naive.txt 或 tuic.txt")
     parser.add_argument("--token-file", type=Path, default=APP_DIR / "subscription.token")
     parser.add_argument("--cert", type=Path, help="包含该 IP 的证书链 PEM")
     parser.add_argument("--key", type=Path, help="证书私钥 PEM")

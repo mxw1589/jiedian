@@ -1,15 +1,17 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.32
-# AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + Snell v6
+# PROJECT_VERSION=1.5.33
+# AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + TUIC v5 + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
-# CLI port conflicts may fall back; web Schema 7/8/9/10/11 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
+# CLI port conflicts may fall back; web Schema 7/8/9/10/11/12 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
 # WEB_CONFIG_MODE=1; web single-server configuration; overlay install preserves existing settings
 # WEB_NAIVE_IP_SNI_PROFILE=1; WEB_NAIVE_H2_ALPN=1; WEB_NAIVE_UOT_CLIENT=1; WEB_NAIVE_DIAGNOSTICS=1
-# WEB_CONFIG_SCHEMA=11; WEB_CONFIG_SCHEMA=10; WEB_CONFIG_SCHEMA=9; WEB_CONFIG_SCHEMA=8; WEB_CONFIG_SCHEMA=7; WEB_CONFIG_SCHEMA=6; WEB_CONFIG_SCHEMA=5
+# WEB_CONFIG_SCHEMA=12; WEB_CONFIG_SCHEMA=11; WEB_CONFIG_SCHEMA=10; WEB_CONFIG_SCHEMA=9; WEB_CONFIG_SCHEMA=8; WEB_CONFIG_SCHEMA=7; WEB_CONFIG_SCHEMA=6; WEB_CONFIG_SCHEMA=5
 # WEB_PROTOCOL_POLICY=1; preserve unselected existing protocols or replace with selected set
 # WEB_NODE_IP_MODE=1; generate dual-stack, IPv4-only, or IPv6-only node endpoints
 # WEB_SNELL_V6=1; requires sing-box >= 1.14.0; emits protected sing-box client JSON
+# WEB_TUIC_V5=1; TLS/QUIC/UDP inbound, tuic:// links and sing-box/Mihomo subscriptions
+# WARP_WIREGUARD_ENDPOINT_OUTBOUND=1; global sing-box egress via WGCF profile and Cloudflare WARP
 # WEB_WS_PREFERENCES=1
 # CF_DIAGNOSTICS=1; direct IPv4/IPv6, Cloudflare challenge and WARP comparison
 # WARP_BACKEND_SELECTION=1; prefer healthy active backend and avoid SOCKS port conflicts
@@ -41,7 +43,7 @@ PORT_HISTORY_FILTER='
     def usable_ports:
         if type == "object" then
             with_entries(select(.key as $key |
-                (["trojan","anytls","ws_tls","ws_argo","vless_reality","naive","anytls_reality","ss2022","snell_v6"] | index($key)) != null and
+                (["trojan","anytls","ws_tls","ws_argo","vless_reality","naive","anytls_reality","ss2022","snell_v6","tuic"] | index($key)) != null and
                 (.value | type == "number" and . >= 1024 and . <= 65535 and floor == .)))
         else {} end;
     def active_ports:
@@ -49,15 +51,16 @@ PORT_HISTORY_FILTER='
         {trojan:.trojan_port,anytls:.anytls_port,
          ws_tls:(if $legacy_argo then null else .ws_port end),
          ws_argo:(if $legacy_argo then .ws_port else .argo_port end),
-         vless_reality:.reality_port,naive:.naive_port,anytls_reality:.anyreality_port,ss2022:.ss2022_port,snell_v6:.snell_v6_port} |
+         vless_reality:.reality_port,naive:.naive_port,anytls_reality:.anyreality_port,ss2022:.ss2022_port,snell_v6:.snell_v6_port,tuic:.tuic_port} |
         usable_ports;
 '
 STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='06e0d0806574cb76bc89ef2e25efb6b8bc60a52e983def38f72925e341fc55a4'
+SUBSCRIPTION_SHA256='e29cfa724bda8a8f464e0abaf7c9504e08f33898de7fc265da7710cd7220d774'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
+WARP_OUTBOUND_STATE_FILE="$APP_DIR/warp-outbound.json"
 WARP_PROXY_PORT=40000
 MANAGER_RELEASE_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/release.json'
 MANAGER_RAW_BASE='https://raw.githubusercontent.com/mxw1589/jiedian/main'
@@ -90,6 +93,11 @@ SNELL_V6_PORT=""
 SNELL_V6_PSK=""
 SNELL_V6_MODE=default
 ENABLE_SNELL_V6=0
+TUIC_PORT=""
+TUIC_UUID=""
+TUIC_PASSWORD=""
+TUIC_CONGESTION_CONTROL=bbr
+ENABLE_TUIC=0
 # Selective protocol installation. Missing flags in old manager.json are treated as enabled.
 ENABLE_ANYTLS=1
 ENABLE_WS_TLS=1
@@ -1374,6 +1382,7 @@ assign_ports() {
     NAIVE_PORT=$(normalize_optional_port "$NAIVE_PORT" 'NaiveProxy') || exit 1
     ANYREALITY_PORT=$(normalize_optional_port "$ANYREALITY_PORT" 'AnyTLS + Reality') || exit 1
     SNELL_V6_PORT=$(normalize_optional_port "$SNELL_V6_PORT" 'Snell v6') || exit 1
+    TUIC_PORT=$(normalize_optional_port "$TUIC_PORT" 'TUIC v5') || exit 1
 
     [ "$ENABLE_ANYTLS" = 1 ] || ANYTLS_PORT=""
     [ "$ENABLE_WS_TLS" = 1 ] || WS_PORT=""
@@ -1383,11 +1392,12 @@ assign_ports() {
     [ "$ENABLE_NAIVE" = 1 ] || NAIVE_PORT=""
     [ "$ENABLE_ANYTLS_REALITY" = 1 ] || ANYREALITY_PORT=""
     [ "$ENABLE_SNELL_V6" = 1 ] || SNELL_V6_PORT=""
+    [ "$ENABLE_TUIC" = 1 ] || TUIC_PORT=""
 
     used_ports=""
     reserved_ports=""
     if [ "${web_schema:-}" = 7 ] || [ "${web_schema:-}" = 8 ] || [ "${web_schema:-}" = 9 ] || [ "${web_schema:-}" = 10 ] || [ "${web_schema:-}" = 11 ] || [ "$PORT_HISTORY" != '{}' ]; then
-        reserved_ports="$TROJAN_PORT $ANYTLS_PORT $WS_PORT $ARGO_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT"
+        reserved_ports="$TROJAN_PORT $ANYTLS_PORT $WS_PORT $ARGO_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT"
     fi
     if [ "$PORT_HISTORY" != '{}' ] && [ "${web_replace_config:-0}" = 0 ]; then
         reserve_history_port "$ENABLE_ANYTLS" "$ANYTLS_PORT" anytls 0; ANYTLS_PORT=${history_choice:-$ANYTLS_PORT}
@@ -1399,9 +1409,10 @@ assign_ports() {
         reserve_history_port "$ENABLE_ANYTLS_REALITY" "$ANYREALITY_PORT" anytls_reality 0; ANYREALITY_PORT=${history_choice:-$ANYREALITY_PORT}
         reserve_history_port "$ENABLE_SS2022" "$SS2022_PORT" ss2022 1; SS2022_PORT=${history_choice:-$SS2022_PORT}
         reserve_history_port "$ENABLE_SNELL_V6" "$SNELL_V6_PORT" snell_v6 0; SNELL_V6_PORT=${history_choice:-$SNELL_V6_PORT}
+        reserve_history_port "$ENABLE_TUIC" "$TUIC_PORT" tuic 1; TUIC_PORT=${history_choice:-$TUIC_PORT}
     fi
     PORT_FALLBACK_USED=0
-    for protocol_name in 'Trojan' 'AnyTLS' 'VLESS WS TLS' 'VLESS WS Argo' 'VLESS Reality' 'NaiveProxy' 'AnyTLS + Reality' 'Shadowsocks 2022' 'Snell v6'; do
+    for protocol_name in 'Trojan' 'AnyTLS' 'VLESS WS TLS' 'VLESS WS Argo' 'VLESS Reality' 'NaiveProxy' 'AnyTLS + Reality' 'Shadowsocks 2022' 'Snell v6' 'TUIC v5'; do
         case "$protocol_name" in
             'AnyTLS') enabled=$ENABLE_ANYTLS; item_port=$ANYTLS_PORT ;;
             'Trojan') enabled=${ENABLE_TROJAN:-0}; item_port=$TROJAN_PORT ;;
@@ -1412,22 +1423,23 @@ assign_ports() {
             'NaiveProxy') enabled=$ENABLE_NAIVE; item_port=$NAIVE_PORT ;;
             'AnyTLS + Reality') enabled=$ENABLE_ANYTLS_REALITY; item_port=$ANYREALITY_PORT ;;
             'Snell v6') enabled=$ENABLE_SNELL_V6; item_port=$SNELL_V6_PORT ;;
+            'TUIC v5') enabled=$ENABLE_TUIC; item_port=$TUIC_PORT ;;
         esac
         [ "$enabled" = 1 ] || continue
 
         if [ -n "$item_port" ]; then
             case " $used_ports " in
                 *" $item_port "*)
-                    [ "${web_schema:-}" != 7 ] && [ "${web_schema:-}" != 8 ] && [ "${web_schema:-}" != 9 ] && [ "${web_schema:-}" != 10 ] && [ "${web_schema:-}" != 11 ] || err "$protocol_name 的端口 $item_port 与其他所选协议重复。请修改网页端口后重试。"
+                    [ "${web_schema:-}" != 7 ] && [ "${web_schema:-}" != 8 ] && [ "${web_schema:-}" != 9 ] && [ "${web_schema:-}" != 10 ] && [ "${web_schema:-}" != 11 ] && [ "${web_schema:-}" != 12 ] || err "$protocol_name 的端口 $item_port 与其他所选协议重复。请修改网页端口后重试。"
                     warn "$protocol_name 指定端口 $item_port 与已选择协议重复；将自动随机分配。"
                     item_port=""
                     PORT_FALLBACK_USED=1
                     ;;
                 *)
-                    if ! check_udp_port="$([ "$protocol_name" = 'Shadowsocks 2022' ] && printf 1 || printf 0)" manual_port_available "$item_port" \
+                    if ! check_udp_port="$([ "$protocol_name" = 'Shadowsocks 2022' ] || [ "$protocol_name" = 'TUIC v5' ] && printf 1 || printf 0)" manual_port_available "$item_port" \
                         "$PREVIOUS_ANYTLS_PORT" "$PREVIOUS_WS_PORT" "$PREVIOUS_REALITY_PORT" \
-                        "$PREVIOUS_NAIVE_PORT" "$PREVIOUS_ANYREALITY_PORT" "${PREVIOUS_ARGO_PORT:-}" "${PREVIOUS_SS2022_PORT:-}" "${PREVIOUS_SNELL_V6_PORT:-}" "${PREVIOUS_TROJAN_PORT:-}"; then
-                        [ "${web_schema:-}" != 7 ] && [ "${web_schema:-}" != 8 ] && [ "${web_schema:-}" != 9 ] && [ "${web_schema:-}" != 10 ] && [ "${web_schema:-}" != 11 ] || err "$protocol_name 的端口 $item_port 已被占用。请修改网页端口后重试。"
+                        "$PREVIOUS_NAIVE_PORT" "$PREVIOUS_ANYREALITY_PORT" "${PREVIOUS_ARGO_PORT:-}" "${PREVIOUS_SS2022_PORT:-}" "${PREVIOUS_SNELL_V6_PORT:-}" "${PREVIOUS_TROJAN_PORT:-}" "${PREVIOUS_TUIC_PORT:-}"; then
+                        [ "${web_schema:-}" != 7 ] && [ "${web_schema:-}" != 8 ] && [ "${web_schema:-}" != 9 ] && [ "${web_schema:-}" != 10 ] && [ "${web_schema:-}" != 11 ] && [ "${web_schema:-}" != 12 ] || err "$protocol_name 的端口 $item_port 已被占用。请修改网页端口后重试。"
                         warn "$protocol_name 指定 TCP 端口 $item_port 已被其他程序占用；将自动随机分配。"
                         item_port=""
                         PORT_FALLBACK_USED=1
@@ -1440,6 +1452,7 @@ assign_ports() {
             case "$protocol_name" in
                 'VLESS WS TLS') item_port=$(pick_random_ws_port $used_ports $reserved_ports) || err 'WS TLS 无可用的 Cloudflare HTTPS 代理端口。' ;;
                 'Shadowsocks 2022') item_port=$(check_udp_port=1 pick_random_range_port 10000 65535 $used_ports $reserved_ports) || err '无法为 Shadowsocks 2022 分配空闲 TCP/UDP 端口。' ;;
+                'TUIC v5') item_port=$(check_udp_port=1 pick_random_range_port 10000 65535 $used_ports $reserved_ports) || err '无法为 TUIC v5 分配空闲 UDP 端口。' ;;
                 'VLESS WS Argo') item_port=$(pick_random_range_port 10000 65535 $used_ports $reserved_ports) || err '无法为 Argo 本机 WS 分配空闲端口。' ;;
                 *) item_port=$(pick_random_range_port 10000 65535 $used_ports $reserved_ports) || err "无法为 $protocol_name 分配可用端口。" ;;
             esac
@@ -1455,10 +1468,11 @@ assign_ports() {
             'NaiveProxy') NAIVE_PORT=$item_port ;;
             'AnyTLS + Reality') ANYREALITY_PORT=$item_port ;;
             'Snell v6') SNELL_V6_PORT=$item_port ;;
+            'TUIC v5') TUIC_PORT=$item_port ;;
         esac
     done
 
-    msg "已选择协议端口：Trojan=${TROJAN_PORT:-未安装}，AnyTLS=${ANYTLS_PORT:-未安装}，WS TLS=${WS_PORT:-未安装}，Argo=${ARGO_PORT:-未安装}，VLESS Reality=${REALITY_PORT:-未安装}，NaiveProxy=${NAIVE_PORT:-未安装}，AnyTLS Reality=${ANYREALITY_PORT:-未安装}，Shadowsocks 2022=${SS2022_PORT:-未安装}，Snell v6=${SNELL_V6_PORT:-未安装}"
+    msg "已选择协议端口：Trojan=${TROJAN_PORT:-未安装}，AnyTLS=${ANYTLS_PORT:-未安装}，WS TLS=${WS_PORT:-未安装}，Argo=${ARGO_PORT:-未安装}，VLESS Reality=${REALITY_PORT:-未安装}，NaiveProxy=${NAIVE_PORT:-未安装}，AnyTLS Reality=${ANYREALITY_PORT:-未安装}，Shadowsocks 2022=${SS2022_PORT:-未安装}，Snell v6=${SNELL_V6_PORT:-未安装}，TUIC=${TUIC_PORT:-未安装}"
     if [ "$PORT_FALLBACK_USED" -eq 1 ]; then
         warn '至少一个手动端口发生冲突，已自动改用空闲随机端口。请检查 NAT 映射和防火墙。'
     fi
@@ -1502,6 +1516,10 @@ ask_ports() {
         ask_value 'Snell v6 TCP 端口（留空自动分配）' "$SNELL_V6_PORT"
         SNELL_V6_PORT=$REPLY
     else SNELL_V6_PORT=""; fi
+    if [ "$ENABLE_TUIC" = 1 ]; then
+        ask_value 'TUIC v5 UDP 端口（留空自动分配）' "$TUIC_PORT"
+        TUIC_PORT=$REPLY
+    else TUIC_PORT=""; fi
 }
 
 ipv6_kernel_enabled() {
@@ -3421,6 +3439,8 @@ save_state() {
       --arg snell_v6_psk "$SNELL_V6_PSK" \
       --arg snell_v6_mode "$SNELL_V6_MODE" \
       --arg enable_snell_v6 "$ENABLE_SNELL_V6" \
+      --arg tuic_port "$TUIC_PORT" --arg tuic_uuid "$TUIC_UUID" --arg tuic_password "$TUIC_PASSWORD" \
+      --arg tuic_congestion_control "$TUIC_CONGESTION_CONTROL" --arg enable_tuic "$ENABLE_TUIC" \
       --arg enable_ws_argo "$ENABLE_WS_ARGO" \
       --arg argo_mode "${ARGO_MODE:-fixed}" \
       --arg argo_port "$ARGO_PORT" \
@@ -3461,7 +3481,7 @@ save_state() {
       --arg enable_vless_reality "$ENABLE_VLESS_REALITY" \
       --arg enable_naive "$ENABLE_NAIVE" \
       --arg enable_anytls_reality "$ENABLE_ANYTLS_REALITY" \
-      "$PORT_HISTORY_FILTER"'{enabled_trojan:($enable_trojan=="1"),trojan_port:(if $enable_trojan!="1" then null else ($trojan_port|tonumber) end),trojan_password:$trojan_password,origin_addr:$origin_addr,origin_ipv6:$origin_ipv6,preferred_ip:$preferred_ip,preferred_ipv6:$preferred_ipv6,ws_server:$ws_server,enabled_ws_argo:($enable_ws_argo=="1"),enabled_ss2022:($enable_ss2022=="1"),ss2022_port:(if $enable_ss2022=="1" then ($ss2022_port|tonumber) else null end),ss2022_password:$ss2022_password,enabled_snell_v6:($enable_snell_v6=="1"),snell_v6_port:(if $enable_snell_v6=="1" then ($snell_v6_port|tonumber) else null end),snell_v6_psk:$snell_v6_psk,snell_v6_mode:$snell_v6_mode,argo_port:(if $enable_ws_argo=="1" then ($argo_port|tonumber) else null end),argo_mode:$argo_mode,argo_server:$argo_server,argo_uuid:$argo_uuid,argo_path:$argo_path,argo_host:$argo_host,argo_tunnel_name:$argo_tunnel_name,tls_domain:$tls_domain,ws_host:$ws_host,reality_sni:$reality_sni,enabled_anytls:($enable_anytls=="1"),enabled_ws_tls:($enable_ws_tls=="1"),enabled_vless_reality:($enable_vless_reality=="1"),enabled_naive:($enable_naive=="1"),enabled_anytls_reality:($enable_anytls_reality=="1"),anytls_port:(if $enable_anytls=="1" then ($anytls_port|tonumber) else null end),ws_port:(if $enable_ws_tls=="1" then ($ws_port|tonumber) else null end),reality_port:(if $enable_vless_reality=="1" then ($reality_port|tonumber) else null end),naive_port:(if $enable_naive=="1" then ($naive_port|tonumber) else null end),anyreality_port:(if $enable_anytls_reality=="1" then ($anyreality_port|tonumber) else null end),naive_username:$naive_username,naive_password:$naive_password,anyreality_password:$anyreality_password,anyreality_private:$anyreality_private,anyreality_public:$anyreality_public,anyreality_sid:$anyreality_sid,anytls_password:$anytls_password,ws_uuid:$ws_uuid,reality_uuid:$reality_uuid,reality_private:$reality_private,reality_public:$reality_public,reality_sid:$reality_sid,ws_path:$ws_path,cert_file:$cert_file,key_file:$key_file,cert_mode:$cert_mode,cf_zone_name:$cf_zone_name,node_prefix:$node_prefix,node_ip_mode:$node_ip_mode} | .port_history = ($saved_ports + active_ports)' > "$tmp"; then
+      "$PORT_HISTORY_FILTER"'{enabled_trojan:($enable_trojan=="1"),trojan_port:(if $enable_trojan!="1" then null else ($trojan_port|tonumber) end),trojan_password:$trojan_password,origin_addr:$origin_addr,origin_ipv6:$origin_ipv6,preferred_ip:$preferred_ip,preferred_ipv6:$preferred_ipv6,ws_server:$ws_server,enabled_ws_argo:($enable_ws_argo=="1"),enabled_ss2022:($enable_ss2022=="1"),ss2022_port:(if $enable_ss2022=="1" then ($ss2022_port|tonumber) else null end),ss2022_password:$ss2022_password,enabled_snell_v6:($enable_snell_v6=="1"),snell_v6_port:(if $enable_snell_v6=="1" then ($snell_v6_port|tonumber) else null end),snell_v6_psk:$snell_v6_psk,snell_v6_mode:$snell_v6_mode,enabled_tuic:($enable_tuic=="1"),tuic_port:(if $enable_tuic=="1" then ($tuic_port|tonumber) else null end),tuic_uuid:$tuic_uuid,tuic_password:$tuic_password,tuic_congestion_control:$tuic_congestion_control,argo_port:(if $enable_ws_argo=="1" then ($argo_port|tonumber) else null end),argo_mode:$argo_mode,argo_server:$argo_server,argo_uuid:$argo_uuid,argo_path:$argo_path,argo_host:$argo_host,argo_tunnel_name:$argo_tunnel_name,tls_domain:$tls_domain,ws_host:$ws_host,reality_sni:$reality_sni,enabled_anytls:($enable_anytls=="1"),enabled_ws_tls:($enable_ws_tls=="1"),enabled_vless_reality:($enable_vless_reality=="1"),enabled_naive:($enable_naive=="1"),enabled_anytls_reality:($enable_anytls_reality=="1"),anytls_port:(if $enable_anytls=="1" then ($anytls_port|tonumber) else null end),ws_port:(if $enable_ws_tls=="1" then ($ws_port|tonumber) else null end),reality_port:(if $enable_vless_reality=="1" then ($reality_port|tonumber) else null end),naive_port:(if $enable_naive=="1" then ($naive_port|tonumber) else null end),anyreality_port:(if $enable_anytls_reality=="1" then ($anyreality_port|tonumber) else null end),naive_username:$naive_username,naive_password:$naive_password,anyreality_password:$anyreality_password,anyreality_private:$anyreality_private,anyreality_public:$anyreality_public,anyreality_sid:$anyreality_sid,anytls_password:$anytls_password,ws_uuid:$ws_uuid,reality_uuid:$reality_uuid,reality_private:$reality_private,reality_public:$reality_public,reality_sid:$reality_sid,ws_path:$ws_path,cert_file:$cert_file,key_file:$key_file,cert_mode:$cert_mode,cf_zone_name:$cf_zone_name,node_prefix:$node_prefix,node_ip_mode:$node_ip_mode} | .port_history = ($saved_ports + active_ports)' > "$tmp"; then
         rm -f "$tmp"
         warn '无法生成 manager.json；原有管理状态未更改。'
         return 1
@@ -3498,6 +3518,11 @@ load_state() {
     SS2022_PORT=$(jq -r '.ss2022_port // ""' "$STATE_FILE")
     SS2022_PASSWORD=$(jq -r '.ss2022_password // ""' "$STATE_FILE")
     ENABLE_SNELL_V6=$(jq -r 'if .enabled_snell_v6 == true then "1" else "0" end' "$STATE_FILE")
+    ENABLE_TUIC=$(jq -r 'if .enabled_tuic == true then "1" else "0" end' "$STATE_FILE")
+    TUIC_PORT=$(jq -r '.tuic_port // ""' "$STATE_FILE")
+    TUIC_UUID=$(jq -r '.tuic_uuid // ""' "$STATE_FILE")
+    TUIC_PASSWORD=$(jq -r '.tuic_password // ""' "$STATE_FILE")
+    TUIC_CONGESTION_CONTROL=$(jq -r '.tuic_congestion_control // "bbr"' "$STATE_FILE")
     SNELL_V6_PORT=$(jq -r '.snell_v6_port // ""' "$STATE_FILE")
     SNELL_V6_PSK=$(jq -r '.snell_v6_psk // ""' "$STATE_FILE")
     SNELL_V6_MODE=$(jq -r '.snell_v6_mode // "default"' "$STATE_FILE")
@@ -3567,10 +3592,12 @@ derive_runtime_needs() {
     [ "$ENABLE_ANYTLS" = 1 ] && NEED_CERT=1 && NEED_ORIGIN=1
     [ "${ENABLE_TROJAN:-0}" = 1 ] && NEED_CERT=1 && NEED_ORIGIN=1
     [ "$ENABLE_NAIVE" = 1 ] && NEED_CERT=1 && NEED_ORIGIN=1
+    [ "$ENABLE_TUIC" = 1 ] && NEED_CERT=1 && NEED_ORIGIN=1
     [ "$ENABLE_VLESS_REALITY" = 1 ] && NEED_ORIGIN=1
     [ "$ENABLE_ANYTLS_REALITY" = 1 ] && NEED_ORIGIN=1
     [ "$ENABLE_SS2022" = 1 ] && NEED_ORIGIN=1
     [ "$ENABLE_SNELL_V6" = 1 ] && NEED_ORIGIN=1
+    [ "$ENABLE_TUIC" = 1 ] && NEED_ORIGIN=1
     if [ "$ENABLE_WS_TLS" = 1 ]; then NEED_CERT=1; fi
 }
 
@@ -3619,6 +3646,8 @@ build_config() {
       --arg snell_v6_port "$SNELL_V6_PORT" \
       --arg snell_v6_psk "$SNELL_V6_PSK" \
       --arg snell_v6_mode "$SNELL_V6_MODE" \
+      --arg tuic_port "$TUIC_PORT" --arg tuic_uuid "$TUIC_UUID" --arg tuic_password "$TUIC_PASSWORD" --arg tuic_congestion_control "$TUIC_CONGESTION_CONTROL" \
+      --argjson enable_tuic "$( [ "$ENABLE_TUIC" = 1 ] && printf true || printf false )" \
       --argjson enable_ss2022 "$([ "$ENABLE_SS2022" = 1 ] && printf true || printf false)" \
       --argjson enable_snell_v6 "$([ "$ENABLE_SNELL_V6" = 1 ] && printf true || printf false)" \
       --arg argo_port "$ARGO_PORT" \
@@ -3656,6 +3685,7 @@ build_config() {
         (if $enable_ws_tls then {type:"vless",tag:"vless-ws-tls-in",listen:$listen_addr,listen_port:($ws_port|tonumber),users:[{uuid:$ws_uuid}],tls:{enabled:true,server_name:$tls_domain,alpn:["http/1.1"],certificate_path:$cert_file,key_path:$key_file},transport:{type:"ws",path:$ws_path}} else empty end),
         (if $enable_ss2022 then {type:"shadowsocks",tag:"ss2022-in",listen:$listen_addr,listen_port:($ss2022_port|tonumber),method:$ss2022_method,password:$ss2022_password} else empty end),
         (if $enable_snell_v6 then {type:"snell",tag:"snell-v6-in",listen:$listen_addr,listen_port:($snell_v6_port|tonumber),version:6,psk:$snell_v6_psk,mode:$snell_v6_mode} else empty end),
+        (if $enable_tuic then {type:"tuic",tag:"tuic-in",listen:$listen_addr,listen_port:($tuic_port|tonumber),users:[{uuid:$tuic_uuid,password:$tuic_password}],congestion_control:$tuic_congestion_control,zero_rtt_handshake:false,heartbeat:"10s",tls:{enabled:true,alpn:["h3"],certificate_path:$cert_file,key_path:$key_file}} else empty end),
         (if $enable_ws_argo then {type:"vless",tag:"vless-ws-argo-in",listen:"127.0.0.1",listen_port:($argo_port|tonumber),users:[{name:"primary",uuid:$argo_uuid}],transport:{type:"ws",path:$argo_path}} else empty end),
         (if $enable_vless_reality then {type:"vless",tag:"vless-reality-in",listen:$listen_addr,listen_port:($reality_port|tonumber),users:[{uuid:$reality_uuid,flow:"xtls-rprx-vision"}],tls:{enabled:true,server_name:$reality_sni,reality:{enabled:true,handshake:{server:$reality_sni,server_port:443},private_key:$reality_private,short_id:[$reality_sid]}}} else empty end),
         (if $enable_naive then {type:"naive",tag:"naive-in",network:"tcp",listen:$listen_addr,listen_port:($naive_port|tonumber),users:[{username:$naive_username,password:$naive_password}],tls:{enabled:true,server_name:$tls_domain,alpn:["h2"],certificate_path:$cert_file,key_path:$key_file}} else empty end),
@@ -3713,6 +3743,42 @@ build_config() {
                 warp_routing_applied=1
             fi
         fi
+    fi
+    warp_outbound_applied=0
+    if [ -s "$WARP_OUTBOUND_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_OUTBOUND_STATE_FILE" 2>/dev/null)" = true ]; then
+        if [ "$warp_routing_applied" = 1 ] || { [ -s "$WARP_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null)" = true ]; }; then
+            rm -f "$tmp"
+            warn 'WARP 全局出站与 WARP 域名分流目前互斥。请先关闭其中一种模式，再重新生成配置。'
+            return 1
+        fi
+        if ! jq -e '.endpoint.type == "wireguard" and .endpoint.tag == "warp-out" and (.endpoint.private_key | type == "string" and length > 20) and (.endpoint.peers | type == "array" and length > 0)' "$WARP_OUTBOUND_STATE_FILE" >/dev/null 2>&1; then
+            rm -f "$tmp"
+            warn 'WARP 全局出站状态文件无效；原 sing-box 配置未更改。请执行 sb-manager warp outbound status 检查。'
+            return 1
+        fi
+        if ! jq --slurpfile warp "$WARP_OUTBOUND_STATE_FILE" '
+            .endpoints = ((.endpoints // []) | map(select(.tag != "warp-out")) + [$warp[0].endpoint])
+            | .route = (.route // {})
+            | .route.final = "warp-out"
+            | .route.default_domain_resolver = {server:"warp-dns"}
+            | .route.auto_detect_interface = true
+            | .dns = {
+                servers: [{type:"tls",tag:"warp-dns",server:"1.1.1.1",server_port:853,
+                           tls:{enabled:true,server_name:"cloudflare-dns.com"},detour:"warp-out"}],
+                final: "warp-dns"
+              }
+        ' "$tmp" > "$tmp.warp-outbound"; then
+            rm -f "$tmp" "$tmp.warp-outbound"
+            warn '无法生成 WARP WireGuard Endpoint 出站配置；原 sing-box 配置未更改。'
+            return 1
+        fi
+        mv -f "$tmp.warp-outbound" "$tmp" || { rm -f "$tmp" "$tmp.warp-outbound"; return 1; }
+        warp_outbound_applied=1
+    fi
+    if [ "${1:-}" = require-warp-outbound ] && [ "$warp_outbound_applied" = 0 ]; then
+        rm -f "$tmp"
+        warn 'WARP 全局出站没有启用；原 sing-box 配置未更改。'
+        return 1
     fi
     if [ "${1:-}" = require-warp ] && [ "$warp_routing_applied" = 0 ]; then
         rm -f "$tmp"
@@ -4345,6 +4411,23 @@ copy_naive_nodes() {
     python3 "$copy_helper" export --state "$STATE_FILE" --format naive.txt
 }
 
+copy_tuic_nodes() {
+    bundled_helper="$(dirname "$0")/scripts/sb-subscription.py"
+    if [ -s "$bundled_helper" ]; then
+        copy_helper=$bundled_helper
+    elif [ -s "$SUBSCRIPTION_BIN" ]; then
+        installed_helper_hash=$(sha256sum "$SUBSCRIPTION_BIN" 2>/dev/null || true)
+        if [ "${installed_helper_hash%% *}" != "$SUBSCRIPTION_SHA256" ]; then
+            warn '订阅导出程序版本过旧；请先运行 sb-manager subscription update，再重新复制 TUIC 节点。'
+            return 1
+        fi
+        copy_helper=$SUBSCRIPTION_BIN
+    else
+        err '找不到节点导出程序，请先运行 sb-manager subscription setup。'
+    fi
+    python3 "$copy_helper" export --state "$STATE_FILE" --format tuic.txt
+}
+
 show_nodes() {
     argo_node_host=${ARGO_HOST:-}
     argo_node_server=${ARGO_SERVER:-$argo_node_host}
@@ -4366,10 +4449,14 @@ show_nodes() {
     fi
     copy_config=""
     naive_share_links=""
+    tuic_share_links=""
     if [ "$ENABLE_NAIVE" = 1 ]; then
         naive_share_links=$(copy_naive_nodes 2>/dev/null) || naive_share_links=""
     fi
-    if [ "$NAIVE_CLIENT_READY" = 1 ] || [ "${2:-}" = with-copy ]; then
+    if [ "$ENABLE_TUIC" = 1 ]; then
+        tuic_share_links=$(copy_tuic_nodes 2>/dev/null) || tuic_share_links=""
+    fi
+    if [ "$NAIVE_CLIENT_READY" = 1 ] || [ "$ENABLE_TUIC" = 1 ] || [ "${2:-}" = with-copy ]; then
         copy_config=$(copy_nodes) || copy_config=""
     fi
     WS_PATH_ENC=$(jq -nr --arg path "$WS_PATH" '$path | @uri')
@@ -4476,6 +4563,16 @@ sb-manager nodes\n\n'
             printf '注意：PSK 属于敏感凭据；客户端配置文件权限为 0600。\n\n'
         fi
 
+        if [ "$ENABLE_TUIC" = 1 ]; then
+            printf 'TUIC v5 | UDP：%s | 拥塞控制：%s\n' "$TUIC_PORT" "$TUIC_CONGESTION_CONTROL"
+            if [ -n "$tuic_share_links" ]; then
+                printf 'TUIC 分享链接（tuic://）：\n%s\n' "$tuic_share_links"
+                printf '单独复制 TUIC 节点：sb-manager nodes tuic-copy\n\n'
+            else
+                printf 'TUIC 分享链接生成失败；请检查 UUID、密码、源站地址及端口。\n\n'
+            fi
+        fi
+
         if [ "$ENABLE_NAIVE" = 1 ]; then
             if [ "$NAIVE_CLIENT_READY" = 1 ]; then
                 tag=$(node_tag_single "${NAIVE_PORT}-naiveproxy" "$NAIVE_CLIENT_SERVER")
@@ -4510,7 +4607,7 @@ sb-manager nodes\n\n'
             fi
         fi
 
-        if [ "${ENABLE_TROJAN:-0}" = 0 ] && [ "$ENABLE_WS_TLS" = 0 ] && [ "$ENABLE_WS_ARGO" = 0 ] && [ "$ENABLE_SS2022" = 0 ] && [ "$ENABLE_ANYTLS" = 0 ] && [ "$ENABLE_VLESS_REALITY" = 0 ] && [ "$ENABLE_NAIVE" = 0 ] && [ "$ENABLE_ANYTLS_REALITY" = 0 ] && [ "$ENABLE_SNELL_V6" = 0 ]; then
+        if [ "${ENABLE_TROJAN:-0}" = 0 ] && [ "$ENABLE_WS_TLS" = 0 ] && [ "$ENABLE_WS_ARGO" = 0 ] && [ "$ENABLE_SS2022" = 0 ] && [ "$ENABLE_ANYTLS" = 0 ] && [ "$ENABLE_VLESS_REALITY" = 0 ] && [ "$ENABLE_NAIVE" = 0 ] && [ "$ENABLE_ANYTLS_REALITY" = 0 ] && [ "$ENABLE_SNELL_V6" = 0 ] && [ "$ENABLE_TUIC" = 0 ]; then
             printf '没有启用任何协议。\n'
         fi
     } > "$nodes_tmp"
@@ -4619,6 +4716,7 @@ check_installed_nodes() (
         check_protocol_listener udp_listener_present 'Shadowsocks 2022 UDP' "$SS2022_PORT" || check_failed=1
     fi
     [ "$ENABLE_SNELL_V6" = 0 ] || check_protocol_listener tcp_listener_present 'Snell v6' "$SNELL_V6_PORT" || check_failed=1
+    [ "$ENABLE_TUIC" = 0 ] || check_protocol_listener udp_listener_present 'TUIC v5' "$TUIC_PORT" || check_failed=1
 
     printf '\n'
     if [ "$check_failed" -eq 0 ]; then
@@ -4652,7 +4750,7 @@ overlay_install() {
     [ -s "$STATE_FILE" ] || err '找不到现有 manager.json，不能执行覆盖安装。'
     manager_state_is_valid || err '现有 manager.json 缺少已启用协议所需参数；为避免破坏原配置，停止覆盖安装。'
 
-    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ${ENABLE_TROJAN:-0}))
+    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ENABLE_TUIC + ${ENABLE_TROJAN:-0}))
     [ "$selected_count" -gt 0 ] || err '当前没有启用的协议。'
     derive_runtime_needs
     if [ "$NEED_CERT" = 1 ]; then
@@ -4713,7 +4811,7 @@ add_pick_port() {
     if [ -n "$add_requested" ]; then
         add_requested=$(normalize_optional_port "$add_requested" "$add_protocol") ||
             err "$add_protocol 端口必须是 1024–65535 的整数。"
-        if ! check_udp_port="$([ "$add_port_mode" = ss2022 ] && printf 1 || printf 0)" port_is_available "$add_requested" "$@"; then
+        if ! check_udp_port="$([ "$add_port_mode" = ss2022 ] || [ "$add_port_mode" = tuic ] && printf 1 || printf 0)" port_is_available "$add_requested" "$@"; then
             err "$add_protocol 端口 $add_requested 已被现有节点或其他进程占用；为避免修改旧节点，请选择其他端口。"
         fi
         printf '%s\n' "$add_requested"
@@ -4721,14 +4819,14 @@ add_pick_port() {
     fi
 
     if [ -n "$add_history_key" ] && [ "$PORT_HISTORY" != '{}' ] &&
-       add_previous=$(remembered_port "$add_history_key" "$([ "$add_port_mode" = ss2022 ] && printf 1 || printf 0)" "$@"); then
+       add_previous=$(remembered_port "$add_history_key" "$([ "$add_port_mode" = ss2022 ] || [ "$add_port_mode" = tuic ] && printf 1 || printf 0)" "$@"); then
         printf '%s\n' "$add_previous"
         return 0
     fi
     if [ "$add_port_mode" = ws-direct ]; then
         pick_random_ws_port "$@" || err '没有可用的 VLESS + WS 直连端口（2053、2083、2087、2096、8443）。'
-    elif [ "$add_port_mode" = ss2022 ]; then
-        check_udp_port=1 pick_random_range_port 10000 65535 "$@" || err '无法分配新的 Shadowsocks 2022 TCP/UDP 端口。'
+    elif [ "$add_port_mode" = ss2022 ] || [ "$add_port_mode" = tuic ]; then
+        check_udp_port=1 pick_random_range_port 10000 65535 "$@" || err "无法为 $add_protocol 分配新的空闲 UDP 端口。"
     else
         pick_random_range_port 10000 65535 "$@" || err "无法为 $add_protocol 分配新的空闲 TCP 端口。"
     fi
@@ -4923,8 +5021,8 @@ select_protocols() (
     protocol_filter=$1
     shift
     set -f
-    protocol_status="$ENABLE_ANYTLS $ENABLE_WS_TLS $ENABLE_VLESS_REALITY $ENABLE_NAIVE $ENABLE_ANYTLS_REALITY $ENABLE_WS_ARGO $ENABLE_SS2022 $ENABLE_SNELL_V6 ${ENABLE_TROJAN:-0}"
-    protocol_labels='AnyTLS|VLESS WS TLS 直连|VLESS + Reality|NaiveProxy|AnyTLS + Reality|VLESS WS TLS Argo|Shadowsocks 2022|Snell v6|Trojan'
+    protocol_status="$ENABLE_ANYTLS $ENABLE_WS_TLS $ENABLE_VLESS_REALITY $ENABLE_NAIVE $ENABLE_ANYTLS_REALITY $ENABLE_WS_ARGO $ENABLE_SS2022 $ENABLE_SNELL_V6 ${ENABLE_TROJAN:-0} $ENABLE_TUIC"
+    protocol_labels='AnyTLS|VLESS WS TLS 直连|VLESS + Reality|NaiveProxy|AnyTLS + Reality|VLESS WS TLS Argo|Shadowsocks 2022|Snell v6|Trojan|TUIC v5'
     protocol_available=''
     protocol_number=0
     for protocol_enabled in $protocol_status; do
@@ -4984,6 +5082,8 @@ add_missing_protocols() (
     add_old_naive_port=$NAIVE_PORT
     add_old_snell_v6=$ENABLE_SNELL_V6
     add_old_snell_v6_port=$SNELL_V6_PORT
+    add_old_tuic=$ENABLE_TUIC
+    add_old_tuic_port=$TUIC_PORT
     add_old_anyreality_port=$ANYREALITY_PORT
     add_old_argo=$ENABLE_WS_ARGO
     capture_web_state
@@ -4997,6 +5097,7 @@ add_missing_protocols() (
     add_anyreality=0
     add_trojan=0
     add_snell_v6=0
+    add_tuic=0
 
     msg '========== 增量添加 sing-box 节点 =========='
     msg '只会添加尚未部署的协议；现有节点的密码、UUID、密钥、端口和 WS 路径不会重新生成。'
@@ -5025,6 +5126,7 @@ add_missing_protocols() (
             7) add_ss2022=1; ENABLE_SS2022=1 ;;
             9) add_trojan=1; ENABLE_TROJAN=1 ;;
             8) add_snell_v6=1; ENABLE_SNELL_V6=1 ;;
+            10) add_tuic=1; ENABLE_TUIC=1 ;;
         esac
     done
 
@@ -5082,7 +5184,7 @@ apply_added_protocols() {
 
     resolve_install_addresses
 
-    add_reserved_ports="${TROJAN_PORT:-} $ARGO_PORT $SS2022_PORT $SNELL_V6_PORT"
+    add_reserved_ports="${TROJAN_PORT:-} $ARGO_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT"
     [ "$add_old_anytls" = 0 ] || add_reserved_ports="$add_reserved_ports $add_old_anytls_port"
     [ "$add_old_ws" = 0 ] || add_reserved_ports="$add_reserved_ports $add_old_ws_port"
     [ "$add_old_reality" = 0 ] || add_reserved_ports="$add_reserved_ports $add_old_reality_port"
@@ -5138,6 +5240,14 @@ apply_added_protocols() {
         SNELL_V6_MODE=$(trim_value "$REPLY")
         case "$SNELL_V6_MODE" in default|unshaped) ;; *) err 'Snell v6 模式只允许 default 或 unshaped。' ;; esac
     fi
+    if [ "$add_tuic" -eq 1 ]; then
+        ask_value '新增 TUIC v5 UDP 端口（留空自动分配）' ''
+        TUIC_PORT=$(add_pick_port "$(trim_value "$REPLY")" 'TUIC v5' tuic "$add_reserved_ports" tuic)
+        add_reserved_ports="$add_reserved_ports $TUIC_PORT"
+        ask_value 'TUIC 拥塞控制（bbr/cubic/new_reno）' 'bbr'
+        TUIC_CONGESTION_CONTROL=$(trim_value "$REPLY")
+        case "$TUIC_CONGESTION_CONTROL" in bbr|cubic|new_reno) ;; *) err 'TUIC 拥塞控制只允许 bbr、cubic 或 new_reno。' ;; esac
+    fi
     generate_install_credentials
 
     if [ "$add_argo" -eq 1 ]; then
@@ -5169,6 +5279,7 @@ apply_added_protocols() {
     [ "$add_ws" -eq 0 ] || printf '  VLESS + WS 直连：%s/tcp\n' "$WS_PORT"
     [ "$add_argo" -eq 0 ] || msg 'VLESS + WS Argo 客户端公网端口为 443；本机 WS 端口不需要 NAT 入站映射。'
     [ "$add_snell_v6" -eq 0 ] || printf '  Snell v6：%s/tcp\n' "$SNELL_V6_PORT"
+    [ "$add_tuic" -eq 0 ] || printf '  TUIC v5：%s/udp\n' "$TUIC_PORT"
 }
 
 ask_argo_install_fields() {
@@ -5192,7 +5303,7 @@ ask_argo_install_fields() {
 install_wizard() {
     need_root
     ORIGIN_ADDR=""; ORIGIN_IPV6=""; WS_SERVER=""; WS_HOST=""; NODE_IP_MODE=dual
-    ENABLE_ANYTLS=0; ENABLE_WS_TLS=0; ENABLE_WS_ARGO=0; ENABLE_SS2022=0; ENABLE_VLESS_REALITY=0; ENABLE_NAIVE=0; ENABLE_ANYTLS_REALITY=0; ENABLE_SNELL_V6=0; SNELL_V6_MODE=default
+    ENABLE_ANYTLS=0; ENABLE_WS_TLS=0; ENABLE_WS_ARGO=0; ENABLE_SS2022=0; ENABLE_VLESS_REALITY=0; ENABLE_NAIVE=0; ENABLE_ANYTLS_REALITY=0; ENABLE_SNELL_V6=0; ENABLE_TUIC=0; SNELL_V6_MODE=default; TUIC_CONGESTION_CONTROL=bbr
     msg '========== sing-box 选择性安装向导 =========='
     ask_value '安装普通 AnyTLS？(y/N)' 'n'; case "$REPLY" in y|Y|yes|YES) ENABLE_ANYTLS=1 ;; esac
     ask_value '安装 Trojan？(y/N)' 'n'; case "$REPLY" in y|Y|yes|YES) ENABLE_TROJAN=1 ;; *) ENABLE_TROJAN=0 ;; esac
@@ -5203,12 +5314,18 @@ install_wizard() {
     ask_value '安装 Shadowsocks 2022？(y/N)' 'n'; case "$REPLY" in y|Y|yes|YES) ENABLE_SS2022=1 ;; esac
     ask_value '安装 AnyTLS + Reality？(y/N)' 'n'; case "$REPLY" in y|Y|yes|YES) ENABLE_ANYTLS_REALITY=1 ;; esac
     ask_value '安装 Snell v6？(y/N)' 'n'; case "$REPLY" in y|Y|yes|YES) ENABLE_SNELL_V6=1 ;; esac
+    ask_value '安装 TUIC v5？(y/N)' 'n'; case "$REPLY" in y|Y|yes|YES) ENABLE_TUIC=1 ;; esac
+    if [ "$ENABLE_TUIC" = 1 ]; then
+        ask_value 'TUIC 拥塞控制（bbr/cubic/new_reno）' 'bbr'
+        TUIC_CONGESTION_CONTROL=$(trim_value "$REPLY")
+        case "$TUIC_CONGESTION_CONTROL" in bbr|cubic|new_reno) ;; *) err 'TUIC 拥塞控制只允许 bbr、cubic 或 new_reno。' ;; esac
+    fi
     if [ "$ENABLE_SNELL_V6" = 1 ]; then
         ask_value 'Snell v6 流量整形模式（default/unshaped）' 'default'
         SNELL_V6_MODE=$(trim_value "$REPLY")
         case "$SNELL_V6_MODE" in default|unshaped) ;; *) err 'Snell v6 模式只允许 default 或 unshaped。' ;; esac
     fi
-    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ${ENABLE_TROJAN:-0}))
+    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ENABLE_TUIC + ${ENABLE_TROJAN:-0}))
     [ "$selected_count" -gt 0 ] || err '至少选择一种协议。'
 
     ARGO_HOST=""; ARGO_TUNNEL_NAME=""; ARGO_TOKEN=""; ARGO_SERVER=""
@@ -5423,7 +5540,7 @@ generate_install_credentials() {
     if [ "${1:-}" = rotate ]; then
         PREVIOUS_ANYTLS_PORT= PREVIOUS_SS2022_PORT= PREVIOUS_SNELL_V6_PORT=
         PREVIOUS_WS_PORT= PREVIOUS_ARGO_PORT= PREVIOUS_NAIVE_PORT=
-        PREVIOUS_REALITY_PORT= PREVIOUS_ANYREALITY_PORT=
+        PREVIOUS_REALITY_PORT= PREVIOUS_ANYREALITY_PORT= PREVIOUS_TUIC_PORT=
     fi
     if [ "${ENABLE_TROJAN:-0}" = 0 ]; then TROJAN_PASSWORD=""
     elif [ -z "${TROJAN_PASSWORD:-}" ] || [ "${1:-}" = rotate ]; then
@@ -5433,6 +5550,9 @@ generate_install_credentials() {
     elif [ -z "${PREVIOUS_ANYTLS_PORT:-}" ]; then ANYTLS_PASSWORD=$(openssl rand -hex 24) || err 'AnyTLS 密码生成失败。'; fi
     if [ "$ENABLE_SS2022" = 0 ]; then SS2022_PASSWORD=""
     elif [ -z "${PREVIOUS_SS2022_PORT:-}" ]; then SS2022_PASSWORD=$(openssl rand -base64 16) || err 'Shadowsocks 2022 密码生成失败。'; fi
+    if [ "$ENABLE_TUIC" = 0 ]; then TUIC_UUID=""; TUIC_PASSWORD=""; TUIC_CONGESTION_CONTROL=bbr
+elif [ -z "${PREVIOUS_TUIC_PORT:-}" ]; then TUIC_UUID=$("$SB_BIN" generate uuid) && TUIC_PASSWORD=$(openssl rand -hex 24) || err 'TUIC 凭据生成失败。'; fi
+    case "$TUIC_CONGESTION_CONTROL" in bbr|cubic|new_reno) ;; *) err 'TUIC 拥塞控制只允许 bbr、cubic 或 new_reno。' ;; esac
     if [ "$ENABLE_SNELL_V6" = 0 ]; then SNELL_V6_PSK=""; SNELL_V6_MODE=default
     elif [ -z "${PREVIOUS_SNELL_V6_PORT:-}" ]; then SNELL_V6_PSK=$(openssl rand -hex 32) || err 'Snell v6 PSK 生成失败。'; fi
     case "$SNELL_V6_MODE" in default|unshaped) ;; *) err 'Snell v6 模式只允许 default 或 unshaped。' ;; esac
@@ -5489,7 +5609,7 @@ reuse_web_certificate() {
 
 install_from_config() {
     selected_count=0
-    for enabled in "$ENABLE_ANYTLS" "$ENABLE_WS_TLS" "$ENABLE_WS_ARGO" "$ENABLE_VLESS_REALITY" "$ENABLE_NAIVE" "$ENABLE_ANYTLS_REALITY" "$ENABLE_SS2022" "$ENABLE_SNELL_V6" "${ENABLE_TROJAN:-0}"; do
+    for enabled in "$ENABLE_ANYTLS" "$ENABLE_WS_TLS" "$ENABLE_WS_ARGO" "$ENABLE_VLESS_REALITY" "$ENABLE_NAIVE" "$ENABLE_ANYTLS_REALITY" "$ENABLE_SS2022" "$ENABLE_SNELL_V6" "$ENABLE_TUIC" "${ENABLE_TROJAN:-0}"; do
         [ "$enabled" = 1 ] && selected_count=$((selected_count + 1))
     done
     [ "$selected_count" -gt 0 ] || err '至少选择一种协议。'
@@ -5621,6 +5741,7 @@ install_from_config() {
     [ "$ENABLE_ANYTLS_REALITY" = 0 ] || printf '  AnyTLS Reality: %s/tcp\n' "$ANYREALITY_PORT"
     [ "$ENABLE_SS2022" = 0 ] || printf '  Shadowsocks 2022: %s/tcp + udp\n' "$SS2022_PORT"
     [ "$ENABLE_SNELL_V6" = 0 ] || printf '  Snell v6: %s/tcp\n' "$SNELL_V6_PORT"
+    [ "$ENABLE_TUIC" = 0 ] || printf '  TUIC v5: %s/udp（需在系统防火墙和云安全组放行 UDP）\n' "$TUIC_PORT"
     [ "$ENABLE_WS_TLS" = 0 ] || printf '  VLESS WS TLS: %s/tcp\n' "$WS_PORT"
     [ "$ENABLE_WS_ARGO" = 0 ] || msg '  VLESS WS Argo: 无需公网入站端口（cloudflared 主动出站连接）'
     printf '%s\n' '管理命令：' 'sb-manager'
@@ -5687,6 +5808,7 @@ manager_state_is_valid() {
       ((enabled("enabled_ws_tls") | not) or (nonempty(.ws_uuid) and (.ws_port | type == "number") and nonempty(.ws_path) and
         (if .ws_mode == "argo" then nonempty(.argo_host) else nonempty(.tls_domain) and ((.ws_host // "") | type == "string") end))) and
       ((.enabled_ss2022 != true) or (nonempty(.ss2022_password) and (.ss2022_port | type == "number"))) and
+      ((.enabled_tuic != true) or (nonempty(.tuic_uuid) and nonempty(.tuic_password) and (.tuic_port | type == "number" and floor == . and . >= 1024 and . <= 65535) and ((.tuic_congestion_control // "bbr") == "bbr" or (.tuic_congestion_control // "bbr") == "cubic" or (.tuic_congestion_control // "bbr") == "new_reno"))) and
       ((.enabled_snell_v6 != true) or (nonempty(.snell_v6_psk) and (.snell_v6_psk | utf8bytelength >= 12 and utf8bytelength <= 255) and
         (.snell_v6_port | type == "number" and floor == . and . >= 1 and . <= 65535) and
         ((.snell_v6_mode // "default") == "default" or (.snell_v6_mode // "default") == "unshaped"))) and
@@ -5696,15 +5818,15 @@ manager_state_is_valid() {
       ((enabled("enabled_vless_reality") | not) or (nonempty(.reality_uuid) and nonempty(.reality_private) and nonempty(.reality_public) and nonempty(.reality_sid) and (.reality_port | type == "number") and nonempty(.reality_sni))) and
       ((enabled("enabled_naive") | not) or (nonempty(.naive_username) and nonempty(.naive_password) and (.naive_port | type == "number") and nonempty(.tls_domain))) and
       ((enabled("enabled_anytls_reality") | not) or (nonempty(.anyreality_password) and nonempty(.anyreality_private) and nonempty(.anyreality_public) and nonempty(.anyreality_sid) and (.anyreality_port | type == "number") and nonempty(.reality_sni))) and
-      (if (.enabled_trojan == true or .enabled_ss2022 == true or enabled("enabled_anytls") or enabled("enabled_naive") or enabled("enabled_vless_reality") or enabled("enabled_anytls_reality") or (.enabled_snell_v6 == true)) then (nonempty(.origin_addr) or nonempty(.origin_ipv6)) else true end) and
-      (if (.enabled_trojan == true or enabled("enabled_anytls") or enabled("enabled_naive") or (enabled("enabled_ws_tls") and (.ws_mode // "direct") == "direct")) then nonempty(.tls_domain) and nonempty(.cert_file) and nonempty(.key_file) and nonempty(.cert_mode) else true end)
+      (if (.enabled_trojan == true or .enabled_ss2022 == true or enabled("enabled_anytls") or enabled("enabled_naive") or enabled("enabled_vless_reality") or enabled("enabled_anytls_reality") or (.enabled_snell_v6 == true) or (.enabled_tuic == true)) then (nonempty(.origin_addr) or nonempty(.origin_ipv6)) else true end) and
+      (if (.enabled_trojan == true or enabled("enabled_anytls") or enabled("enabled_naive") or (.enabled_tuic == true) or (enabled("enabled_ws_tls") and (.ws_mode // "direct") == "direct")) then nonempty(.tls_domain) and nonempty(.cert_file) and nonempty(.key_file) and nonempty(.cert_mode) else true end)
     ' "$STATE_FILE" >/dev/null 2>&1
 }
 
 capture_web_state() {
     PREVIOUS_TROJAN_PORT=""
     PREVIOUS_ANYTLS_PORT=""; PREVIOUS_WS_PORT=""; PREVIOUS_ARGO_PORT=""
-    PREVIOUS_REALITY_PORT=""; PREVIOUS_NAIVE_PORT=""; PREVIOUS_ANYREALITY_PORT=""; PREVIOUS_SS2022_PORT=""; PREVIOUS_SNELL_V6_PORT=""
+    PREVIOUS_REALITY_PORT=""; PREVIOUS_NAIVE_PORT=""; PREVIOUS_ANYREALITY_PORT=""; PREVIOUS_SS2022_PORT=""; PREVIOUS_SNELL_V6_PORT=""; PREVIOUS_TUIC_PORT=""
     [ "$ENABLE_ANYTLS" = 0 ] || PREVIOUS_ANYTLS_PORT=$ANYTLS_PORT
     [ "${ENABLE_TROJAN:-0}" = 0 ] || PREVIOUS_TROJAN_PORT=$TROJAN_PORT
     [ "$ENABLE_WS_TLS" = 0 ] || PREVIOUS_WS_PORT=$WS_PORT
@@ -5714,6 +5836,7 @@ capture_web_state() {
     [ "$ENABLE_ANYTLS_REALITY" = 0 ] || PREVIOUS_ANYREALITY_PORT=$ANYREALITY_PORT
     [ "$ENABLE_SS2022" = 0 ] || PREVIOUS_SS2022_PORT=$SS2022_PORT
     [ "$ENABLE_SNELL_V6" = 0 ] || PREVIOUS_SNELL_V6_PORT=$SNELL_V6_PORT
+    [ "$ENABLE_TUIC" = 0 ] || PREVIOUS_TUIC_PORT=$TUIC_PORT
     web_previous_argo=$ENABLE_WS_ARGO
     web_previous_tls_domain=$TLS_DOMAIN
     web_previous_cert_mode=$CERT_MODE
@@ -5743,6 +5866,7 @@ apply_web_protocol_policy() {
     web_requested_naive=$ENABLE_NAIVE
     web_requested_anyreality=$ENABLE_ANYTLS_REALITY
     web_requested_snell_v6=$ENABLE_SNELL_V6
+    web_requested_tuic=$ENABLE_TUIC
 
     web_preserve_old_tls=0
     if [ "${web_old_enable_trojan:-0}" = 1 ]; then
@@ -5782,6 +5906,12 @@ apply_web_protocol_policy() {
     if [ "$web_old_enable_snell_v6" = 1 ]; then
         [ "$web_requested_snell_v6" = 1 ] || web_preserve_old_snell=1
         ENABLE_SNELL_V6=1
+    fi
+    if [ "${web_old_enable_tuic:-0}" = 1 ]; then
+        [ "$web_requested_tuic" = 1 ] || web_preserve_old_tls=1
+        ENABLE_TUIC=1
+        TUIC_PORT=${TUIC_PORT:-$PREVIOUS_TUIC_PORT}
+        TUIC_CONGESTION_CONTROL=${web_old_tuic_congestion_control:-$TUIC_CONGESTION_CONTROL}
     fi
 
     # TLS domain and certificate mode are shared by AnyTLS, NaiveProxy and
@@ -5894,7 +6024,7 @@ legacy_web_selection_matches() {
     jq -e \
       --arg anytls "$ENABLE_ANYTLS" --arg ws_tls "$ENABLE_WS_TLS" --arg ws_argo "$ENABLE_WS_ARGO" \
       --arg reality "$ENABLE_VLESS_REALITY" --arg naive "$ENABLE_NAIVE" \
-      --arg anyreality "$ENABLE_ANYTLS_REALITY" --arg ss2022 "$ENABLE_SS2022" --arg snell_v6 "$ENABLE_SNELL_V6" '
+      --arg anyreality "$ENABLE_ANYTLS_REALITY" --arg ss2022 "$ENABLE_SS2022" --arg snell_v6 "$ENABLE_SNELL_V6" --arg tuic "$ENABLE_TUIC" '
         def selected($key): .protocols[$key] == true;
         def legacy_argo: .schema == 5 and selected("ws_tls") and .ws_mode == "argo";
         selected("anytls") == ($anytls == "1") and
@@ -5904,7 +6034,8 @@ legacy_web_selection_matches() {
         selected("naive") == ($naive == "1") and
         selected("anytls_reality") == ($anyreality == "1") and
         (.schema == 6 and selected("ss2022")) == ($ss2022 == "1") and
-        false == ($snell_v6 == "1")
+        ((.schema >= 9 and .schema <= 11 and selected("snell_v6")) or (.schema == 12 and selected("snell_v6"))) == ($snell_v6 == "1") and
+        (.schema == 12 and selected("tuic")) == ($tuic == "1")
       ' "$web_cfg" >/dev/null
 }
 
@@ -5920,7 +6051,7 @@ install_web_config() {
     fi
     jq -e '
       def text: type == "string" and (explode | all(. != 0 and . != 10 and . != 13));
-      type == "object" and (.schema == 5 or .schema == 6 or .schema == 7 or .schema == 8 or .schema == 9 or .schema == 10 or .schema == 11) and
+      type == "object" and (.schema == 5 or .schema == 6 or .schema == 7 or .schema == 8 or .schema == 9 or .schema == 10 or .schema == 11 or .schema == 12) and
       (.protocols | type == "object") and
       (if (.schema == 7 or .schema == 8) then
         .protocols | [.anytls,.ws_tls,.ws_argo,.vless_reality,.naive,.anytls_reality,.ss2022] | all(type == "boolean")
@@ -5929,9 +6060,15 @@ install_web_config() {
         (.snell_v6_mode == null or .snell_v6_mode == "default" or .snell_v6_mode == "unshaped") and
         (if (.schema == 10 or .schema == 11) then (.protocol_policy == "preserve" or .protocol_policy == "replace") else true end) and
         (if .schema == 11 then (.node_ip_mode == "dual" or .node_ip_mode == "ipv4" or .node_ip_mode == "ipv6") else true end)
+       elif .schema == 12 then
+        (.protocols | [.anytls,.ws_tls,.ws_argo,.vless_reality,.naive,.anytls_reality,.ss2022,.snell_v6,.tuic] | all(type == "boolean")) and
+        (.snell_v6_mode == null or .snell_v6_mode == "default" or .snell_v6_mode == "unshaped") and
+        (.tuic_congestion_control == "bbr" or .tuic_congestion_control == "cubic" or .tuic_congestion_control == "new_reno") and
+        (.protocol_policy == "preserve" or .protocol_policy == "replace") and
+        (.node_ip_mode == "dual" or .node_ip_mode == "ipv4" or .node_ip_mode == "ipv6")
        else true end) and
-      (.argo_mode == null or .argo_mode == "fixed" or (.schema == 11 and .argo_mode == "quick")) and
-      ([.origin_ipv4,.origin_ipv6,.ws_server,.argo_server,.ws_mode,.argo_host,.argo_tunnel_name,.argo_token,.tls_domain,.ws_host,.reality_sni,.node_label,.node_prefix,.snell_v6_mode,.node_ip_mode,.cert_mode,.cf_zone_name,.cf_token,.cf_email,.cf_zone_id,.manual_cert_path,.manual_key_path]
+      (.argo_mode == null or .argo_mode == "fixed" or (.schema >= 11 and .argo_mode == "quick")) and
+      ([.origin_ipv4,.origin_ipv6,.ws_server,.argo_server,.ws_mode,.argo_host,.argo_tunnel_name,.argo_token,.tls_domain,.ws_host,.reality_sni,.node_label,.node_prefix,.snell_v6_mode,.tuic_congestion_control,.node_ip_mode,.cert_mode,.cf_zone_name,.cf_token,.cf_email,.cf_zone_id,.manual_cert_path,.manual_key_path]
         | all(. == null or text)) and
       (.protocols.trojan == null or (.protocols.trojan | type == "boolean")) and (.ports | type == "object")
     ' "$web_cfg" >/dev/null 2>&1 || err '网页配置 JSON 格式不正确或版本不匹配，请刷新最新版 HTML 后重新生成命令。'
@@ -5941,14 +6078,14 @@ install_web_config() {
     case "$web_protocol_policy" in preserve|replace) ;; *) err '旧协议处理方式无效。' ;; esac
     web_replace_config=0
     case "$web_schema:$web_protocol_policy" in
-        10:replace|11:replace) web_replace_config=1 ;;
+        10:replace|11:replace|12:replace) web_replace_config=1 ;;
     esac
     web_protocol_sync=0
     if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
         if ! manager_state_is_valid; then backup_existing_install; err '现有 manager.json 无效；已备份原目录，停止覆盖。'; fi
         load_state
         derive_runtime_needs
-        if [ "$web_schema" != 7 ] && [ "$web_schema" != 8 ] && [ "$web_schema" != 9 ] && [ "$web_schema" != 10 ] && [ "$web_schema" != 11 ]; then
+        if [ "$web_schema" != 7 ] && [ "$web_schema" != 8 ] && [ "$web_schema" != 9 ] && [ "$web_schema" != 10 ] && [ "$web_schema" != 11 ] && [ "$web_schema" != 12 ]; then
             legacy_web_selection_matches || err '旧版网页命令的协议勾选与现有节点不同，未修改 VPS 配置。请刷新配置页，重新勾选需要保留的协议并复制新版命令。'
             warn '旧版网页命令只执行覆盖升级，不会同步协议勾选；请刷新页面重新生成命令。'
             overlay_install
@@ -5965,6 +6102,8 @@ install_web_config() {
         web_old_enable_naive=$ENABLE_NAIVE
         web_old_enable_anyreality=$ENABLE_ANYTLS_REALITY
         web_old_enable_snell_v6=$ENABLE_SNELL_V6
+        web_old_enable_tuic=$ENABLE_TUIC
+        web_old_tuic_congestion_control=$TUIC_CONGESTION_CONTROL
         web_old_origin_addr=$ORIGIN_ADDR
         web_old_origin_ipv6=$ORIGIN_IPV6
         web_old_tls_domain=$TLS_DOMAIN
@@ -5992,6 +6131,9 @@ install_web_config() {
     ENABLE_SNELL_V6=$(jq -r 'if .schema >= 9 and .protocols.snell_v6 == true then "1" else "0" end' "$web_cfg")
     SNELL_V6_PORT=$(web_port snell_v6 "${PREVIOUS_SNELL_V6_PORT:-}")
     SNELL_V6_MODE=$(jq -r '.snell_v6_mode // "default"' "$web_cfg")
+    ENABLE_TUIC=$(jq -r 'if .schema >= 12 and .protocols.tuic == true then "1" else "0" end' "$web_cfg")
+    TUIC_PORT=$(web_port tuic "${PREVIOUS_TUIC_PORT:-}")
+    TUIC_CONGESTION_CONTROL=$(jq -r '.tuic_congestion_control // "bbr"' "$web_cfg")
     ENABLE_WS_ARGO=$(jq -r 'if .schema >= 6 and .protocols.ws_argo == true then "1" else "0" end' "$web_cfg")
     ARGO_MODE=$(jq -r '.argo_mode // "fixed"' "$web_cfg")
     ARGO_HOST=$(web_string argo_host)
@@ -6026,7 +6168,7 @@ install_web_config() {
     apply_web_protocol_policy
     case "$cert_mode" in cloudflare) CERT_MODE=cloudflare ;; http01) CERT_MODE=standalone ;; manual) CERT_MODE=manual ;; none|'') CERT_MODE=none ;; *) err '不支持的证书方式。' ;; esac
 
-    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ${ENABLE_TROJAN:-0}))
+    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ENABLE_TUIC + ${ENABLE_TROJAN:-0}))
     [ "$selected_count" -gt 0 ] || err '请至少选择一种协议。'
     derive_runtime_needs
     if [ "$NEED_CERT" = 1 ] && [ "$CERT_MODE" = manual ] && [ -n "$web_manual_cert_path$web_manual_key_path" ]; then
@@ -6485,6 +6627,7 @@ change_single_port() {
         printf '6. VLESS + WS + TLS Argo %s/tcp（本机）\n' "$ARGO_PORT"
         printf '7. Shadowsocks 2022     %s/tcp + udp\n' "$SS2022_PORT"
         printf '8. Snell v6             %s/tcp\n' "$SNELL_V6_PORT"
+        printf '10. TUIC v5             %s/udp\n' "$TUIC_PORT"
         printf '0. 返回\n'
         printf '请选择要修改端口的单个节点：'
         IFS= read -r selected_choice || selected_choice=0
@@ -6495,7 +6638,7 @@ change_single_port() {
             [ "${ENABLE_TROJAN:-0}" = 1 ] || { warn '当前未安装 Trojan。'; return 0; }
             selected_name=Trojan
             selected_current=$TROJAN_PORT
-            other_ports="$ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $ARGO_PORT $SS2022_PORT $SNELL_V6_PORT"
+            other_ports="$ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $ARGO_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT"
             selected_kind=range
             ;;
         1)
@@ -6551,8 +6694,15 @@ change_single_port() {
             [ "$ENABLE_SNELL_V6" = 1 ] || { warn '当前未安装 Snell v6。'; return 0; }
             selected_name='Snell v6'
             selected_current=$SNELL_V6_PORT
-            other_ports="$ARGO_PORT $ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT"
+            other_ports="$ARGO_PORT $ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $TUIC_PORT"
             selected_kind=range
+            ;;
+        10)
+            [ "$ENABLE_TUIC" = 1 ] || { warn '当前未安装 TUIC v5。'; return 0; }
+            selected_name='TUIC v5'
+            selected_current=$TUIC_PORT
+            other_ports="$ARGO_PORT $ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT"
+            selected_kind=tuic
             ;;
         0) return 0 ;;
         *) warn '无效选择。'; return 0 ;;
@@ -6562,6 +6712,7 @@ change_single_port() {
     selected_udp=0
     selected_transport=tcp
     if [ "$selected_kind" = ss2022 ]; then selected_udp=1; selected_transport='tcp + udp'; fi
+    if [ "$selected_kind" = tuic ]; then selected_udp=1; selected_transport='udp'; fi
     printf '\n当前 %s 端口：%s/%s\n' "$selected_name" "$selected_current" "$selected_transport"
     if [ "$selected_kind" = ws ]; then
         msg '直连 Cloudflare 橙云 WS TLS 端口请使用 443、2053、2083、2087、2096 或 8443。'
@@ -6573,7 +6724,7 @@ change_single_port() {
             msg '修改本机端口后，请在 Cloudflare 更新固定 Tunnel 的 Service URL。'
         fi
         ask_value '输入新的本机 WS 端口（留空自动随机）' ''
-    elif [ "$selected_kind" = range ] || [ "$selected_kind" = ss2022 ]; then
+    elif [ "$selected_kind" = range ] || [ "$selected_kind" = ss2022 ] || [ "$selected_kind" = tuic ]; then
         ask_value '输入新端口（1024–65535；留空自动随机）' ''
     fi
     requested_port=$(trim_value "$REPLY")
@@ -6636,6 +6787,7 @@ change_single_port() {
         6) ARGO_PORT=$selected_new_port ;;
         7) SS2022_PORT=$selected_new_port ;;
         8) SNELL_V6_PORT=$selected_new_port ;;
+        10) TUIC_PORT=$selected_new_port ;;
         3) REALITY_PORT=$selected_new_port ;;
         4) NAIVE_PORT=$selected_new_port ;;
         5) ANYREALITY_PORT=$selected_new_port ;;
@@ -6652,6 +6804,7 @@ change_single_port() {
             6) ARGO_PORT=$old_selected_port ;;
             7) SS2022_PORT=$old_selected_port ;;
             8) SNELL_V6_PORT=$old_selected_port ;;
+            10) TUIC_PORT=$old_selected_port ;;
             3) REALITY_PORT=$old_selected_port ;;
             4) NAIVE_PORT=$old_selected_port ;;
             5) ANYREALITY_PORT=$old_selected_port ;;
@@ -6667,7 +6820,7 @@ change_single_port() {
 change_ports() {
     [ "$ENABLE_WS_ARGO" = 0 ] || printf 'Argo 本机端口：%s/tcp\n' "$ARGO_PORT"
     [ "$ENABLE_SS2022" = 0 ] || printf 'Shadowsocks 2022 端口：%s/tcp + udp\n' "$SS2022_PORT"
-    printf '当前端口：AnyTLS=%s, WS+TLS=%s, VLESS Reality=%s, NaiveProxy=%s, AnyTLS Reality=%s, Snell v6=%s\n' "$ANYTLS_PORT" "$WS_PORT" "$REALITY_PORT" "$NAIVE_PORT" "$ANYREALITY_PORT" "$SNELL_V6_PORT"
+    printf '当前端口：AnyTLS=%s, WS+TLS=%s, VLESS Reality=%s, NaiveProxy=%s, AnyTLS Reality=%s, Snell v6=%s, TUIC UDP=%s\n' "$ANYTLS_PORT" "$WS_PORT" "$REALITY_PORT" "$NAIVE_PORT" "$ANYREALITY_PORT" "$SNELL_V6_PORT" "$TUIC_PORT"
     old_trojan=${TROJAN_PORT:-}
     PREVIOUS_TROJAN_PORT=$old_trojan
     old_anytls=$ANYTLS_PORT
@@ -6675,6 +6828,7 @@ change_ports() {
     old_argo=$ARGO_PORT
     old_ss2022=$SS2022_PORT
     old_snell_v6=$SNELL_V6_PORT
+    old_tuic=$TUIC_PORT
     old_reality=$REALITY_PORT
     old_naive=$NAIVE_PORT
     old_anyreality=$ANYREALITY_PORT
@@ -6683,6 +6837,7 @@ change_ports() {
     PREVIOUS_ARGO_PORT=$old_argo
     PREVIOUS_SS2022_PORT=$old_ss2022
     PREVIOUS_SNELL_V6_PORT=$old_snell_v6
+    PREVIOUS_TUIC_PORT=$old_tuic
     PREVIOUS_REALITY_PORT=$old_reality
     PREVIOUS_NAIVE_PORT=$old_naive
     PREVIOUS_ANYREALITY_PORT=$old_anyreality
@@ -6697,6 +6852,7 @@ change_ports() {
         ARGO_PORT=$old_argo
         SS2022_PORT=$old_ss2022
         SNELL_V6_PORT=$old_snell_v6
+        TUIC_PORT=$old_tuic
         REALITY_PORT=$old_reality
         NAIVE_PORT=$old_naive
         ANYREALITY_PORT=$old_anyreality
@@ -6776,6 +6932,7 @@ print_protocol_field_guide() {
         9) msg 'Trojan 使用源站地址、TCP 端口、独立密码和共享 TLS 证书域名。' ;;
         7) msg 'Shadowsocks 2022 不需要证书或 SNI；使用源站地址与 TCP/UDP 端口，密钥可在专属参数中轮换。' ;;
         8) msg 'Snell v6 不需要 TLS 证书或 SNI；需要 sing-box 1.14.0+、源站 IPv4/IPv6、TCP 端口和 12–255 字节 PSK。PSK 自动生成，可在专属参数中轮换；默认 mode=default。' ;;
+        10) msg 'TUIC v5 使用 UDP/QUIC，需要 TLS 证书域名、源站公网 IP、UDP 端口、UUID 和密码；默认关闭 0-RTT，并使用 BBR 拥塞控制。请在 VPS 防火墙和云安全组放行 UDP 端口。' ;;
         3)
             msg 'VLESS + Reality 参数说明：'
             printf '  必填：Reality SNI / 握手目标域名；默认 www.bing.com。\n'
@@ -6815,6 +6972,13 @@ change_protocol_extra_settings() {
         7)
             ask_value '重新生成 Shadowsocks 2022 密钥？旧客户端需要更新节点。(y/N)' 'n'
             case "$REPLY" in y|Y|yes|YES) SS2022_PASSWORD=$(openssl rand -base64 16) ;; *) return 0 ;; esac
+            ;;
+        10)
+            ask_value 'TUIC 拥塞控制（bbr/cubic/new_reno；留空保持）' "$TUIC_CONGESTION_CONTROL"
+            new_cc=$(trim_value "$REPLY")
+            [ -z "$new_cc" ] || case "$new_cc" in bbr|cubic|new_reno) TUIC_CONGESTION_CONTROL=$new_cc ;; *) warn 'TUIC 拥塞控制只允许 bbr、cubic 或 new_reno。'; return 0 ;; esac
+            ask_value '重新生成 TUIC UUID 和密码？旧客户端需要重新导入。(y/N)' 'n'
+            case "$REPLY" in y|Y|yes|YES) TUIC_UUID=$("$SB_BIN" generate uuid) && TUIC_PASSWORD=$(openssl rand -hex 24) || { warn 'TUIC 凭据生成失败。'; return 0; } ;; esac
             ;;
         8)
             ask_value 'Snell v6 mode（default/unshaped；留空保持）' "$SNELL_V6_MODE"
@@ -6962,10 +7126,11 @@ remove_protocol() (
             7) ENABLE_SS2022=0; SS2022_PORT=""; SS2022_PASSWORD="" ;;
             9) ENABLE_TROJAN=0; TROJAN_PORT=""; TROJAN_PASSWORD="" ;;
             8) ENABLE_SNELL_V6=0; SNELL_V6_PORT=""; SNELL_V6_PSK=""; SNELL_V6_MODE=default ;;
+            10) ENABLE_TUIC=0; TUIC_PORT=""; TUIC_UUID=""; TUIC_PASSWORD=""; TUIC_CONGESTION_CONTROL=bbr ;;
         esac
     done
 
-    remaining_protocols=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ${ENABLE_TROJAN:-0}))
+    remaining_protocols=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ENABLE_TUIC + ${ENABLE_TROJAN:-0}))
     if [ "$remaining_protocols" -eq 0 ]; then
         warn '不能删除最后一个协议。若要移除整个 sing-box 安装，请使用菜单 29 或执行
 sb-manager uninstall'
@@ -7012,6 +7177,7 @@ edit_selected_protocol() {
     printf '6. VLESS WS TLS Argo   %s\n' "$([ "$ENABLE_WS_ARGO" = 1 ] && printf 已安装 || printf 未安装)"
     printf '7. Shadowsocks 2022    %s\n' "$([ "$ENABLE_SS2022" = 1 ] && printf 已安装 || printf 未安装)"
     printf '8. Snell v6            %s\n' "$([ "$ENABLE_SNELL_V6" = 1 ] && printf 已安装 || printf 未安装)"
+    printf '10. TUIC v5            %s\n' "$([ "$ENABLE_TUIC" = 1 ] && printf 已安装 || printf 未安装)"
     printf '0. 返回\n'
     printf '选择要修改的协议：'
     IFS= read -r selected_protocol || selected_protocol=0
@@ -7022,6 +7188,7 @@ edit_selected_protocol() {
         6) [ "$ENABLE_WS_ARGO" = 1 ] || { warn 'Argo WS 当前未安装。'; return 0; } ;;
         7) [ "$ENABLE_SS2022" = 1 ] || { warn 'Shadowsocks 2022 当前未安装。'; return 0; } ;;
         8) [ "$ENABLE_SNELL_V6" = 1 ] || { warn 'Snell v6 当前未安装。'; return 0; } ;;
+        10) [ "$ENABLE_TUIC" = 1 ] || { warn 'TUIC v5 当前未安装。'; return 0; } ;;
         3) [ "$ENABLE_VLESS_REALITY" = 1 ] || { warn 'VLESS + Reality 当前未安装。'; return 0; } ;;
         4) [ "$ENABLE_NAIVE" = 1 ] || { warn 'NaiveProxy 当前未安装。'; return 0; } ;;
         5) [ "$ENABLE_ANYTLS_REALITY" = 1 ] || { warn 'AnyTLS + Reality 当前未安装。'; return 0; } ;;
@@ -7471,17 +7638,27 @@ warp_status() {
         printf '%s\n' 'Cloudflare 官方 WARP 客户端：未安装'
     fi
 
-    selected_backend=$(warp_active_backend 2>/dev/null || true)
-    case "$selected_backend" in
-        official) msg "当前实际可用后端：Cloudflare 官方 WARP Local Proxy（127.0.0.1:$WARP_PROXY_PORT）。WireProxy 不会被启动。" ;;
-        wireproxy) msg "当前实际可用后端：Linux WireProxy/WARP（127.0.0.1:$WARP_PROXY_PORT）。" ;;
-        *) warn "没有检测到健康的 WARP SOCKS5 后端（端口 $WARP_PROXY_PORT）。请执行：
+    if [ -s "$WARP_OUTBOUND_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_OUTBOUND_STATE_FILE" 2>/dev/null)" = true ]; then
+        msg '当前实际出站：sing-box WireGuard Endpoint（Cloudflare WARP）；此模式不使用本地 SOCKS5 端口。'
+    else
+        selected_backend=$(warp_active_backend 2>/dev/null || true)
+        case "$selected_backend" in
+            official) msg "当前实际可用后端：Cloudflare 官方 WARP Local Proxy（127.0.0.1:$WARP_PROXY_PORT）。WireProxy 不会被启动。" ;;
+            wireproxy) msg "当前实际可用后端：Linux WireProxy/WARP（127.0.0.1:$WARP_PROXY_PORT）。" ;;
+            *) warn "没有检测到健康的 WARP SOCKS5 后端（端口 $WARP_PROXY_PORT）。请执行：
 sb-manager cf diagnose" ;;
-    esac
+        esac
+    fi
 
     if [ -s "$WARP_STATE_FILE" ]; then
-        printf '\nWARP 分流状态：'
+        printf '\nWARP 域名分流状态：'
         jq -r '"enabled=" + ((.enabled // false)|tostring) + "\n域名后缀=" + ((.domain_suffixes // [])|join(","))' "$WARP_STATE_FILE" 2>/dev/null || cat "$WARP_STATE_FILE"
+    fi
+    if [ -s "$WARP_OUTBOUND_STATE_FILE" ]; then
+        printf '\nWARP 全局出站状态：'
+        jq -r '"enabled=" + ((.enabled // false)|tostring) + "\n出口：Cloudflare WARP WireGuard Endpoint"' "$WARP_OUTBOUND_STATE_FILE" 2>/dev/null || true
+    else
+        printf '\nWARP 全局出站状态：未配置\n'
     fi
 }
 
@@ -7756,6 +7933,10 @@ warp_official_install() {
 
 warp_enable_routing() {
     need_root
+    if [ -s "$WARP_OUTBOUND_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_OUTBOUND_STATE_FILE" 2>/dev/null)" = true ]; then
+        warn '当前已启用 WARP 全局出站。请先执行 sb-manager warp outbound disable，再启用域名分流。'
+        return 1
+    fi
     [ -s "$WARP_STATE_FILE" ] || { warn '请先添加一个或多个域名后缀，例如：
 sb-manager domain add example.com google.com'; return 1; }
     jq -e '(.domain_suffixes // []) | type == "array" and length > 0 and all(.[]; type == "string")' "$WARP_STATE_FILE" >/dev/null 2>&1 ||
@@ -8196,8 +8377,196 @@ sb-manager cf diagnose [domain]' ;;
     esac
 }
 
+warp_profile_field() {
+    profile_file=$1
+    profile_section=$2
+    profile_key=$3
+    awk -F= -v wanted_section="$profile_section" -v wanted_key="$profile_key" '
+        /^\[/ {
+            section=$0
+            gsub(/\[|\]/, "", section)
+            next
+        }
+        index($0, "=") {
+            key=$1
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
+            if (section == wanted_section && key == wanted_key) {
+                value=substr($0, index($0, "=") + 1)
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+                if (result != "") result=result ", "
+                result=result value
+            }
+        }
+        END { print result }
+    ' "$profile_file"
+}
+
+warp_profile_to_endpoint() {
+    profile_file="$WARP_WIREPROXY_DIR/wgcf-profile.conf"
+    [ -s "$profile_file" ] || { warn '缺少 WGCF 配置文件。请先执行 sb-manager warp install。'; return 1; }
+    warp_addresses=$(warp_profile_field "$profile_file" Interface Address)
+    warp_private_key=$(warp_profile_field "$profile_file" Interface PrivateKey)
+    warp_public_key=$(warp_profile_field "$profile_file" Peer PublicKey)
+    warp_peer_endpoint=$(warp_profile_field "$profile_file" Peer Endpoint)
+    warp_reserved=$(warp_profile_field "$profile_file" Peer Reserved)
+    warp_keepalive=$(warp_profile_field "$profile_file" Peer PersistentKeepalive)
+    [ -n "$warp_addresses" ] && [ -n "$warp_private_key" ] && [ -n "$warp_public_key" ] && [ -n "$warp_peer_endpoint" ] || {
+        warn 'WGCF 配置缺少 Address、PrivateKey、Peer PublicKey 或 Endpoint。'
+        return 1
+    }
+    warp_private_bytes=$(printf '%s' "$warp_private_key" | base64 -d 2>/dev/null | wc -c | tr -d ' ')
+    warp_public_bytes=$(printf '%s' "$warp_public_key" | base64 -d 2>/dev/null | wc -c | tr -d ' ')
+    [ "$warp_private_bytes" = 32 ] && [ "$warp_public_bytes" = 32 ] || { warn 'WGCF PrivateKey / PublicKey 不是有效的 32 字节 WireGuard Base64 密钥。'; return 1; }
+
+    case "$warp_peer_endpoint" in
+        \[*\]:*) warp_peer_host=${warp_peer_endpoint#\[}; warp_peer_host=${warp_peer_host%%]*}; warp_peer_port=${warp_peer_endpoint##*:} ;;
+        *:*) warp_peer_host=${warp_peer_endpoint%:*}; warp_peer_port=${warp_peer_endpoint##*:} ;;
+        *) warp_peer_host=$warp_peer_endpoint; warp_peer_port=2408 ;;
+    esac
+    case "$warp_peer_port" in *[!0-9]*|'') warn 'WGCF Endpoint 端口格式无效。'; return 1 ;; esac
+    [ "$warp_peer_port" -ge 1 ] && [ "$warp_peer_port" -le 65535 ] || { warn 'WGCF Endpoint 端口超出范围。'; return 1; }
+    if valid_ipv4_address "$warp_peer_host" || valid_ipv6_address "$warp_peer_host"; then
+        warp_peer_ip=$warp_peer_host
+    else
+        command -v getent >/dev/null 2>&1 || { warn '系统缺少 getent，无法把 WARP Endpoint 域名解析为固定 IP。'; return 1; }
+        warp_peer_ip=$(getent ahostsv4 "$warp_peer_host" 2>/dev/null | awk 'NR==1 {print $1}')
+        [ -n "$warp_peer_ip" ] || warp_peer_ip=$(getent ahostsv6 "$warp_peer_host" 2>/dev/null | awk 'NR==1 {print $1}')
+        [ -n "$warp_peer_ip" ] || { warn '无法解析 WGCF Endpoint；请检查 DNS 后重试。'; return 1; }
+    fi
+    warp_addresses_json=$(printf '%s' "$warp_addresses" | jq -R 'split(",") | map(gsub("^[[:space:]]+|[[:space:]]+$"; "")) | map(select(length > 0))') || return 1
+    jq -e 'length > 0 and all(.[]; test("^[0-9A-Fa-f:.]+/[0-9]{1,3}$"))' >/dev/null 2>&1 <<EOF
+$warp_addresses_json
+EOF
+    if [ -n "$warp_reserved" ]; then
+        warp_reserved_json=$(printf '%s' "$warp_reserved" | jq -R 'gsub("[\\[\\][:space:]]"; "") | split(",") | map(tonumber)') || return 1
+        jq -e 'length == 3 and all(.[]; . >= 0 and . <= 255)' >/dev/null 2>&1 <<EOF
+$warp_reserved_json
+EOF
+        [ $? -eq 0 ] || { warn 'WGCF Reserved 必须是 3 个 0–255 的整数。'; return 1; }
+    else
+        # The upstream ArgosBX WARP endpoint uses this Cloudflare reserved-byte fallback.
+        warp_reserved_json='[215,69,233]'
+    fi
+    case "$warp_keepalive" in *[!0-9]*|'') warp_keepalive=25 ;; esac
+    [ "$warp_keepalive" -ge 0 ] && [ "$warp_keepalive" -le 65535 ] || warp_keepalive=25
+
+    WARP_ENDPOINT_JSON=$(jq -cn \
+        --argjson address "$warp_addresses_json" \
+        --arg private_key "$warp_private_key" \
+        --arg peer_address "$warp_peer_ip" \
+        --argjson peer_port "$warp_peer_port" \
+        --arg public_key "$warp_public_key" \
+        --argjson reserved "$warp_reserved_json" \
+        --argjson keepalive "$warp_keepalive" \
+        '{type:"wireguard",tag:"warp-out",address:$address,private_key:$private_key,mtu:1280,peers:[{address:$peer_address,port:$peer_port,public_key:$public_key,allowed_ips:["0.0.0.0/0","::/0"],reserved:$reserved,persistent_keepalive_interval:$keepalive}]}') || return 1
+    printf '%s\n' "$WARP_ENDPOINT_JSON" | jq -e '.type == "wireguard" and .tag == "warp-out" and (.address|length > 0) and (.peers[0].port >= 1 and .peers[0].port <= 65535)' >/dev/null || return 1
+}
+
+warp_outbound_status() {
+    printf '%s\n' '========== WARP 全局出站状态 =========='
+    if [ ! -s "$WARP_OUTBOUND_STATE_FILE" ]; then
+        printf '%s\n' '状态：未配置'
+        return 0
+    fi
+    jq -r '
+      "状态：" + (if (.enabled // false) then "已启用" else "已配置但关闭" end),
+      "类型：sing-box WireGuard Endpoint",
+      "Endpoint：" + ((.endpoint.peers[0].address // "未知")|tostring) + ":" + ((.endpoint.peers[0].port // "未知")|tostring),
+      "地址族：" + ((.endpoint.address // [])|join(", ")),
+      "最后生成：" + (.updated_at // "未知")
+    ' "$WARP_OUTBOUND_STATE_FILE" 2>/dev/null || { warn 'WARP 全局出站状态文件损坏。'; return 1; }
+}
+
+warp_outbound_enable() {
+    need_root
+    [ -f /etc/debian_version ] || { warn 'WARP WireGuard Endpoint 自动配置目前仅支持 Debian/Ubuntu systemd。'; return 1; }
+    [ -d /run/systemd/system ] || { warn 'WARP 全局出站需要运行中的 systemd。'; return 1; }
+    if [ -s "$WARP_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null)" = true ]; then
+        warn '当前已启用 WARP 域名分流。请先执行 sb-manager warp disable，再启用全局 WARP 出站。'
+        return 1
+    fi
+    warp_wireproxy_was_active=false
+    warp_wireproxy_was_enabled=false
+    if warp_wireproxy_configured; then
+        warp_wireproxy_service_active && warp_wireproxy_was_active=true || true
+        systemctl is-enabled --quiet "$WARP_WIREPROXY_SERVICE" 2>/dev/null && warp_wireproxy_was_enabled=true || true
+    fi
+    if [ ! -s "$WARP_WIREPROXY_DIR/wgcf-profile.conf" ]; then
+        msg '未找到 WGCF WARP 配置；先安装 / 注册 WARP 账户并生成 WireGuard profile。'
+        warp_wireproxy_install || return 1
+    fi
+    warp_profile_to_endpoint || return 1
+
+    warp_outbound_tmp="$WARP_OUTBOUND_STATE_FILE.tmp.$$"
+    warp_outbound_backup="$WARP_OUTBOUND_STATE_FILE.rollback.$$"
+    warp_outbound_had_old=0
+    if [ -s "$WARP_OUTBOUND_STATE_FILE" ]; then
+        cp -p "$WARP_OUTBOUND_STATE_FILE" "$warp_outbound_backup" || return 1
+        warp_outbound_had_old=1
+    fi
+    jq -cn --argjson endpoint "$WARP_ENDPOINT_JSON" --arg updated_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        '{enabled:true,endpoint:$endpoint,updated_at:$updated_at,source:"wgcf-profile.conf",wireproxy_was_active:$wireproxy_was_active,wireproxy_was_enabled:$wireproxy_was_enabled}' > "$warp_outbound_tmp" || return 1
+    chmod 0600 "$warp_outbound_tmp" && chown root:root "$warp_outbound_tmp" && mv -f "$warp_outbound_tmp" "$WARP_OUTBOUND_STATE_FILE" || return 1
+
+    # The profile is now consumed by sing-box directly; stop the optional SOCKS
+    # backend to avoid running two tunnels with the same WGCF account/profile.
+    if [ -f "/etc/systemd/system/$WARP_WIREPROXY_SERVICE" ]; then
+        systemctl disable --now "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || true
+    fi
+    if ! build_config require-warp-outbound; then
+        if [ "$warp_outbound_had_old" = 1 ]; then cp -p "$warp_outbound_backup" "$WARP_OUTBOUND_STATE_FILE"; else rm -f "$WARP_OUTBOUND_STATE_FILE"; fi
+        if [ -f "/etc/systemd/system/$WARP_WIREPROXY_SERVICE" ]; then
+            [ "$warp_wireproxy_was_enabled" = true ] && systemctl enable "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || systemctl disable "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || true
+            [ "$warp_wireproxy_was_active" = true ] && systemctl start "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || true
+        fi
+        rm -f "$warp_outbound_backup" "$warp_outbound_tmp"
+        return 1
+    fi
+    rm -f "$warp_outbound_backup" "$warp_outbound_tmp"
+    msg 'WARP 全局出站已启用。sing-box 入站代理流量默认经 Cloudflare WARP WireGuard Endpoint 出口；VPS 主机自身网络路由不变。'
+    warp_outbound_status
+}
+
+warp_outbound_disable() {
+    need_root
+    [ -s "$WARP_OUTBOUND_STATE_FILE" ] || { msg 'WARP 全局出站尚未配置。'; return 0; }
+    warp_outbound_backup="$WARP_OUTBOUND_STATE_FILE.rollback.$$"
+    cp -p "$WARP_OUTBOUND_STATE_FILE" "$warp_outbound_backup" || return 1
+    warp_outbound_tmp="$WARP_OUTBOUND_STATE_FILE.tmp.$$"
+    jq '.enabled = false' "$WARP_OUTBOUND_STATE_FILE" > "$warp_outbound_tmp" || { rm -f "$warp_outbound_tmp"; return 1; }
+    chmod 0600 "$warp_outbound_tmp" && chown root:root "$warp_outbound_tmp" && mv -f "$warp_outbound_tmp" "$WARP_OUTBOUND_STATE_FILE" || return 1
+    if ! build_config; then
+        cp -p "$warp_outbound_backup" "$WARP_OUTBOUND_STATE_FILE"
+        rm -f "$warp_outbound_backup" "$warp_outbound_tmp"
+        return 1
+    fi
+    wireproxy_was_enabled=$(jq -r '.wireproxy_was_enabled // false' "$warp_outbound_backup" 2>/dev/null)
+    wireproxy_was_active=$(jq -r '.wireproxy_was_active // false' "$warp_outbound_backup" 2>/dev/null)
+    if [ -f "/etc/systemd/system/$WARP_WIREPROXY_SERVICE" ]; then
+        if [ "$wireproxy_was_enabled" = true ]; then systemctl enable "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || true
+        else systemctl disable "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || true; fi
+        if [ "$wireproxy_was_active" = true ]; then systemctl start "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || true
+        else systemctl stop "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || true; fi
+    fi
+    rm -f "$warp_outbound_backup" "$warp_outbound_tmp"
+    msg 'WARP 全局出站已关闭；sing-box 已恢复原 direct 出站配置。'
+    warp_outbound_status
+}
+
+warp_outbound_command() {
+    case "${1:-status}" in
+        enable|on) warp_outbound_enable ;;
+        disable|off) warp_outbound_disable ;;
+        status) warp_outbound_status ;;
+        *) err '用法：sb-manager warp outbound {enable|disable|status}' ;;
+    esac
+}
+
 warp_recover() {
     need_root
+    if [ -s "$WARP_OUTBOUND_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_OUTBOUND_STATE_FILE" 2>/dev/null)" = true ]; then
+        warp_outbound_disable || { warn '关闭 WARP 全局出站失败，停止恢复操作。'; return 1; }
+    fi
     # Disconnect first: if an older/failed setup left WARP in full-tunnel mode,
     # this restores the host's normal routing table immediately.
     if command -v warp-cli >/dev/null 2>&1; then
@@ -8226,8 +8595,10 @@ warp_command() {
             fi
             ;;
         recover) warp_recover ;;
+        outbound) shift; warp_outbound_command "$@" ;;
         disconnect)
             # Remove sing-box routes before stopping the selected WARP backend.
+            if [ -s "$WARP_OUTBOUND_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_OUTBOUND_STATE_FILE" 2>/dev/null)" = true ]; then warp_outbound_disable || return 1; fi
             warp_disable_routing || return 1
             if warp_wireproxy_configured; then
                 systemctl stop "$WARP_WIREPROXY_SERVICE" || return 1
@@ -8242,14 +8613,14 @@ warp_command() {
         status) warp_status ;;
         diagnose|diag) shift || true; warp_diagnose "$@" ;;
         *) err '用法：
-sb-manager warp {install|wireproxy-install|official-install|enable|disable|connect|disconnect|recover|status|diagnose [domain]}' ;;
+sb-manager warp {install|wireproxy-install|official-install|enable|disable|connect|disconnect|recover|status|diagnose [domain]|outbound {enable|disable|status}}' ;;
     esac
 }
 
 warp_menu() {
     warp_status
     printf '\n1. 安装 Linux WireProxy 后端（Debian/Ubuntu）\n2. 启用域名分流\n3. 关闭域名分流\n'
-    printf '4. 连接 WARP\n5. 断开 WARP\n6. 恢复直连网络\n7. 诊断\n8. 安装官方 Local Proxy（兼容入口）\n9. 返回\n请选择：'
+    printf '4. 连接 WARP\n5. 断开 WARP\n6. 恢复直连网络\n7. 诊断\n8. 安装官方 Local Proxy（兼容入口）\n9. 启用 WARP 全局 IP 出站\n10. 关闭 WARP 全局 IP 出站\n11. 查看全局出站状态\n12. 返回\n请选择：'
     IFS= read -r warp_choice || warp_choice=9
     case "$warp_choice" in
         1) warp_command install ;;
@@ -8260,7 +8631,10 @@ warp_menu() {
         6) warp_command recover ;;
         7) warp_command diagnose ;;
         8) warp_command official-install ;;
-        9|0) return 0 ;;
+        9) warp_command outbound enable ;;
+        10) warp_command outbound disable ;;
+        11) warp_command outbound status ;;
+        12|0) return 0 ;;
         *) warn '无效选项。' ;;
     esac
 }
@@ -8550,12 +8924,17 @@ sb-manager install-web-config /path/to/config.json'
                 copy_naive_nodes
                 return $?
                 ;;
+            tuic-copy)
+                [ "$#" -eq 2 ] || err '用法：sb-manager nodes tuic-copy'
+                copy_tuic_nodes
+                return $?
+                ;;
             add|create|wizard) shift 2; set -- add-nodes "$@" ;;
             remove) shift 2; set -- remove-nodes "$@" ;;
             regenerate) shift 2; set -- regenerate-nodes "$@" ;;
             refresh) [ "$#" -eq 2 ] || err '用法：sb-manager nodes refresh'; set -- refresh-argo-nodes ;;
             check) [ "$#" -eq 2 ] || err '用法：sb-manager nodes check'; set -- check-installed-nodes ;;
-            *) err '用法：sb-manager nodes [copy|naive-copy|add|wizard|remove|regenerate|refresh|check]' ;;
+            *) err '用法：sb-manager nodes [copy|naive-copy|tuic-copy|add|wizard|remove|regenerate|refresh|check]' ;;
         esac
     fi
     if [ "${1:-}" = ws-check ] || [ "${1:-}" = ws-diagnose ]; then

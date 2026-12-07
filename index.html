@@ -17,7 +17,7 @@
 </style>
 </head>
 <body>
-<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.32</strong><span class="version-note">Argo 隧道 · WARP 域名分流</span></div>
+<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v1.5.33</strong><span class="version-note">NaiveProxy · TUIC v5 · WARP 全局出站</span></div>
 <div class="wrap">
 <header>
   <h1>⚡ sing-box Linux 安装与管理</h1>
@@ -47,6 +47,7 @@
     <div class="protocol-row" id="portTrojanWrap"><label class="protocol-choice" for="pTrojan"><input type="checkbox" id="pTrojan"><span class="protocol-copy"><b>Trojan</b><small>TLS 证书 · TCP</small></span></label><div class="port-cell"><span class="port-kind">TCP</span><input class="protocol-port" id="portTrojan" type="number" min="1024" max="65535" placeholder="自动" disabled></div></div>
     <div class="protocol-row" id="portAnyRealityWrap"><label class="protocol-choice" for="pAnyReality"><input type="checkbox" id="pAnyReality"><span class="protocol-copy"><b>AnyTLS + Reality</b><small>无需证书 · TCP</small></span></label><div class="port-cell"><span class="port-kind">TCP</span><input class="protocol-port" id="portAnyReality" type="number" min="1024" max="65535" placeholder="自动" disabled></div></div>
     <div class="protocol-row" id="portSnellWrap"><label class="protocol-choice" for="pSnell"><input type="checkbox" id="pSnell"><span class="protocol-copy"><b>Snell v6</b><small>sing-box ≥ 1.14.0 · PSK 自动生成</small></span></label><div class="port-cell"><span class="port-kind">TCP</span><input class="protocol-port" id="portSnell" type="number" min="1024" max="65535" placeholder="自动" disabled></div></div>
+    <div class="protocol-row" id="portTuicWrap"><label class="protocol-choice" for="pTuic"><input type="checkbox" id="pTuic"><span class="protocol-copy"><b>TUIC v5</b><small>QUIC · TLS 证书 · UDP</small></span></label><div class="port-cell"><span class="port-kind">UDP</span><input class="protocol-port" id="portTuic" type="number" min="1024" max="65535" placeholder="自动" disabled></div></div>
   </div>
   <div class="policy-panel">
     <div class="subhead">已有安装的更新方式</div>
@@ -126,6 +127,11 @@
     <div class="field"><label for="snellMode">流量整形模式</label><select id="snellMode"><option value="default" selected>default（推荐，流量整形 + 加密）</option><option value="unshaped">unshaped（不整形，仍然加密）</option></select></div>
     <div class="footnote">PSK 由服务端自动生成并写入客户端 JSON。此处不提供 unsafe-raw，因为它不使用正常加密保护。</div>
   </div>
+  <div id="tuicFields" class="subpanel hidden">
+    <div class="subhead">TUIC v5 参数</div>
+    <div class="field"><label for="tuicCongestion">QUIC 拥塞控制</label><select id="tuicCongestion"><option value="bbr" selected>BBR（推荐）</option><option value="cubic">CUBIC</option><option value="new_reno">New Reno</option></select></div>
+    <div class="footnote">TUIC 使用 UDP/QUIC，0-RTT 默认关闭以避免重放风险。请在 VPS 防火墙和云安全组中放行所选 UDP 端口。</div>
+  </div>
 
   <div id="realityFields" class="subpanel hidden">
     <div class="subhead">Reality 参数</div>
@@ -133,9 +139,9 @@
   </div>
 
   <div id="certFields" class="subpanel hidden">
-    <div class="subhead">TLS 证书（仅 Trojan / AnyTLS / Naive / 直连 WS 需要）</div>
+    <div class="subhead">TLS 证书（Trojan / AnyTLS / Naive / 直连 WS / TUIC 共用）</div>
     <div class="field"><label for="tlsDomain">TLS 证书域名 / SNI <i id="tlsDomainMark" class="mark req">必填</i></label><input id="tlsDomain" placeholder="例如 direct.example.com" aria-errormessage="tlsDomainError"><span id="tlsDomainError" class="hint field-error hidden">请填写 TLS 证书域名。</span></div>
-    <div class="footnote">填写证书要覆盖的完整域名。Trojan、AnyTLS、NaiveProxy 和直连 WS 共用此值；直连 WS 的 Host 默认使用这个域名。</div>
+    <div class="footnote">填写证书要覆盖的完整域名。Trojan、AnyTLS、NaiveProxy、TUIC 和直连 WS 共用此值；直连 WS 的 Host 默认使用这个域名。</div>
     <div class="field"><label for="certMode">证书方式</label><select id="certMode"><option value="http01">Let's Encrypt HTTP-01</option><option value="cloudflare">Cloudflare DNS-01</option><option value="manual">使用 VPS 上已有证书</option></select></div>
     <div id="http01Fields" class="notice ok">请让 A / AAAA 记录直接解析到 VPS，并开放公网 TCP 80。若 Cloudflare 使用橙云代理且返回 HTTP 521，表示边缘无法连接源站；请检查 AAAA、源站 IPv6 入站和 TCP 80，或改用 Cloudflare DNS-01。</div>
     <div id="cloudflareCertFields" class="hidden">
@@ -257,14 +263,14 @@ const INVALID_PORT_MESSAGE="已启用协议的手动端口必须是 1024–65535
 const $=id=>document.getElementById(id);
 let protocolPolicy="preserve";
 let nodeIpMode="dual";
-const ids=["pTrojan","pAnytls","pWs","pArgo","pSS2022","pReality","pNaive","pAnyReality","pSnell","argoMode","argoServer","argoHost","argoTunnelName","argoToken","directWsHost","wsServer","shareWsAddress","nodePrefix","originIPv4","originIPv6","realitySni","tlsDomain","certMode","cfZone","cfToken","cfZoneId","cfEmail","manualCertPath","manualKeyPath","portTrojan","portAnytls","portWs","portArgo","portSS2022","portReality","portNaive","portAnyReality","portSnell","snellMode"];
+const ids=["pTrojan","pAnytls","pWs","pArgo","pSS2022","pReality","pNaive","pAnyReality","pSnell","pTuic","argoMode","argoServer","argoHost","argoTunnelName","argoToken","directWsHost","wsServer","shareWsAddress","nodePrefix","originIPv4","originIPv6","realitySni","tlsDomain","certMode","cfZone","cfToken","cfZoneId","cfEmail","manualCertPath","manualKeyPath","portTrojan","portAnytls","portWs","portArgo","portSS2022","portReality","portNaive","portAnyReality","portSnell","portTuic","snellMode","tuicCongestion"];
 const v=id=>$(id).value.trim();
 const tunnelName=()=>v("argoTunnelName").replace(/ {2,}/g," ");
-const protocolLabels={trojan:"Trojan",anytls:"AnyTLS",ws_tls:"直连 WS TLS",ws_argo:"Argo WS TLS",ss2022:"Shadowsocks 2022",vless_reality:"VLESS + Reality",naive:"NaiveProxy",anytls_reality:"AnyTLS + Reality",snell_v6:"Snell v6"};
+const protocolLabels={trojan:"Trojan",anytls:"AnyTLS",ws_tls:"直连 WS TLS",ws_argo:"Argo WS TLS",ss2022:"Shadowsocks 2022",vless_reality:"VLESS + Reality",naive:"NaiveProxy",anytls_reality:"AnyTLS + Reality",snell_v6:"Snell v6",tuic:"TUIC v5"};
 const selectedNames=p=>Object.entries(protocolLabels).filter(([key])=>p[key]).map(([,label])=>label).join("、");
-function selected(){return {trojan:$("pTrojan").checked,anytls:$("pAnytls").checked,ws_tls:$("pWs").checked,ws_argo:$("pArgo").checked,ss2022:$("pSS2022").checked,vless_reality:$("pReality").checked,naive:$("pNaive").checked,anytls_reality:$("pAnyReality").checked,snell_v6:$("pSnell").checked};}
-function needsCert(p){return p.trojan||p.anytls||p.naive||p.ws_tls;}
-function needsOrigin(p){return p.trojan||p.ws_tls||p.anytls||p.vless_reality||p.naive||p.anytls_reality||p.ss2022||p.snell_v6;}
+function selected(){return {trojan:$("pTrojan").checked,anytls:$("pAnytls").checked,ws_tls:$("pWs").checked,ws_argo:$("pArgo").checked,ss2022:$("pSS2022").checked,vless_reality:$("pReality").checked,naive:$("pNaive").checked,anytls_reality:$("pAnyReality").checked,snell_v6:$("pSnell").checked,tuic:$("pTuic").checked};}
+function needsCert(p){return p.trojan||p.anytls||p.naive||p.ws_tls||p.tuic;}
+function needsOrigin(p){return p.trojan||p.ws_tls||p.anytls||p.vless_reality||p.naive||p.anytls_reality||p.ss2022||p.snell_v6||p.tuic;}
 function sharesWsAddress(p){return p.ws_tls&&p.ws_argo&&v("argoMode")==="fixed"&&$("shareWsAddress").checked;}
 function b64(s){
   let bytes="";
@@ -284,7 +290,7 @@ function cfgFromForm(){
   const wsHost=p.ws_tls?v("directWsHost"):"";
   const wsServer=p.ws_tls?addressField("wsServer"):"";
   return {
-    schema:11,protocol_policy:protocolPolicy,node_ip_mode:nodeIpMode,protocols:p,argo_mode:argoMode,argo_host:fixedArgo?v("argoHost"):"",
+    schema:12,protocol_policy:protocolPolicy,node_ip_mode:nodeIpMode,protocols:p,argo_mode:argoMode,argo_host:fixedArgo?v("argoHost"):"",
     argo_server:fixedArgo?(sharesWsAddress(p)?wsServer:addressField("argoServer")):"",
     argo_tunnel_name:fixedArgo?tunnelName():"",
     argo_token:fixedArgo?v("argoToken"):"",
@@ -292,8 +298,8 @@ function cfgFromForm(){
     origin_ipv6:needsOrigin(p)?addressField("originIPv6"):"",
     ws_server:wsServer,tls_domain:tlsDomain,ws_host:wsHost,
     reality_sni:(p.vless_reality||p.anytls_reality)?(v("realitySni")||"www.bing.com"):"",
-    node_prefix:v("nodePrefix"),snell_v6_mode:p.snell_v6?v("snellMode"):"default",
-    ports:{trojan:p.trojan?v("portTrojan"):"",snell_v6:p.snell_v6?v("portSnell"):"",anytls:p.anytls?v("portAnytls"):"",ws_tls:p.ws_tls?v("portWs"):"",ws_argo:p.ws_argo?v("portArgo"):"",ss2022:p.ss2022?v("portSS2022"):"",vless_reality:p.vless_reality?v("portReality"):"",naive:p.naive?v("portNaive"):"",anytls_reality:p.anytls_reality?v("portAnyReality"):""},
+    node_prefix:v("nodePrefix"),snell_v6_mode:p.snell_v6?v("snellMode"):"default",tuic_congestion_control:p.tuic?v("tuicCongestion"):"bbr",
+    ports:{trojan:p.trojan?v("portTrojan"):"",snell_v6:p.snell_v6?v("portSnell"):"",anytls:p.anytls?v("portAnytls"):"",ws_tls:p.ws_tls?v("portWs"):"",ws_argo:p.ws_argo?v("portArgo"):"",ss2022:p.ss2022?v("portSS2022"):"",vless_reality:p.vless_reality?v("portReality"):"",naive:p.naive?v("portNaive"):"",anytls_reality:p.anytls_reality?v("portAnyReality"):"",tuic:p.tuic?v("portTuic"):""},
     cert_mode:certMode,cf_zone_name:dnsCert?v("cfZone"):"",cf_zone_id:dnsCert?v("cfZoneId"):"",
     cf_email:dnsCert?v("cfEmail"):"",cf_token:dnsCert?v("cfToken"):"",
     manual_cert_path:manualCert?v("manualCertPath"):"",manual_key_path:manualCert?v("manualKeyPath"):""
@@ -358,6 +364,7 @@ function validate(c){
   if(!["dual","ipv4","ipv6"].includes(c.node_ip_mode))throw Error("请选择节点 IP 类型。");
   if(!Object.values(p).some(Boolean))throw Error("请至少勾选一种协议。");
   if(p.snell_v6&&!(["default","unshaped"].includes(c.snell_v6_mode)))throw Error("Snell v6 模式只能选择 default 或 unshaped。");
+  if(p.tuic&&!["bbr","cubic","new_reno"].includes(c.tuic_congestion_control))throw Error("TUIC 拥塞控制只能选择 BBR、CUBIC 或 New Reno。");
   if(c.node_prefix&&!/^[\p{L}\p{N}._-]{1,20}$/u.test(c.node_prefix))throw Error("节点前缀最多 20 个字符，只允许中文、字母、数字、点、下划线和短横线，不要使用空格。");
   const activePorts=Object.entries(c.ports).filter(([k,x])=>p[k]&&x);
   for(const [,x] of activePorts)if(!/^\d+$/.test(x)||+x<1024||+x>65535)throw Error(INVALID_PORT_MESSAGE);
@@ -675,15 +682,16 @@ function syncUI(){
   ["cfZone","cfToken","cfZoneId","cfEmail"].forEach(id=>setEnabled(id,dnsCert));
   ["manualCertPath","manualKeyPath"].forEach(id=>setEnabled(id,manualCert));
   $("tlsDomainMark").textContent="必填";$("tlsDomainMark").className="mark req";
-  const portMap=[["portTrojan","portTrojanWrap",p.trojan],["portAnytls","portAnytlsWrap",p.anytls],["portWs","portWsWrap",ws],["portArgo","portArgoWrap",argo],["portSS2022","portSS2022Wrap",p.ss2022],["portReality","portRealityWrap",p.vless_reality],["portNaive","portNaiveWrap",p.naive],["portAnyReality","portAnyRealityWrap",p.anytls_reality],["portSnell","portSnellWrap",p.snell_v6]];
+  const portMap=[["portTrojan","portTrojanWrap",p.trojan],["portAnytls","portAnytlsWrap",p.anytls],["portWs","portWsWrap",ws],["portArgo","portArgoWrap",argo],["portSS2022","portSS2022Wrap",p.ss2022],["portReality","portRealityWrap",p.vless_reality],["portNaive","portNaiveWrap",p.naive],["portAnyReality","portAnyRealityWrap",p.anytls_reality],["portSnell","portSnellWrap",p.snell_v6],["portTuic","portTuicWrap",p.tuic]];
   portMap.forEach(([id,wrap,on])=>{setEnabled(id,on);$(wrap).classList.toggle("active",on);});
   $("snellFields").classList.toggle("hidden",!p.snell_v6);setEnabled("snellMode",p.snell_v6);
+  $("tuicFields").classList.toggle("hidden",!p.tuic);setEnabled("tuicCongestion",p.tuic);
   const portReuseHint=protocolPolicy==="replace"
     ?"覆盖安装时，留空的端口自动分配。需要沿用当前端口时，请填入端口号。"
     :"保留模式下，端口留空会优先沿用上次端口，否则自动分配。";
   $("portHint").textContent=portReuseHint+(fixedArgo?" 固定 Argo 客户端使用 443，Service URL 使用终端显示的本机端口。":argo?" 临时 Argo 客户端使用 443。":" NAT VPS 请确认公网映射端口与本机监听端口。");
   $("selectionHint").className=any?"notice ok":"notice error";
-  $("selectionHint").textContent=any?`已选择 ${Object.values(p).filter(Boolean).length} 种协议。${p.snell_v6?" Snell v6 需要 sing-box 1.14.0+。":""}`:"请至少选择一种协议。";
+  $("selectionHint").textContent=any?`已选择 ${Object.values(p).filter(Boolean).length} 种协议。${p.snell_v6?" Snell v6 需要 sing-box 1.14.0+。":""}${p.tuic?" TUIC v5 使用 UDP/QUIC，请放行 UDP 端口。":""}`:"请至少选择一种协议。";
   $("keepOldProtocols").classList.toggle("active",protocolPolicy==="preserve");
   $("keepOldProtocols").setAttribute("aria-pressed",protocolPolicy==="preserve"?"true":"false");
   $("replaceOldProtocols").classList.toggle("active",protocolPolicy==="replace");

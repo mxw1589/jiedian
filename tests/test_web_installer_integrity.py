@@ -70,10 +70,11 @@ const document = {
   }
 };
 eval(ui + `
-for(const id of ["pTrojan","pAnytls","pWs","pArgo","pSS2022","pReality","pNaive","pAnyReality","pSnell"]) fields[id].checked=true;
+for(const id of ["pTrojan","pAnytls","pWs","pArgo","pSS2022","pReality","pNaive","pAnyReality","pSnell","pTuic"]) fields[id].checked=true;
 fields.argoMode.value="quick";
 fields.tlsDomain.value="edge.example.com";
 fields.snellMode.value="default";
+fields.tuicCongestion.value="bbr";
 fields.certMode.value="http01";
 const http=validate(cfgFromForm());
 fields.certMode.value="cloudflare";
@@ -94,7 +95,7 @@ process.stdout.write(JSON.stringify({http,dns,manual,relativePathRejected}));`);
     ))
     assert configs["http"]["cert_mode"] == "http01"
     assert configs["http"]["protocol_policy"] == "preserve" and configs["http"]["node_ip_mode"] == "dual"
-    assert len(configs["http"]["protocols"]) == 9 and all(configs["http"]["protocols"].values())
+    assert len(configs["http"]["protocols"]) == 10 and all(configs["http"]["protocols"].values())
     assert configs["dns"]["cf_zone_name"] == "example.com" and configs["dns"]["cf_token"] == "fixture-token"
     assert configs["manual"]["manual_cert_path"] == "/etc/ssl/fullchain.pem"
     assert configs["manual"]["manual_key_path"] == "/etc/ssl/privkey.pem"
@@ -111,7 +112,7 @@ const snippet=html.slice(start,end);
 const RAW_URL=html.match(/const RAW_URL="([^"]+)";/)[1];
 const EXPECTED_VERSION=html.match(/const EXPECTED_VERSION="([^"]+)";/)[1];
 const EXPECTED_SHA256=html.match(/const EXPECTED_SHA256="([0-9a-f]{64})";/)[1];
-const protocolLabels={anytls:"AnyTLS",ws_tls:"直连 WS TLS",ws_argo:"Argo WS TLS",ss2022:"Shadowsocks 2022",vless_reality:"VLESS + Reality",naive:"NaiveProxy",anytls_reality:"AnyTLS + Reality",snell_v6:"Snell v6"};
+const protocolLabels={anytls:"AnyTLS",ws_tls:"直连 WS TLS",ws_argo:"Argo WS TLS",ss2022:"Shadowsocks 2022",vless_reality:"VLESS + Reality",naive:"NaiveProxy",anytls_reality:"AnyTLS + Reality",snell_v6:"Snell v6",tuic:"TUIC v5"};
 const selectedNames=p=>Object.entries(protocolLabels).filter(([key])=>p[key]).map(([,label])=>label).join("、");
 const b64=s=>Buffer.from(s,"utf8").toString("base64");
 eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',node_ip_mode:'dual',protocols:{ws_argo:true}}));");

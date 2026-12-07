@@ -39,9 +39,9 @@ remove_cloudflared_local_service() { printf '%s\n' argo-removed; }
 
 load_state() {
     ENABLE_ANYTLS=1 ENABLE_WS_TLS=1 ENABLE_VLESS_REALITY=0 ENABLE_NAIVE=0
-    ENABLE_ANYTLS_REALITY=0 ENABLE_WS_ARGO=1 ENABLE_SS2022=0 ENABLE_SNELL_V6=0
+    ENABLE_ANYTLS_REALITY=0 ENABLE_WS_ARGO=1 ENABLE_SS2022=0 ENABLE_SNELL_V6=0 ENABLE_TUIC=0
     WS_PORT=2053 ANYTLS_PORT=22345 ARGO_PORT=23456
-    REALITY_PORT= NAIVE_PORT= ANYREALITY_PORT= SNELL_V6_PORT=
+    REALITY_PORT= NAIVE_PORT= ANYREALITY_PORT= SNELL_V6_PORT= TUIC_PORT= TUIC_UUID= TUIC_PASSWORD= TUIC_CONGESTION_CONTROL=bbr
     NEED_CERT=1 NEED_ORIGIN=0
     WS_UUID=old-ws ARGO_UUID=old-argo WS_PATH=/old-direct ARGO_PATH=/old-argo
     ANYTLS_PASSWORD=old-anytls ARGO_TOKEN=old-token
@@ -111,6 +111,7 @@ esac
         return subprocess.CompletedProcess(result.args, result.returncode, result.stdout.decode(), result.stderr.decode())
 
     assert run("select", "1", "6,2;6 1").stdout.split() == ["6", "2", "1"]
+    assert run("select", "0", "10").stdout.split() == ["10"]
     assert run("select", "0", data="3;7,3\n").stdout.split() == ["3", "7"]
     assert run("select", "0", "9").stdout.strip() == "9"
     invalid = run("select", "1", "6 7")

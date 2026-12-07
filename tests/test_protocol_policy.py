@@ -12,7 +12,7 @@ SOURCE = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
 assert 'id="keepOldProtocols"' in HTML
 assert 'id="replaceOldProtocols"' in HTML
 assert 'let protocolPolicy="preserve"' in HTML
-assert 'schema:11,protocol_policy:protocolPolicy' in HTML
+assert 'schema:12,protocol_policy:protocolPolicy' in HTML
 assert "WEB_PROTOCOL_POLICY=1" in SOURCE
 assert "manual) CERT_MODE=manual" in SOURCE
 assert '.protocol_policy == "preserve" or .protocol_policy == "replace"' in SOURCE
@@ -38,6 +38,11 @@ web_old_enable_reality=1
 web_old_enable_naive=0
 web_old_enable_anyreality=0
 web_old_enable_snell_v6=1
+web_old_enable_tuic=1
+web_old_tuic_congestion_control="cubic"
+PREVIOUS_TUIC_PORT=24453
+TUIC_PORT=""
+TUIC_CONGESTION_CONTROL=bbr
 web_old_origin_addr="198.51.100.10"
 web_old_origin_ipv6="2001:db8::10"
 web_old_tls_domain="old.example.com"
@@ -60,6 +65,7 @@ ENABLE_VLESS_REALITY={requested.get("reality",0)}
 ENABLE_NAIVE={requested.get("naive",0)}
 ENABLE_ANYTLS_REALITY={requested.get("anyreality",0)}
 ENABLE_SNELL_V6={requested.get("snell",0)}
+ENABLE_TUIC={requested.get("tuic",0)}
 ORIGIN_ADDR=""
 ORIGIN_IPV6=""
 TLS_DOMAIN={json.dumps(tls_domain)}
@@ -77,25 +83,25 @@ NODE_PREFIX=""
 '''
         harness.write_text(variables + FUNCTION + '''
 apply_web_protocol_policy
-printf '%s\\n' "$ENABLE_ANYTLS|$ENABLE_WS_TLS|$ENABLE_WS_ARGO|$ENABLE_SS2022|$ENABLE_VLESS_REALITY|$ENABLE_NAIVE|$ENABLE_ANYTLS_REALITY|$ENABLE_SNELL_V6"
+printf '%s\\n' "$ENABLE_ANYTLS|$ENABLE_WS_TLS|$ENABLE_WS_ARGO|$ENABLE_SS2022|$ENABLE_VLESS_REALITY|$ENABLE_NAIVE|$ENABLE_ANYTLS_REALITY|$ENABLE_SNELL_V6|$ENABLE_TUIC"
 printf '%s\\n' "$TLS_DOMAIN|$cert_mode|$CF_ZONE_NAME|$cf_token|$zone_id"
 printf '%s\\n' "$ARGO_HOST|$ARGO_SERVER|$ARGO_TUNNEL_NAME|$ARGO_TOKEN"
-printf '%s\\n' "$REALITY_SNI|$SNELL_V6_MODE|$ORIGIN_ADDR|$ORIGIN_IPV6|$NODE_PREFIX"
+printf '%s\\n' "$REALITY_SNI|$SNELL_V6_MODE|$ORIGIN_ADDR|$ORIGIN_IPV6|$NODE_PREFIX|$TUIC_PORT|$TUIC_CONGESTION_CONTROL"
 ''', encoding="utf-8")
         return subprocess.run(["sh", str(harness)], text=True, capture_output=True)
 
-all_off = {"anytls":0,"ws":0,"argo":0,"ss2022":0,"reality":0,"naive":0,"anyreality":0,"snell":0}
+all_off = {"anytls":0,"ws":0,"argo":0,"ss2022":0,"reality":0,"naive":0,"anyreality":0,"snell":0,"tuic":0}
 preserved = run_policy("preserve", all_off)
 assert preserved.returncode == 0, preserved.stderr
 lines = preserved.stdout.splitlines()
-assert lines[0] == "1|0|1|1|1|0|0|1", lines[0]
+assert lines[0] == "1|0|1|1|1|0|0|1|1", lines[0]
 assert lines[1] == "old.example.com|http01|example.com|old-cf-token|0123456789abcdef0123456789abcdef", lines[1]
 assert lines[2] == "argo.example.com|argo.example.com|old tunnel|old-argo-token", lines[2]
-assert lines[3] == "old-reality.example.com|unshaped|198.51.100.10|2001:db8::10|OLD", lines[3]
+assert lines[3] == "old-reality.example.com|unshaped|198.51.100.10|2001:db8::10|OLD|24453|cubic", lines[3]
 
 replaced = run_policy("replace", all_off)
 assert replaced.returncode == 0, replaced.stderr
-assert replaced.stdout.splitlines()[0] == "0|0|0|0|0|0|0|0"
+assert replaced.stdout.splitlines()[0] == "0|0|0|0|0|0|0|0|0"
 
 bad_tls = run_policy("preserve", all_off, tls_domain="new.example.com")
 assert bad_tls.returncode != 0
@@ -129,6 +135,7 @@ with tempfile.TemporaryDirectory(prefix="jiedian-web-replace-") as td:
         "argo_server": "edge.old.example.com", "argo_tunnel_name": "old tunnel",
         "argo_port": 15080, "argo_uuid": "old-argo-id", "argo_path": "/old-argo",
         "snell_v6_port": 17080, "snell_v6_mode": "unshaped", "snell_v6_psk": "old-snell-psk",
+        "enabled_tuic": True, "tuic_port": 24453, "tuic_uuid": "old-tuic-uuid", "tuic_password": "old-tuic-pass", "tuic_congestion_control": "cubic",
         "node_prefix": "OLD", "node_ip_mode": "dual", "origin_addr": "198.51.100.10",
         "origin_ipv6": "2001:db8::10",
     }
@@ -170,14 +177,15 @@ install_web_config ./web.json
         cf_zone.write_text("old-zone", encoding="utf-8")
         argo_token.write_text("eyJ" + "a" * 40, encoding="utf-8")
         config = {
-            "schema": 11,
+            "schema": 12,
             "protocol_policy": "replace",
             "node_ip_mode": "ipv4",
             "protocols": {**dict.fromkeys(
                 ["anytls", "ws_tls", "ws_argo", "vless_reality", "naive",
-                 "anytls_reality", "ss2022", "snell_v6"], False
+                 "anytls_reality", "ss2022", "snell_v6", "tuic"], False
             ), **protocols},
             "ports": {},
+            "tuic_congestion_control": "bbr",
             **options,
         }
         (root / "web.json").write_text(json.dumps(config), encoding="utf-8")
@@ -204,6 +212,12 @@ install_web_config ./web.json
     assert argo_token.read_text(encoding="utf-8").strip() == "eyJ" + "b" * 40
     assert not cf_token.exists() and not cf_zone.exists()
 
+    updated = overwrite(
+        {"tuic": True}, cert_mode="http01", tls_domain="tuic.new.example.com",
+        origin_ipv4="198.51.100.12", ports={"tuic": "24454"}, tuic_congestion_control="bbr",
+    )
+    assert updated["enabled_tuic"] is True and updated["tuic_port"] == 24454
+    assert updated["tuic_uuid"] == "old-tuic-uuid" and updated["tuic_password"] == "old-tuic-pass"
     updated = overwrite(
         {"snell_v6": True}, cert_mode="none", origin_ipv4="198.51.100.12",
         ports={"snell_v6": "17080"}, snell_v6_mode="default",

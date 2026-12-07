@@ -45,13 +45,16 @@ assert manifest["sha256"] == manager_sha
 assert f'const EXPECTED_SHA256="{manager_sha}";' in html
 assert "WEB_ADDRESS_FAMILY_AUTO=1" in shell and "WEB_HTTP01_DUAL_LISTEN=1" in shell
 assert "WEB_DEBIAN_APT_RECOVERY=1" in shell
+assert "WEB_TUIC_V5=1" in shell and "WARP_WIREGUARD_ENDPOINT_OUTBOUND=1" in shell
+assert "require_marker 'WEB_TUIC_V5=1'" in html
+assert "require_marker 'WARP_WIREGUARD_ENDPOINT_OUTBOUND=1'" in html
 assert "require_marker 'WEB_ADDRESS_FAMILY_AUTO=1'" in html
 assert "require_marker 'WEB_HTTP01_DUAL_LISTEN=1'" in html
 assert "require_marker 'WEB_DEBIAN_APT_RECOVERY=1'" in html
 assert f'<meta name="application-version" content="{version}">' in html
 assert f'<div class="version-banner"><span>JIEDIAN MANAGER</span><strong>v{version}</strong>' in html
 assert html.index('<div class="version-banner">') < html.index('<div class="wrap">')
-assert 'schema:11' in html
+assert 'schema:12' in html
 assert 'WEB_CERT_ROLLBACK=1' in shell and 'WEB_SERVICE_MANAGER_DETECT=1' in shell and 'WEB_SECURE_TMPFILES=1' in shell
 assert "require_marker 'WEB_CERT_ROLLBACK=1'" in html
 assert f'EXPECTED_VERSION="{version}"' in html
@@ -71,7 +74,7 @@ assert all(f'<option value="{mode}">' in html for mode in ("http01", "cloudflare
 assert 'id="cfZone"' in html and 'id="cfToken" type="password"' in html
 assert 'manual_cert_path:manualCert' in html and 'manual_key_path:manualCert' in html
 assert 'id="nodePrefix"' in html and 'node_prefix:v("nodePrefix")' in html
-assert "require_marker 'WEB_CONFIG_SCHEMA=11'" in html
+assert "require_marker 'WEB_CONFIG_SCHEMA=12'" in html
 assert "WEB_PROTOCOL_POLICY=1" in shell
 assert "WEB_NODE_IP_MODE=1" in shell
 assert "require_marker 'WEB_NODE_IP_MODE=1'" in html
@@ -82,8 +85,8 @@ assert "require_marker 'WEB_PROTOCOL_POLICY=1'" in html
 assert 'protocol_policy:protocolPolicy' in html
 assert 'id="keepOldProtocols"' in html and 'id="replaceOldProtocols"' in html
 assert "require_marker 'WEB_SNELL_V6=1'" in html
-assert "WEB_CONFIG_SCHEMA=11" in shell
-assert "(.schema == 5 or .schema == 6 or .schema == 7 or .schema == 8 or .schema == 9 or .schema == 10 or .schema == 11)" in shell
+assert "WEB_CONFIG_SCHEMA=12" in shell
+assert "(.schema == 5 or .schema == 6 or .schema == 7 or .schema == 8 or .schema == 9 or .schema == 10 or .schema == 11 or .schema == 12)" in shell
 assert ".node_prefix // .node_label // \"\"" in shell
 assert 'tag="${NODE_PREFIX}-${family_lc}-${address}"' in shell
 assert 'ss://%s@%s:%s#%s' in shell
@@ -94,7 +97,7 @@ assert 'version_supports_snell_v6' in shell and '1.14.0' in shell
 assert 'snell-v6-client-primary.json' in shell
 assert 'snell_v6' in html and 'id="pSnell"' in html and 'id="portSnell"' in html
 assert 'protocol-row' in html and 'id="portSnellWrap"' in html
-assert 'schema:11' in html
+assert 'schema:12' in html
 assert '[ "${web_schema:-}" = 11 ]' in shell
 assert 'install_acme_cert_pair' in shell
 assert 'detect_service_manager' in shell and 'systemd_run_dir=/run/systemd/system' in shell and 'openrc_run_dir=/run/openrc' in shell
@@ -113,10 +116,10 @@ assert "require_marker 'WEB_NAIVE_H2_ALPN=1'" in html
 assert "require_marker 'WEB_NAIVE_UOT_CLIENT=1'" in html
 assert "require_marker 'WEB_NAIVE_DIAGNOSTICS=1'" in html
 print("PASS: HTML IDs and JavaScript DOM references")
-print("PASS: schema 11, certificate methods and Snell v6")
+print("PASS: schema 12, certificate methods and Snell v6")
 print("PASS: node-prefix field and prefix-first server naming")
 print("PASS: Shadowsocks 2022 SIP002 URL construction")
-print("PASS: schema 11 strict port handling + rollback-safe ACME cert installation")
+print("PASS: schema 12 strict port handling + rollback-safe ACME cert installation")
 print("PASS: secure client/node temp files and delayed browser download URL cleanup")
 print("PASS: active systemd/OpenRC detection and certificate-aware renewal hook")
 print("PASS: Snell v6 manager, version gate, client JSON, and compact inline port rows")
