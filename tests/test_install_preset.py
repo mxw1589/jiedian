@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression checks for the 1.5.33 installer preset adapted from the user's 1.5.32 command."""
+"""Regression checks for the 1.5.34 installer preset adapted from the user's 1.5.32 command."""
 import base64
 import hashlib
 import json
@@ -12,16 +12,16 @@ ROOT = Path(__file__).resolve().parents[1]
 manager = (ROOT / "sb-manager-debian-alpine.sh").read_bytes()
 manager_text = manager.decode("utf-8")
 release = json.loads((ROOT / "release.json").read_text(encoding="utf-8"))
-config = json.loads((ROOT / "install-config/jiedian-1.5.33-preserve.json").read_text(encoding="utf-8"))
-installer_path = ROOT / "install_jiedian_1.5.33.sh"
+config = json.loads((ROOT / "install-config/jiedian-1.5.34-preserve.json").read_text(encoding="utf-8"))
+installer_path = ROOT / "install_jiedian_1.5.34.sh"
 installer = installer_path.read_text(encoding="utf-8")
 
-assert release["version"] == "1.5.33"
+assert release["version"] == "1.5.34"
 manager_sha = hashlib.sha256(manager).hexdigest()
 assert release["sha256"] == manager_sha
 assert f"EXPECTED_SHA256='{manager_sha}'" in installer
-assert "VERSION='1.5.33'" in installer
-assert "# PROJECT_VERSION=1.5.33" in manager_text
+assert "VERSION='1.5.34'" in installer
+assert "# PROJECT_VERSION=1.5.34" in manager_text
 for marker in (
     "WEB_CONFIG_MODE=1", "WEB_CONFIG_SCHEMA=12", "WEB_TUIC_V5=1",
     "WARP_WIREGUARD_ENDPOINT_OUTBOUND=1", "WARP_BACKEND_SELECTION=1",
@@ -31,7 +31,7 @@ for marker in (
     assert marker in manager_text and marker in installer
 
 # The preset must retain every field and value from the user's supplied config,
-# except that TUIC is intentionally enabled to match the requested 1.5.33 feature set.
+# except that TUIC is intentionally enabled to match the requested 1.5.34 feature set.
 original = json.loads((ROOT / "tests/fixtures/installer-config-1.5.32-original.json").read_text(encoding="utf-8"))
 expected = json.loads(json.dumps(original, ensure_ascii=False))
 expected["protocols"]["tuic"] = True
@@ -68,6 +68,6 @@ finally:
 check = subprocess.run(["sh", str(installer_path), "--check"], text=True, capture_output=True, check=True)
 assert "完整性检查模式" in check.stdout
 if shutil.which("jq"):
-    subprocess.run(["jq", "-e", ".schema == 12 and .protocols.naive and .protocols.tuic and .protocols.trojan and .protocols.ws_tls and .protocols.ws_argo and .protocols.ss2022 and .protocol_policy == \"preserve\"", str(ROOT / "install-config/jiedian-1.5.33-preserve.json")], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["jq", "-e", ".schema == 12 and .protocols.naive and .protocols.tuic and .protocols.trojan and .protocols.ws_tls and .protocols.ws_argo and .protocols.ss2022 and .protocol_policy == \"preserve\"", str(ROOT / "install-config/jiedian-1.5.34-preserve.json")], check=True, stdout=subprocess.DEVNULL)
 
 print("PASS: installer preset version/hash/markers, source-config preservation, TUIC enablement, WARP opt-in, and POSIX shell syntax")

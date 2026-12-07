@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.33
+# PROJECT_VERSION=1.5.34
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + TUIC v5 + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11/12 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -4394,38 +4394,178 @@ copy_nodes() {
     python3 "$copy_helper" export --state "$STATE_FILE"
 }
 
+copy_naive_nodes_fallback() {
+    command -v python3 >/dev/null 2>&1 || { warn '缺少 Python 3，无法生成 Naive 分享链接。'; return 1; }
+    python3 - "$STATE_FILE" <<'PY_NAIVE_URI'
+import ipaddress, json, re, sys
+from urllib.parse import quote
+from pathlib import Path
+
+try:
+    state = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+except Exception as exc:
+    print(f"无法读取 Naive 节点状态：{exc}", file=sys.stderr)
+    raise SystemExit(1)
+
+enabled = state.get("enabled_naive", True)
+if enabled not in (True, 1, "1"):
+    print("当前未启用 NaiveProxy。", file=sys.stderr)
+    raise SystemExit(1)
+username, password = state.get("naive_username"), state.get("naive_password")
+host = state.get("tls_domain")
+raw_port = state.get("naive_port")
+try:
+    if isinstance(raw_port, bool):
+        raise ValueError
+    port = int(raw_port)
+    if not 1 <= port <= 65535:
+        raise ValueError
+except (TypeError, ValueError):
+    print("Naive 端口无效。", file=sys.stderr)
+    raise SystemExit(1)
+if not isinstance(username, str) or not username or not isinstance(password, str) or not password:
+    print("Naive 用户名或密码为空。", file=sys.stderr)
+    raise SystemExit(1)
+def _is_ip(value):
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+if not isinstance(host, str) or not host or not (re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", host) or _is_ip(host)):
+    print("Naive TLS 域名无效。", file=sys.stderr)
+    raise SystemExit(1)
+
+mode = state.get("node_ip_mode", "dual")
+if mode == "ipv4":
+    origins = [state.get("origin_addr")]
+elif mode == "ipv6":
+    origins = [state.get("origin_ipv6")]
+else:
+    origins = [state.get("origin_addr"), state.get("origin_ipv6")]
+valid_origins = []
+for origin in origins:
+    try:
+        address = ipaddress.ip_address(origin)
+        if mode == "ipv4" and address.version != 4:
+            continue
+        if mode == "ipv6" and address.version != 6:
+            continue
+        valid_origins.append(str(address))
+    except (ValueError, TypeError):
+        continue
+if not valid_origins:
+    print("没有可用的数值型源站 IP；拒绝回退到 CDN 或域名解析地址。", file=sys.stderr)
+    raise SystemExit(1)
+
+prefix = state.get("node_prefix") or state.get("node_label") or ""
+label = f"{prefix + '-' if prefix else ''}domain-{host}-{port}-naiveproxy"
+uri_host = f"[{host}]" if ":" in host else host
+print(f"naive+https://{quote(username, safe='')}:{quote(password, safe='')}@{uri_host}:{port}#{quote(label, safe='')}")
+PY_NAIVE_URI
+}
+
+copy_tuic_nodes_fallback() {
+    command -v python3 >/dev/null 2>&1 || { warn '缺少 Python 3，无法生成 TUIC 分享链接。'; return 1; }
+    python3 - "$STATE_FILE" <<'PY_TUIC_URI'
+import ipaddress, json, re, sys
+from pathlib import Path
+from urllib.parse import quote, urlencode
+
+try:
+    state = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+except Exception as exc:
+    print(f"无法读取 TUIC 节点状态：{exc}", file=sys.stderr)
+    raise SystemExit(1)
+if state.get("enabled_tuic") is not True:
+    print("当前未启用 TUIC v5。", file=sys.stderr)
+    raise SystemExit(1)
+raw_port = state.get("tuic_port")
+try:
+    if isinstance(raw_port, bool):
+        raise ValueError
+    port = int(raw_port)
+    if not 1 <= port <= 65535:
+        raise ValueError
+except (TypeError, ValueError):
+    print("TUIC UDP 端口无效。", file=sys.stderr)
+    raise SystemExit(1)
+uid, password, host = state.get("tuic_uuid"), state.get("tuic_password"), state.get("tls_domain")
+if not isinstance(uid, str) or not uid or not isinstance(password, str) or not password:
+    print("TUIC UUID 或密码为空。", file=sys.stderr)
+    raise SystemExit(1)
+if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", host):
+    print("TUIC TLS 域名无效。", file=sys.stderr)
+    raise SystemExit(1)
+cc = state.get("tuic_congestion_control", "bbr")
+if cc not in ("bbr", "cubic", "new_reno"):
+    print("TUIC 拥塞控制参数无效。", file=sys.stderr)
+    raise SystemExit(1)
+mode = state.get("node_ip_mode", "dual")
+origins = [state.get("origin_addr")] if mode == "ipv4" else ([state.get("origin_ipv6")] if mode == "ipv6" else [state.get("origin_addr"), state.get("origin_ipv6")])
+prefix = state.get("node_prefix") or state.get("node_label") or ""
+seen = set()
+for origin in origins:
+    try:
+        address = ipaddress.ip_address(origin)
+        if mode == "ipv4" and address.version != 4: continue
+        if mode == "ipv6" and address.version != 6: continue
+    except (ValueError, TypeError):
+        continue
+    server = f"[{address}]" if address.version == 6 else str(address)
+    tag = "-".join(part for part in (prefix, f"ipv{address.version}", str(address), "tuic") if part)
+    query = urlencode({"congestion_control": cc, "udp_relay_mode": "native", "alpn": "h3", "sni": host, "allow_insecure": "0"}, quote_via=quote)
+    link = f"tuic://{quote(uid, safe='')}:{quote(password, safe='')}@{server}:{port}?{query}#{quote(tag, safe='')}"
+    if link not in seen:
+        seen.add(link)
+        print(link)
+if not seen:
+    print("没有可用的数值型源站 IP；拒绝生成无效 TUIC 节点。", file=sys.stderr)
+    raise SystemExit(1)
+PY_TUIC_URI
+}
+
 copy_naive_nodes() {
     bundled_helper="$(dirname "$0")/scripts/sb-subscription.py"
-    if [ -s "$bundled_helper" ]; then
+    copy_helper=""
+    if subscription_helper_matches "$bundled_helper"; then
         copy_helper=$bundled_helper
-    elif [ -s "$SUBSCRIPTION_BIN" ]; then
-        installed_helper_hash=$(sha256sum "$SUBSCRIPTION_BIN" 2>/dev/null || true)
-        if [ "${installed_helper_hash%% *}" != "$SUBSCRIPTION_SHA256" ]; then
-            warn '订阅导出程序版本过旧；请先运行 sb-manager subscription update，再重新复制 Naive 分享链接。'
-            return 1
-        fi
+    elif subscription_helper_matches "$SUBSCRIPTION_BIN"; then
         copy_helper=$SUBSCRIPTION_BIN
-    else
-        err '找不到节点导出程序，请先运行 sb-manager subscription setup。'
     fi
-    python3 "$copy_helper" export --state "$STATE_FILE" --format naive.txt
+    if [ -n "$copy_helper" ]; then
+        helper_output=$(python3 "$copy_helper" export --state "$STATE_FILE" --format naive.txt) || helper_output=""
+        if [ -n "$helper_output" ]; then
+            printf '%s\n' "$helper_output"
+            return 0
+        fi
+        warn '订阅导出程序未返回 Naive 节点；使用管理器内置 Naive URI 导出器。'
+    else
+        warn '订阅导出程序缺失或版本不匹配；使用管理器内置 Naive URI 导出器。'
+    fi
+    copy_naive_nodes_fallback
 }
 
 copy_tuic_nodes() {
     bundled_helper="$(dirname "$0")/scripts/sb-subscription.py"
-    if [ -s "$bundled_helper" ]; then
+    copy_helper=""
+    if subscription_helper_matches "$bundled_helper"; then
         copy_helper=$bundled_helper
-    elif [ -s "$SUBSCRIPTION_BIN" ]; then
-        installed_helper_hash=$(sha256sum "$SUBSCRIPTION_BIN" 2>/dev/null || true)
-        if [ "${installed_helper_hash%% *}" != "$SUBSCRIPTION_SHA256" ]; then
-            warn '订阅导出程序版本过旧；请先运行 sb-manager subscription update，再重新复制 TUIC 节点。'
-            return 1
-        fi
+    elif subscription_helper_matches "$SUBSCRIPTION_BIN"; then
         copy_helper=$SUBSCRIPTION_BIN
-    else
-        err '找不到节点导出程序，请先运行 sb-manager subscription setup。'
     fi
-    python3 "$copy_helper" export --state "$STATE_FILE" --format tuic.txt
+    if [ -n "$copy_helper" ]; then
+        helper_output=$(python3 "$copy_helper" export --state "$STATE_FILE" --format tuic.txt) || helper_output=""
+        if [ -n "$helper_output" ]; then
+            printf '%s\n' "$helper_output"
+            return 0
+        fi
+        warn '订阅导出程序未返回 TUIC 节点；使用管理器内置 TUIC URI 导出器。'
+    else
+        warn '订阅导出程序缺失或版本不匹配；使用管理器内置 TUIC URI 导出器。'
+    fi
+    copy_tuic_nodes_fallback
 }
 
 show_nodes() {
@@ -4451,10 +4591,10 @@ show_nodes() {
     naive_share_links=""
     tuic_share_links=""
     if [ "$ENABLE_NAIVE" = 1 ]; then
-        naive_share_links=$(copy_naive_nodes 2>/dev/null) || naive_share_links=""
+        naive_share_links=$(copy_naive_nodes) || naive_share_links=""
     fi
     if [ "$ENABLE_TUIC" = 1 ]; then
-        tuic_share_links=$(copy_tuic_nodes 2>/dev/null) || tuic_share_links=""
+        tuic_share_links=$(copy_tuic_nodes) || tuic_share_links=""
     fi
     if [ "$NAIVE_CLIENT_READY" = 1 ] || [ "$ENABLE_TUIC" = 1 ] || [ "${2:-}" = with-copy ]; then
         copy_config=$(copy_nodes) || copy_config=""
