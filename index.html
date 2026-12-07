@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#f3f6fb">
-<meta name="application-version" content="1.5.32">
+<meta name="application-version" content="1.5.33">
 <!-- Jiedian Manager release: v1.5.32 -->
 <title>sing-box Linux 安装与管理面板 v1.5.32</title>
 <style>
@@ -255,9 +255,9 @@
 </div>
 <script>
 "use strict";
-const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.32";
-const EXPECTED_VERSION="1.5.32";
-const EXPECTED_SHA256="156b0041fe9248692f4a215c80a85635f854952a5c0c0347ddb7c3838927cc36";
+const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.33";
+const EXPECTED_VERSION="1.5.33";
+const EXPECTED_SHA256="a723027d63b9959fecb7d6a0cb72c46119b14828a84bbc000aad38ffc6295a9e";
 const UNINSTALL_COMMAND="sb-manager uninstall";
 const INVALID_PORT_MESSAGE="已启用协议的手动端口必须是 1024–65535 的整数。";
 const $=id=>document.getElementById(id);
@@ -532,10 +532,12 @@ if [ "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]; then
   fail_preflight "版本不匹配：当前网页要求 $EXPECTED_VERSION，GitHub 返回 $ACTUAL_VERSION_DISPLAY。请刷新网页并重新生成安装命令。"
 fi
 require_marker 'WEB_CONFIG_MODE=1'
-require_marker 'WEB_CONFIG_SCHEMA=11'
+require_marker 'WEB_CONFIG_SCHEMA=12'
 require_marker 'WEB_PROTOCOL_POLICY=1'
 require_marker 'WEB_NODE_IP_MODE=1'
 require_marker 'WEB_SNELL_V6=1'
+require_marker 'WEB_TUIC_V5=1'
+require_marker 'WARP_WIREGUARD_ENDPOINT_OUTBOUND=1'
 require_marker 'WEB_WS_PREFERENCES=1'
 require_marker 'WEB_PORT_REUSE=1'
 require_marker 'WEB_CERT_ROLLBACK=1'

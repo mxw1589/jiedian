@@ -1,4 +1,42 @@
-# Jiedian 管理器 1.5.32
+# Jiedian 管理器 1.5.33
+
+## 1.5.33 更新内容
+
+- 增加 TUIC v5 服务端入站：TLS + QUIC/UDP，自动生成 UUID / 密码，默认 BBR 拥塞控制并关闭 0-RTT。节点列表、`tuic://` 分享链接、`tuic.txt` / `tuic.json` 专用订阅、sing-box 和 Mihomo 订阅均可导出；TUIC 需要在 VPS 防火墙和云安全组放行 UDP 端口。
+- 增加 WARP 全局 IP 出站：复用 WGCF profile，转换为 sing-box WireGuard Endpoint；`sb-manager warp outbound enable|disable|status` 可开关。启用后，进入 sing-box 的代理流量默认经 Cloudflare WARP 出口，DNS 使用经 WARP 的 Cloudflare DoT；VPS 主机自身网络不改路由。
+- WARP 全局出站与旧 WARP 域名分流互斥，避免两个 WARP 后端同时争用；Debian / Ubuntu + systemd 支持自动配置。停用后恢复原 direct 出站，并按启用前状态恢复 WireProxy 服务。
+- 保留现有标准 `naive+https://` 分享链接、Naive 专用订阅和源站 IP + 独立 SNI 的 sing-box JSON。Naive 标准 URI 仍要求 TLS 域名 DNS Only 直达 VPS。
+
+## ArgosBX 功能参考说明
+
+本版按你指定的 [ArgosBX 脚本](https://raw.githubusercontent.com/yonggekkk/argosbx/main/argosbx.sh) 对照 NaiveProxy、TUIC 和 WARP 出站功能。上游仓库采用 GPL-3.0；本版没有打包或运行上游 `argosbx.sh`，也没有复制其安装器实现，而是在 Jiedian 现有管理器、状态模型和 sing-box 配置构建流程中重新实现。详细功能映射、限制和部署验证方式见 [`docs/ARGOSBX_FEATURES.md`](docs/ARGOSBX_FEATURES.md)。
+
+### 新增命令
+
+```sh
+# 只输出 TUIC v5 tuic:// 分享链接（纯文本，可复制粘贴导入）
+sb-manager nodes tuic-copy
+
+# 启用 / 查看 / 关闭 sing-box 全局 WARP IP 出站（Debian / Ubuntu）
+sb-manager warp outbound enable
+sb-manager warp outbound status
+sb-manager warp outbound disable
+```
+
+协议编号：1 AnyTLS、2 VLESS WS TLS 直连、3 VLESS + Reality、4 NaiveProxy、5 AnyTLS + Reality、6 VLESS WS Argo、7 Shadowsocks 2022、8 Snell v6、9 Trojan、10 TUIC v5。
+
+网页配置器的安装命令从项目 GitHub `main` 下载管理器，并校验 1.5.33 SHA-256。请先把本 ZIP 中的更新文件推送到 `mxw1589/jiedian` 仓库，再使用网页配置器；在仓库尚未更新前，请直接通过 VPS 上的管理脚本执行 CLI 命令，网页端会因版本 / 哈希不匹配而安全拒绝旧脚本。
+
+
+TUIC 使用 UDP/QUIC，必须放行系统防火墙和服务商云安全组中的 UDP 端口。普通 Cloudflare 橙云 HTTP 代理不转发任意 TUIC UDP/QUIC 流量；TUIC 应使用可直达 VPS 的公网地址 / 域名。
+
+## 1.5.33 安装预设（NaiveProxy + TUIC + 可选 WARP 全局出站）
+
+- 新增 `install_jiedian_1.5.33.sh`，把此前 1.5.32 的网页安装配置升级为当前 1.5.33 schema 12，并启用 TUIC v5。
+- 预设沿用用户提供的 Trojan、直连 WS TLS、Argo WS TLS、Shadowsocks 2022、NaiveProxy、双栈优先、HTTP-01 证书和 `protocol_policy=preserve` 设置；只将 `protocols.tuic` 从关闭改为启用。
+- 安装完成后可交互选择启用 WARP 全局 IP 出站。WARP 是 sing-box 的出站路由功能，不是入站协议，因此通过 `sb-manager warp outbound enable` 单独启用；首次 WGCF 注册需在终端接受服务条款。
+- WARP 全局出站当前仅支持 Debian/Ubuntu + systemd + x86_64/arm64；与既有 WARP 域名分流互斥。脚本检测到不支持环境或互斥状态时会跳过自动启用，不会擅自关闭已有分流。
+- 完整说明：[`docs/INSTALL_PRESET_1.5.33_CN.md`](docs/INSTALL_PRESET_1.5.33_CN.md)。
 
 ## 1.5.32 更新内容
 
