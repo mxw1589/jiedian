@@ -53,7 +53,7 @@ naive+https://用户名:密码@TLS域名:端口#节点名称
 - 如果 `TLS_DOMAIN` 使用 Cloudflare 橙云代理，标准 URI 会连接到 Cloudflare 边缘地址，而 Naive 入站的独立 TCP 端口不能由普通 Cloudflare 橙云代理转发。此时标准 URI 不可用，应继续使用 `naive-client.json`：它连接数值型源站 IP，并将 `tls.server_name` 单独设为证书域名。
 - 若希望标准 URI 和其他 Cloudflare 橙云域名共存，需要为 Naive 单独准备一个 DNS Only 域名，并确保该域名被服务端证书覆盖；当前版本的标准 URI 使用现有 `TLS_DOMAIN`，不附加客户端不一定识别的非标准 `sni=` 参数。
 
-节点输出会显示 `naive+https://` 分享链接；运行 `sb-manager nodes naive-copy` 可只输出 Naive 分享链接，适合复制粘贴导入；HTTPS 订阅还提供 `naive.txt`（纯文本 URI 列表）。原有 `naive.json`、`naive-client.json` 和完整 sing-box JSON 仍保留，用于需要“源站 IP + 独立 SNI”的场景。
+只有服务端解析到的地址全部属于配置的 Naive 源站时，节点输出、`sb-manager nodes naive-copy` 和 `naive.txt` 才提供 `naive+https://` 分享链接。使用 Cloudflare 橙云时，请导入 `naive.json` 订阅或 `naive-client.json`，两者都通过源站 IP 建立连接并保留证书域名作为 SNI。
 
 分享链接、`naive.txt` 订阅以及两份客户端 JSON 均包含认证凭据。客户端 JSON 权限设为 `0600`；订阅 URL 使用私有随机令牌并设置 `Cache-Control: private, no-store`。请勿公开分享节点链接或订阅令牌。
 

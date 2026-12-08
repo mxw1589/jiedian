@@ -328,20 +328,28 @@ def naive_share_uri(node):
 
 
 def naive_subscription(nodes):
-    links = []
-    seen = set()
+    by_endpoint = {}
     for node in nodes:
         link = naive_share_uri(node)
         if not link:
             continue
-        # IPv4 and IPv6 JSON outbounds may share the same domain-based URI.
-        # A single domain link lets client DNS select the address family.
-        parsed_key = (node.get("tls", {}).get("server_name"), node.get("server_port"),
-                      node.get("username"), node.get("password"))
-        if parsed_key in seen:
+        host = node["tls"]["server_name"]
+        key = (host, node["server_port"], node["username"], node["password"])
+        _, origins = by_endpoint.setdefault(key, (link, set()))
+        origin = address_ip(node["server"])
+        if origin is not None:
+            origins.add(origin)
+
+    links = []
+    for (host, port, _, _), (link, origins) in by_endpoint.items():
+        if not origins:
             continue
-        seen.add(parsed_key)
-        links.append(link)
+        try:
+            resolved = {ip_address(info[4][0]) for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)}
+        except OSError:
+            continue
+        if resolved and resolved <= origins:
+            links.append(link)
     return ("\n".join(links) + "\n").encode("utf-8") if links else None
 
 
@@ -372,7 +380,7 @@ FORMATS = {
     "v2rayn.txt": ("v2rayN", "text/plain; charset=utf-8", v2rayn_subscription),
     "sing-box.json": ("sing-box", "application/json", sing_box_json),
     "naive.json": ("Karing / sing-box（仅 NaiveProxy JSON）", "application/json", naive_json),
-    "naive.txt": ("NaiveProxy（naive+https:// 分享链接）", "text/plain; charset=utf-8", naive_subscription),
+    "naive.txt": ("NaiveProxy 分享链接（仅 TLS 域名直达源站时可用）", "text/plain; charset=utf-8", naive_subscription),
     "tuic.txt": ("TUIC v5（tuic:// 分享链接）", "text/plain; charset=utf-8", tuic_subscription),
     "tuic.json": ("sing-box（仅 TUIC v5）", "application/json", tuic_json),
     "clash.yaml": ("Clash/Mihomo（兼容旧内核）", "application/yaml; charset=utf-8", clash_yaml),

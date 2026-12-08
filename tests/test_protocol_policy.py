@@ -2,12 +2,14 @@
 """Regression tests for preserve-vs-replace existing protocol policy."""
 from pathlib import Path
 import json
+import runpy
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 HTML = (ROOT / "index.html").read_text(encoding="utf-8")
 SOURCE = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
+INSTALLED_NODES = runpy.run_path(str(ROOT / "scripts/sb-subscription.py"))["installed_nodes"]
 
 assert 'id="keepOldProtocols"' in HTML
 assert 'id="replaceOldProtocols"' in HTML
@@ -120,12 +122,14 @@ with tempfile.TemporaryDirectory(prefix="jiedian-web-replace-") as td:
     app = root / "state"
     app.mkdir()
     state = app / "manager.json"
+    active_config = app / "config.json"
     cf_token = app / "cloudflare.token"
     cf_zone = app / "cloudflare-zone-id"
     argo_token = app / "cloudflared.token"
     old_state = {
         "enabled_anytls": False, "enabled_ws_tls": True, "enabled_ws_argo": True,
-        "enabled_vless_reality": False, "enabled_naive": False,
+        "enabled_vless_reality": False, "enabled_naive": True,
+        "naive_port": 18443, "naive_username": "existing-user", "naive_password": "existing-pass",
         "enabled_anytls_reality": False, "enabled_ss2022": False, "enabled_snell_v6": True,
         "tls_domain": "old.example.com", "ws_server": "proxy.old.example.com",
         "ws_host": "host.old.example.com", "ws_port": 2083, "ws_uuid": "old-ws-id",
@@ -143,10 +147,15 @@ with tempfile.TemporaryDirectory(prefix="jiedian-web-replace-") as td:
     harness.write_bytes((SOURCE.rsplit('\nmain "$@"', 1)[0] + '''
 APP_DIR=./state
 STATE_FILE="$APP_DIR/manager.json"
+CONFIG_FILE="$APP_DIR/config.json"
 CERT_DIR="$APP_DIR/cert"
 CF_TOKEN_FILE="$APP_DIR/cloudflare.token"
 CF_ZONE_ID_FILE="$APP_DIR/cloudflare-zone-id"
 ARGO_TOKEN_FILE="$APP_DIR/cloudflared.token"
+WARP_STATE_FILE=""
+WARP_OUTBOUND_STATE_FILE=""
+SB_BIN=check_generated_core
+check_generated_core() { test "$1" = check && jq -e '.inbounds | length > 0' "$3" >/dev/null; }
 need_root() { :; }
 install_dependencies_and_core() { :; }
 ensure_service_account() { :; }
@@ -166,7 +175,7 @@ argo_connection_info() { :; }
 show_install_results() { :; }
 write_argo_token_file() { printf '%s\\n' "$1" > "$ARGO_TOKEN_FILE"; }
 remove_cloudflared_local_service() { rm -f "$ARGO_TOKEN_FILE"; }
-build_config() { save_state; }
+service_restart() { :; }
 apply_existing_install() { printf '%s\\n' overlay > install-mode; "$@"; }
 install_web_config ./web.json
 ''').encode("utf-8"))
@@ -227,5 +236,16 @@ install_web_config ./web.json
     assert updated["snell_v6_psk"] == "old-snell-psk" and updated["snell_v6_mode"] == "default"
     assert updated["origin_addr"] == "198.51.100.12" and updated["origin_ipv6"] == ""
     assert not cf_token.exists() and not cf_zone.exists() and not argo_token.exists()
+
+    updated = overwrite(
+        {"naive": True}, cert_mode="http01", tls_domain="new.example.com",
+        origin_ipv4="198.51.100.12", ports={"naive": "18444"},
+    )
+    assert [(i["tag"], i["listen_port"]) for i in json.loads(active_config.read_text())["inbounds"]] == [
+        ("naive-in", 18444),
+    ]
+    assert [(n["type"], n["server"], n["server_port"]) for n in INSTALLED_NODES(updated)] == [
+        ("naive", "198.51.100.12", 18444),
+    ]
 
 print("PASS: web overwrite takes new parameters, applies defaults, reallocates blank ports and clears removed credentials")

@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import os
 import runpy
+import socket
 import ssl
 import subprocess
 import sys
@@ -180,10 +181,24 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             assert all(node["tls"]["server_name"] == "tls.example.com" for node in naive_nodes)
             assert {node["type"] for node in naive_config["outbounds"]} == {"selector", "naive", "direct"}
             assert naive_config["outbounds"][0]["outbounds"] == [node["tag"] for node in naive_nodes]
-            with opener.open(f"{origin}/naive.txt", timeout=5) as response:
-                assert response.headers["Content-Type"].startswith("text/plain")
-                assert response.headers["Cache-Control"] == "private, no-store"
-                naive_links = response.read().decode("utf-8").splitlines()
+            getaddrinfo = socket.getaddrinfo
+
+            def resolve_via(addresses):
+                def resolve(host, port, *args, **kwargs):
+                    if host != STATE["tls_domain"]:
+                        return getaddrinfo(host, port, *args, **kwargs)
+                    return [(None, None, None, None, (address, port)) for address in addresses]
+                return resolve
+
+            with patch.object(socket, "getaddrinfo", resolve_via([STATE["origin_addr"], "104.21.64.103"])):
+                assert_status(opener, f"{origin}/naive.txt", 503)
+                with opener.open(f"{origin}/naive.json", timeout=5) as response:
+                    assert json.load(response) == naive_config
+            with patch.object(socket, "getaddrinfo", resolve_via([STATE["origin_addr"], STATE["origin_ipv6"]])):
+                with opener.open(f"{origin}/naive.txt", timeout=5) as response:
+                    assert response.headers["Content-Type"].startswith("text/plain")
+                    assert response.headers["Cache-Control"] == "private, no-store"
+                    naive_links = response.read().decode("utf-8").splitlines()
             assert len(naive_links) == 1  # Dual-stack outbounds share one domain-based URI.
             naive_link = urlsplit(naive_links[0])
             assert naive_link.scheme == "naive+https"
@@ -192,10 +207,6 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             assert unquote(naive_link.password) == "naive:pass@/ with%chars"
             assert unquote(naive_link.fragment).startswith("测试-domain-tls.example.com-")
             assert naive_link.hostname not in {"192.0.2.20", "2001:db8::20"}
-            copied_naive = subprocess.check_output(
-                [sys.executable, str(ROOT / "scripts" / "sb-subscription.py"), "export", "--state", str(state_file), "--format", "naive.txt"]
-            ).decode("utf-8")
-            assert copied_naive == naive_links[0] + "\n"
             with opener.open(f"{origin}/clash.yaml", timeout=5) as response:
                 yaml = response.read().decode("utf-8")
                 records = [json.loads(line[4:]) for line in yaml.splitlines() if line.startswith("  - {")]

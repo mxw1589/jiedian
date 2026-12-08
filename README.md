@@ -32,8 +32,8 @@ TUIC 使用 UDP/QUIC，必须放行系统防火墙和服务商云安全组中的
 
 ## 1.5.34 安装预设（NaiveProxy + TUIC + 可选 WARP 全局出站）
 
-- 新增 `install_jiedian_1.5.34.sh`，把此前 1.5.32 的网页安装配置升级为当前 1.5.34 schema 12，并启用 TUIC v5。
-- 预设沿用用户提供的 Trojan、直连 WS TLS、Argo WS TLS、Shadowsocks 2022、NaiveProxy、双栈优先、HTTP-01 证书和 `protocol_policy=preserve` 设置；只将 `protocols.tuic` 从关闭改为启用。
+- `install_jiedian_1.5.34.sh` 使用 schema 12，启用 TUIC v5，并在覆盖安装时移除预设未选中的旧协议。
+- 预设选中 Trojan、直连 WS TLS、Argo WS TLS、Shadowsocks 2022、NaiveProxy 和 TUIC v5，沿用双栈优先和 HTTP-01 证书设置。
 - 安装完成后可交互选择启用 WARP 全局 IP 出站。WARP 是 sing-box 的出站路由功能，不是入站协议，因此通过 `sb-manager warp outbound enable` 单独启用；首次 WGCF 注册需在终端接受服务条款。
 - WARP 全局出站当前仅支持 Debian/Ubuntu + systemd + x86_64/arm64；与既有 WARP 域名分流互斥。脚本检测到不支持环境或互斥状态时会跳过自动启用，不会擅自关闭已有分流。
 - 完整说明：[`docs/INSTALL_PRESET_1.5.34_CN.md`](docs/INSTALL_PRESET_1.5.34_CN.md)。
@@ -42,7 +42,7 @@ TUIC 使用 UDP/QUIC，必须放行系统防火墙和服务商云安全组中的
 
 - 修复管理器通过 `/usr/local/sbin/sb-subscription` 导出 Naive/TUIC 分享链接时，因辅助程序版本不匹配而只显示通用失败提示的问题。
 - 当前管理器和辅助程序哈希匹配时仍使用原导出程序；辅助程序缺失或过期时，回退到管理器内置的本地 URI 导出器。
-- Naive 分享链接从 `manager.json` 读取 TLS 域名、用户名、密码和端口，使用 `naive+https://` 格式；IPv4/IPv6 双栈只生成一条域名型 URI，客户端 DNS 自行选择地址族。
+- Naive 的域名链接仅在 TLS 域名的解析结果全部指向配置的源站时生成。Cloudflare 橙云场景使用 `naive-client.json` 或 `naive.json` 订阅，以源站 IP 连接并保留 TLS SNI。
 - TUIC 回退导出器保留 IPv4/IPv6 独立 `tuic://` 节点、SNI、h3、UDP native 和拥塞控制参数。
 - `sb-manager nodes` 不再隐藏分享链接导出器的错误信息。
 

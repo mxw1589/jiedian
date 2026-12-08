@@ -2,7 +2,7 @@
 
 ## 适用范围
 
-本预设将用户提供的旧版网页安装命令更新为 Jiedian 1.5.34，并保留旧协议。它不修改管理器核心协议实现，而是调用 1.5.34 已有的 `install-web-config` 接口应用 schema 12 配置。
+本预设通过 `install-web-config` 应用 schema 12 配置。已有安装会先备份，再按本预设重建协议配置。
 
 ## 本次协议选择
 
@@ -10,10 +10,10 @@
 - 直连 WS TLS：启用
 - Argo WS TLS：启用，Quick Tunnel 模式
 - Shadowsocks 2022：启用
-- NaiveProxy：启用，标准分享链接仍为 `naive+https://`
+- NaiveProxy：启用。Karing 或 sing-box 优先使用源站 IP 加独立 TLS SNI 的 `naive-client.json` 或 `naive.json` 订阅。
 - TUIC v5：启用，BBR 拥塞控制；需要放行 UDP 端口
-- AnyTLS、VLESS Reality、AnyTLS Reality、Snell v6：本次不新增
-- `protocol_policy=preserve`：未勾选的既有协议保留，不会因为本次配置而删除
+- AnyTLS、VLESS Reality、AnyTLS Reality、Snell v6：覆盖安装时移除这些已有入站。
+- `protocol_policy=replace`：仅启用本预设选中的协议，重新应用本次参数。
 - 节点 IP 模式：双栈优先，缺少一个地址族时按管理器逻辑降级
 - 证书方式：HTTP-01
 - 原预设保留 `ws_server=edge.mouwei.dpdns.org`、`tls_domain=lamhzero.mouwei.dpdns.org` 和节点前缀 `lamh日本`
@@ -56,14 +56,13 @@ WARP 全局出站目前由管理器限定为 Debian/Ubuntu + systemd，支持 x8
 - HTTP-01 证书签发要求公网 TCP 80 可达；如有防火墙或云安全组，请允许验证流量。
 - TUIC v5 使用 QUIC/UDP，需同时放行系统防火墙和云安全组中自动分配的 UDP 端口。
 - `edge.mouwei.dpdns.org` 用作 WS 节点入口配置。请确认它的 DNS / 优选 IP 配置符合你的实际入口架构。
-- `protocol_policy=preserve` 会保留旧协议，但这不意味着旧证书、端口、云安全组规则或 DNS 配置自动正确；安装后仍须检查节点连通性。
+- `naive+https://` 链接要求 TLS 域名的解析地址直达配置的源站。域名接入 Cloudflare 橙云时使用 Naive JSON。客户端里手动导入过的旧节点需在客户端清理，订阅节点可通过原订阅刷新。
 
 ## 完成后检查
 
 ```sh
 sb-manager nodes
 sb-manager nodes check
-sb-manager nodes naive-copy
 sb-manager nodes tuic-copy
 sb-manager warp outbound status
 ```

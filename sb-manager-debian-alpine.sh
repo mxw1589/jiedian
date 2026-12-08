@@ -58,7 +58,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='e29cfa724bda8a8f464e0abaf7c9504e08f33898de7fc265da7710cd7220d774'
+SUBSCRIPTION_SHA256='abacb4fb4664a115274a2562415eaa68376e8fdd39face7a702ae3d4b794af8b'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_OUTBOUND_STATE_FILE="$APP_DIR/warp-outbound.json"
 WARP_PROXY_PORT=40000
@@ -4397,7 +4397,7 @@ copy_nodes() {
 copy_naive_nodes_fallback() {
     command -v python3 >/dev/null 2>&1 || { warn '缺少 Python 3，无法生成 Naive 分享链接。'; return 1; }
     python3 - "$STATE_FILE" <<'PY_NAIVE_URI'
-import ipaddress, json, re, sys
+import ipaddress, json, re, socket, sys
 from urllib.parse import quote
 from pathlib import Path
 
@@ -4444,7 +4444,7 @@ elif mode == "ipv6":
     origins = [state.get("origin_ipv6")]
 else:
     origins = [state.get("origin_addr"), state.get("origin_ipv6")]
-valid_origins = []
+valid_origins = set()
 for origin in origins:
     try:
         address = ipaddress.ip_address(origin)
@@ -4452,11 +4452,19 @@ for origin in origins:
             continue
         if mode == "ipv6" and address.version != 6:
             continue
-        valid_origins.append(str(address))
+        valid_origins.add(address)
     except (ValueError, TypeError):
         continue
 if not valid_origins:
     print("没有可用的数值型源站 IP；拒绝回退到 CDN 或域名解析地址。", file=sys.stderr)
+    raise SystemExit(1)
+
+try:
+    resolved = {ipaddress.ip_address(info[4][0]) for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)}
+except OSError:
+    resolved = set()
+if not resolved or not resolved <= valid_origins:
+    print("Naive TLS 域名未直达已配置的源站 IP；请导入 naive-client.json 或 naive.json 订阅。", file=sys.stderr)
     raise SystemExit(1)
 
 prefix = state.get("node_prefix") or state.get("node_label") or ""
@@ -4724,7 +4732,7 @@ sb-manager nodes\n\n'
                     printf 'Naive 专用订阅：在上方 HTTPS 订阅列表中选择 naive.txt。\n'
                     printf '重要：此标准 URI 使用 TLS 域名作为连接地址和 SNI；该域名必须 DNS Only 直达 VPS，不能使用 Cloudflare 橙云代理。\n'
                 else
-                    printf 'NaiveProxy 分享链接未生成：请检查 Naive 用户名、密码、端口和 TLS 域名。\n'
+                    printf 'NaiveProxy 域名链接不可用。请导入下方客户端 JSON，或使用上方的 naive.json 订阅。\n'
                 fi
                 if [ -n "$copy_config" ]; then
                     printf 'Naive 单节点复制：每行 JSON 可独立粘贴到 Karing。\n'

@@ -1,15 +1,15 @@
 #!/bin/sh
-# Jiedian 1.5.34 preset installer: NaiveProxy + TUIC v5 + selected existing protocols.
+# Jiedian 1.5.34 preset installer: replace the installed protocol set with this preset.
 # Keeps the original detached-install behavior: the install continues after SSH disconnect.
 set -eu
 umask 077
 
 VERSION='1.5.34'
-EXPECTED_SHA256='c240a5fa09d2c55431cd1ec69d26ebad68da884c728ba65a149c2c104cd67e65'
+EXPECTED_SHA256='8fc53e23109ae6d0c0cab5f711c8a5a281ed88f3c81b8c36676ffe39f39d3b84'
 RAW_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.34'
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd)
 LOCAL_MANAGER="$SCRIPT_DIR/sb-manager-debian-alpine.sh"
-CONFIG_SOURCE="$SCRIPT_DIR/install-config/jiedian-1.5.34-preserve.json"
+CONFIG_SOURCE="$SCRIPT_DIR/install-config/jiedian-1.5.34-replace.json"
 WORK=''
 RUNNER_STARTED=0
 
@@ -37,7 +37,8 @@ if [ -f /etc/debian_version ]; then
 elif [ -f /etc/alpine-release ]; then
     OS_FAMILY=alpine
 else
-    fail '仅支持 Debian / Ubuntu 或 Alpine Linux。'
+    [ "$WARP_OPTION" = --check ] || fail '仅支持 Debian / Ubuntu 或 Alpine Linux。'
+    OS_FAMILY=unknown
 fi
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/jiedian-1.5.34.XXXXXX") || fail '无法创建临时目录。'
@@ -50,11 +51,11 @@ if [ -s "$LOCAL_MANAGER" ]; then
 else
     info '未找到 ZIP 内管理器，尝试从固定 GitHub 地址下载。'
     if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
-        if [ "$OS_FAMILY" = alpine ]; then
-            apk add --no-cache curl ca-certificates || fail '无法安装 curl。'
-        else
-            apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates || fail '无法安装 curl。'
-        fi
+        [ "$WARP_OPTION" != --check ] || fail '无法下载管理器；请使用完整安装包或安装 curl / wget。'
+        case "$OS_FAMILY" in
+            alpine) apk add --no-cache curl ca-certificates || fail '无法安装 curl。' ;;
+            debian) apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates || fail '无法安装 curl。' ;;
+        esac
     fi
     if command -v curl >/dev/null 2>&1; then
         curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 180 "$RAW_URL" -o "$MANAGER" || fail '下载 Jiedian 管理器失败。'
@@ -90,13 +91,13 @@ for marker in \
     grep -Fq -- "$marker" "$MANAGER" || fail "管理器缺少必要功能标记：$marker。"
 done
 
-[ -s "$CONFIG_SOURCE" ] || fail '缺少 install-config/jiedian-1.5.34-preserve.json；请解压完整 ZIP 后运行。'
+[ -s "$CONFIG_SOURCE" ] || fail '缺少 install-config/jiedian-1.5.34-replace.json；请解压完整 ZIP 后运行。'
 cp "$CONFIG_SOURCE" "$CONFIG" || fail '复制预设配置失败。'
 chmod 0600 "$CONFIG"
 if command -v jq >/dev/null 2>&1; then
     jq -e '
       .schema == 12 and
-      .protocol_policy == "preserve" and
+      .protocol_policy == "replace" and
       .node_ip_mode == "dual" and
       .protocols.trojan == true and
       .protocols.ws_tls == true and
@@ -104,6 +105,10 @@ if command -v jq >/dev/null 2>&1; then
       .protocols.ss2022 == true and
       .protocols.naive == true and
       .protocols.tuic == true and
+      .protocols.anytls == false and
+      .protocols.vless_reality == false and
+      .protocols.anytls_reality == false and
+      .protocols.snell_v6 == false and
       .tuic_congestion_control == "bbr" and
       .argo_mode == "quick" and
       .cert_mode == "http01"
@@ -119,7 +124,7 @@ fi
 command -v nohup >/dev/null 2>&1 || fail '系统缺少 nohup，无法在 SSH 断开后继续安装。'
 
 info '本次启用：Trojan、直连 WS TLS、Argo WS TLS、Shadowsocks 2022、NaiveProxy、TUIC v5。'
-info '旧协议策略：preserve；未勾选的已安装协议不会被删除。'
+info '覆盖安装会移除未选中的旧协议。'
 info '节点地址族：双栈优先；证书方式：HTTP-01；TUIC 拥塞控制：BBR。'
 info '开始安装 / 同步。TLS 域名必须解析到本 VPS，且公网 TCP 80 可用于 HTTP-01 验证。'
 
@@ -244,11 +249,11 @@ else
 fi
 
 printf '\n'
+info 'NaiveProxy 请导入节点列表里的 naive.json 订阅或 /etc/sing-box/naive-client.json。'
 info '完成。常用命令：'
 printf '%s\n' \
     '  sb-manager nodes' \
     '  sb-manager nodes check' \
-    '  sb-manager nodes naive-copy' \
     '  sb-manager nodes tuic-copy' \
     '  sb-manager warp outbound status' \
     '  sb-manager warp outbound enable' \

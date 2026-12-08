@@ -1,6 +1,6 @@
 {
   "schema": 12,
-  "protocol_policy": "preserve",
+  "protocol_policy": "replace",
   "node_ip_mode": "dual",
   "protocols": {
     "trojan": true,

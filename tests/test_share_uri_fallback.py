@@ -22,6 +22,13 @@ COPY_TUIC = extract_function("copy_tuic_nodes", "show_nodes")
 
 with tempfile.TemporaryDirectory(prefix="jiedian-share-fallback-") as td:
     root = Path(td)
+    resolver = root / "sitecustomize.py"
+    resolver.write_text(
+        "import os, socket\n"
+        "socket.getaddrinfo = lambda host, port, **kwargs: "
+        "[(None, None, None, None, (os.environ['TEST_NAIVE_DNS'], port))]\n",
+        encoding="utf-8")
+    direct_dns = dict(os.environ, PYTHONPATH=str(root), TEST_NAIVE_DNS="104.168.15.75")
     state = root / "manager.json"
     stale_helper = root / "stale-sb-subscription"
     stale_helper.write_text("# stale helper\n", encoding="utf-8")
@@ -46,8 +53,8 @@ with tempfile.TemporaryDirectory(prefix="jiedian-share-fallback-") as td:
     harness.write_text(
         "#!/bin/sh\nset -eu\n"
         "warn() { printf '%s\\n' \"$*\" >&2; }\n"
-        f"STATE_FILE={str(state)!r}\n"
-        f"SUBSCRIPTION_BIN={str(stale_helper)!r}\n"
+        f"STATE_FILE={state.as_posix()!r}\n"
+        f"SUBSCRIPTION_BIN={stale_helper.as_posix()!r}\n"
         "SUBSCRIPTION_SHA256=0000000000000000000000000000000000000000000000000000000000000000\n"
         "sha256sum() { command sha256sum \"$@\"; }\n"
         + "subscription_helper_matches() { helper_hash=$(sha256sum \"$1\" 2>/dev/null || true); [ \"${helper_hash%% *}\" = \"$SUBSCRIPTION_SHA256\" ]; }\n"
@@ -55,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix="jiedian-share-fallback-") as td:
         + "copy_naive_nodes\ncopy_tuic_nodes\n",
         encoding="utf-8")
     harness.chmod(0o700)
-    proc = subprocess.run(["sh", str(harness)], text=True, capture_output=True, check=True)
+    proc = subprocess.run(["sh", str(harness)], text=True, capture_output=True, check=True, env=direct_dns)
     lines = [line for line in proc.stdout.splitlines() if line]
     assert len(lines) == 3, proc.stdout
     naive = urlsplit(lines[0])
@@ -78,6 +85,10 @@ with tempfile.TemporaryDirectory(prefix="jiedian-share-fallback-") as td:
         assert query["allow_insecure"] == ["0"]
     assert "内置 Naive URI 导出器" in proc.stderr
     assert "内置 TUIC URI 导出器" in proc.stderr
+    cdn_dns = subprocess.run(["sh", str(harness)], text=True, capture_output=True,
+                             env=dict(direct_dns, TEST_NAIVE_DNS="104.21.64.103"))
+    assert cdn_dns.returncode != 0 and cdn_dns.stdout == ""
+    assert "请导入 naive-client.json" in cdn_dns.stderr
 
     # A hash-matching helper that unexpectedly emits no URI must also fall back.
     empty_helper = root / "empty-helper.py"
@@ -88,8 +99,8 @@ with tempfile.TemporaryDirectory(prefix="jiedian-share-fallback-") as td:
     empty_harness.write_text(
         "#!/bin/sh\nset -eu\n"
         "warn() { printf '%s\\n' \"$*\" >&2; }\n"
-        f"STATE_FILE={str(state)!r}\n"
-        f"SUBSCRIPTION_BIN={str(empty_helper)!r}\n"
+        f"STATE_FILE={state.as_posix()!r}\n"
+        f"SUBSCRIPTION_BIN={empty_helper.as_posix()!r}\n"
         f"SUBSCRIPTION_SHA256={helper_hash}\n"
         "sha256sum() { command sha256sum \"$@\"; }\n"
         + "subscription_helper_matches() { helper_hash=$(sha256sum \"$1\" 2>/dev/null || true); [ \"${helper_hash%% *}\" = \"$SUBSCRIPTION_SHA256\" ]; }\n"
@@ -97,7 +108,7 @@ with tempfile.TemporaryDirectory(prefix="jiedian-share-fallback-") as td:
         + "copy_naive_nodes\ncopy_tuic_nodes\n",
         encoding="utf-8")
     empty_harness.chmod(0o700)
-    empty_proc = subprocess.run(["sh", str(empty_harness)], text=True, capture_output=True, check=True)
+    empty_proc = subprocess.run(["sh", str(empty_harness)], text=True, capture_output=True, check=True, env=direct_dns)
     assert empty_proc.stdout.count("naive+https://") == 1
     assert empty_proc.stdout.count("tuic://") == 2
     assert "未返回 Naive 节点" in empty_proc.stderr
