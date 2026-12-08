@@ -12,6 +12,7 @@ SOURCE = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
 assert 'server_name:$tls_domain,alpn:["h2"],certificate_path:$cert_file,key_path:$key_file' in SOURCE
 assert "# NAIVE_CLIENT_IP_TARGET=1" in SOURCE
 assert "# NAIVE_ORIGIN_IP_ONLY=1" in SOURCE
+assert "# NAIVE_SERVER_CONFIGURED_ORIGIN_ONLY=1" in SOURCE
 assert 'udp_over_tcp:{enabled:true,version:2}' in SOURCE
 assert 'quic:false' in SOURCE
 assert 'naive-client-uot.json' in SOURCE

@@ -158,8 +158,8 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                     ]
                 return real_getaddrinfo(host, port, *args, **kwargs)
 
-            # Keep the HTTPS readiness test deterministic and offline. The
-            # Naive URI check should see only the configured origin addresses.
+            # Make readiness checks deterministic/offline: only the configured
+            # VPS origin addresses are returned for the synthetic test domain.
             with patch.object(handler, "do_HEAD", record_head), patch.object(
                 socket, "getaddrinfo", fixture_getaddrinfo
             ):
@@ -196,15 +196,28 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             assert {node["server"] for node in naive_nodes} == {STATE["origin_addr"], STATE["origin_ipv6"]}
             assert all(node["tls"]["server_name"] == "tls.example.com" for node in naive_nodes)
 
-            # Dedicated Naive JSON must never fall back to a domain/CDN address.
-            domain_fallback = dict(naive_nodes[0], server="proxy.example.com")
-            mixed_naive_json = json.loads(SUB["naive_json"](naive_nodes + [domain_fallback]))
-            mixed_naive_nodes = [node for node in mixed_naive_json["outbounds"] if node["type"] == "naive"]
-            assert {node["server"] for node in mixed_naive_nodes} == {STATE["origin_addr"], STATE["origin_ipv6"]}
-            assert all(node["tls"]["server_name"] == "tls.example.com" for node in mixed_naive_nodes)
-            assert SUB["naive_json"]([domain_fallback]) is None
-            scoped_ipv6_fallback = dict(naive_nodes[0], server="fe80::1%eth0")
-            assert SUB["naive_json"]([scoped_ipv6_fallback]) is None
+            # The Naive JSON renderer must use only the configured VPS origin
+            # addresses, never a domain or an unrelated CDN/edge IP.
+            malicious_domain = dict(naive_nodes[0], server="proxy.example.com")
+            malicious_edge = dict(naive_nodes[0], server="104.21.64.103")
+            mixed_export = json.loads(SUB["naive_json"](
+                naive_nodes + [malicious_domain, malicious_edge], STATE
+            ))
+            mixed_export_nodes = [n for n in mixed_export["outbounds"] if n["type"] == "naive"]
+            assert {n["server"] for n in mixed_export_nodes} == {STATE["origin_addr"], STATE["origin_ipv6"]}
+            assert all(n["tls"]["server_name"] == STATE["tls_domain"] for n in mixed_export_nodes)
+            assert SUB["naive_json"]([malicious_domain], STATE) is None
+            assert SUB["naive_json"]([malicious_edge], STATE) is None
+            assert SUB["naive_json"](naive_nodes, dict(STATE, origin_addr="proxy.example.com", origin_ipv6="")) is None
+            wrong_family_state = dict(STATE, origin_ipv6=STATE["origin_addr"])
+            wrong_family_export = json.loads(SUB["naive_json"](naive_nodes, wrong_family_state))
+            assert {n["server"] for n in wrong_family_export["outbounds"] if n["type"] == "naive"} == {STATE["origin_addr"]}
+            assert SUB["naive_json"](naive_nodes, dict(STATE, node_ip_mode="ipv4")) is not None
+            ipv4_only_export = json.loads(SUB["naive_json"](naive_nodes, dict(STATE, node_ip_mode="ipv4")))
+            assert {n["server"] for n in ipv4_only_export["outbounds"] if n["type"] == "naive"} == {STATE["origin_addr"]}
+            assert SUB["naive_json"](naive_nodes, dict(STATE, node_ip_mode="ipv6")) is not None
+            ipv6_only_export = json.loads(SUB["naive_json"](naive_nodes, dict(STATE, node_ip_mode="ipv6")))
+            assert {n["server"] for n in ipv6_only_export["outbounds"] if n["type"] == "naive"} == {STATE["origin_ipv6"]}
             assert {node["type"] for node in naive_config["outbounds"]} == {"selector", "naive", "direct"}
             assert naive_config["outbounds"][0]["outbounds"] == [node["tag"] for node in naive_nodes]
             getaddrinfo = socket.getaddrinfo

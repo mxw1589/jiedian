@@ -363,21 +363,59 @@ def sing_box_json(nodes):
     return (json.dumps(config, ensure_ascii=False, indent=2) + "\n").encode("utf-8") if config else None
 
 
-def naive_json(nodes):
-    """Export only Naive outbounds with a literal origin IP as `server`.
+def naive_origin_ips(state):
+    """Return only the explicitly configured public origin IPs for Naive.
 
-    TLS identity remains independent in tls.server_name. A hostname (including
-    a Cloudflare-proxied hostname) is never accepted as the dial target here.
+    For NAT VPS installations, origin_addr/origin_ipv6 must contain the
+    provider's public mapped address, not a private interface address.
     """
-    ip_nodes = []
+    mode = state.get("node_ip_mode", "dual")
+    candidates = {
+        "ipv4": ((state.get("origin_addr"), 4),),
+        "ipv6": ((state.get("origin_ipv6"), 6),),
+        "dual": ((state.get("origin_addr"), 4), (state.get("origin_ipv6"), 6)),
+    }.get(mode)
+    if candidates is None:
+        return set()
+    result = set()
+    for candidate, expected_family in candidates:
+        if not isinstance(candidate, str) or not candidate or "%" in candidate:
+            continue
+        address = address_ip(candidate)
+        if address is None or address.version != expected_family:
+            continue
+        result.add(str(address))
+    return result
+
+
+def naive_json(nodes, state):
+    """Export Naive JSON with `server` bound to configured VPS origin IPs.
+
+    TLS identity remains independent: `tls.server_name` is the certificate
+    domain. A domain or unrelated CDN edge IP can never become the dial target.
+    """
+    allowed_origins = naive_origin_ips(state)
+    selected = []
     for node in nodes:
         if not isinstance(node, dict) or node.get("type") != "naive":
             continue
         server = node.get("server")
-        if not isinstance(server, str) or "%" in server or address_ip(server) is None:
+        if not isinstance(server, str) or "%" in server:
             continue
-        ip_nodes.append(node)
-    return sing_box_json(ip_nodes)
+        address = address_ip(server)
+        if address is None:
+            continue
+        normalized_server = str(address)
+        if normalized_server not in allowed_origins:
+            continue
+        tls = node.get("tls")
+        if not isinstance(tls, dict) or tls.get("enabled") is not True:
+            continue
+        server_name = tls.get("server_name")
+        if not isinstance(server_name, str) or not server_name:
+            continue
+        selected.append({**node, "server": normalized_server})
+    return sing_box_json(selected) if selected else None
 
 
 def tuic_subscription(nodes):
@@ -443,7 +481,9 @@ class SubscriptionHandler(BaseHTTPRequestHandler):
             return
         _, content_type, renderer = FORMATS[match[2]]
         try:
-            body = renderer(installed_nodes(read_state(self.server.state_file)))
+            state = read_state(self.server.state_file)
+            nodes = installed_nodes(state)
+            body = renderer(nodes, state) if match[2] == "naive.json" else renderer(nodes)
         except (OSError, TypeError, ValueError, KeyError):
             self.send_error(503, "Installed state unavailable")
             return
@@ -575,9 +615,12 @@ def replace_file(path, data, mode):
 
 def wait_for_https(args, token):
     try:
-        nodes = installed_nodes(read_state(args.state))
-        expected = {filename: 200 if renderer(nodes) else 503
-                    for filename, (_, _, renderer) in FORMATS.items()}
+        state = read_state(args.state)
+        nodes = installed_nodes(state)
+        expected = {
+            filename: 200 if (renderer(nodes, state) if filename == "naive.json" else renderer(nodes)) else 503
+            for filename, (_, _, renderer) in FORMATS.items()
+        }
     except (TypeError, KeyError) as error:
         raise ValueError("无法从当前节点配置生成订阅。") from error
     context = ssl.create_default_context()
@@ -766,9 +809,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.action == "export":
-            nodes = installed_nodes(read_state(args.state))
+            state = read_state(args.state)
+            nodes = installed_nodes(state)
             renderer = FORMATS[args.format][2]
-            profile = renderer(nodes)
+            profile = renderer(nodes, state) if args.format == "naive.json" else renderer(nodes)
             if profile is None:
                 parser.error("没有可导出的兼容节点。")
             sys.stdout.buffer.write(profile)

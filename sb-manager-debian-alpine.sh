@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.35
+# PROJECT_VERSION=1.5.36
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + TUIC v5 + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11/12 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -17,6 +17,7 @@
 # WARP_BACKEND_SELECTION=1; prefer healthy active backend and avoid SOCKS port conflicts
 # NAIVE_CLIENT_IP_TARGET=1; Naive sing-box client JSON connects to numeric IP and retains TLS SNI
 # NAIVE_ORIGIN_IP_ONLY=1; never resolve TLS / CDN domains as Naive server endpoints
+# NAIVE_SERVER_CONFIGURED_ORIGIN_ONLY=1; all Naive JSON server fields must match configured VPS origin IPs
 # NAIVE_SHARE_URI=1; generate standard naive+https:// links using the TLS domain as endpoint/SNI
 # WEB_ARGO_QUICK_TUNNEL=1; fixed token or temporary Quick Tunnel
 # WEB_IP_SUBSCRIPTIONS=1; install and display private IP subscriptions
@@ -58,7 +59,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='79020850d4c75ad18d1fc830dd6981c67c8be8ae735c8c2db774ae4e94c07eb5'
+SUBSCRIPTION_SHA256='2e0888143d8e12f109a6c96232418db7f71b05ca3dcd373c79641cc5c9a531cc'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_OUTBOUND_STATE_FILE="$APP_DIR/warp-outbound.json"
 WARP_PROXY_PORT=40000

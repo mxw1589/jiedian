@@ -1,4 +1,4 @@
-# NaiveProxy 配置与排障指南（Jiedian Manager 1.5.35）
+# NaiveProxy 配置与排障指南（Jiedian Manager 1.5.36）
 
 ## 1. 服务端条件
 
@@ -14,7 +14,6 @@
 
 - `/etc/sing-box/naive-client.json`：TCP / HTTP/2。
 - `/etc/sing-box/naive-client-uot.json`：TCP / HTTP/2 + UDP-over-TCP v2。
-- HTTPS 私有订阅 `naive.json` 和总订阅 `sing-box.json` 中的 Naive outbound 同样强制使用数值型源站 IP；`tls.server_name` 独立保留证书域名。
 
 两份配置均按以下规则生成：
 
@@ -35,7 +34,7 @@
 - `tls.server_name`：保留证书域名，负责 TLS SNI 与证书主机名验证。
 - 不生成 `tls.insecure`，不关闭证书验证。
 
-**不会把 TLS 域名解析成 IP 作为回退。** `naive.json` 导出边界也会再次校验 `server` 必须是字面 IP；如果没有 IP 节点则不输出 Naive JSON，避免任何上游数据异常把域名写回 `server`。 如果域名启用了 Cloudflare 橙云代理，DNS 返回的 `104.21.x.x`、`172.67.x.x`、`2606:4700:...` 等地址属于 Cloudflare 边缘节点，不是 VPS 源站。把它们写入 `server` 仍然可能连接超时。因此，管理器只接受明确配置的数值型源站地址；缺少源站 IP 时会停止生成并提示修正。
+**不会把 TLS 域名解析成 IP 作为回退。** HTTPS `naive.json` 与总 `sing-box.json` 导出时还会再次对照 `manager.json` 的 `origin_addr` / `origin_ipv6`，只允许当前 IP 模式中明确配置的源站地址；即使节点列表被混入其他数字 IP，也会被剔除。没有匹配源站地址时返回无兼容节点，不会退回域名或其他 IP。 如果域名启用了 Cloudflare 橙云代理，DNS 返回的 `104.21.x.x`、`172.67.x.x`、`2606:4700:...` 等地址属于 Cloudflare 边缘节点，不是 VPS 源站。把它们写入 `server` 仍然可能连接超时。因此，管理器只接受明确配置的数值型源站地址；缺少源站 IP 时会停止生成并提示修正。
 
 ## 3. 节点列表与导入方式
 

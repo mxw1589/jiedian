@@ -3,16 +3,18 @@
 from pathlib import Path
 import re
 import subprocess
+import hashlib
 
 ROOT = Path(__file__).resolve().parents[1]
 updater = ROOT / "scripts" / "update-domain-split-hotfix.sh"
 text = updater.read_text(encoding="utf-8")
 pin = re.search(r"EXPECTED_SHA256='([0-9a-f]{64})'", text)
-assert pin and pin.group(1) == "e087ea24340273f02ab6b991ac133ae44c0d088ade802f95271de0d10e72879a"
+manager_sha = hashlib.sha256((ROOT / "sb-manager-debian-alpine.sh").read_bytes()).hexdigest()
+assert pin and pin.group(1) == manager_sha
 raw = re.search(r"RAW_URL='([^']+)'", text)
 assert raw and raw.group(1) == (
     "https://raw.githubusercontent.com/mxw1589/jiedian/main/"
-    "sb-manager-debian-alpine.sh?v=1.5.19"
+    "sb-manager-debian-alpine.sh?v=1.5.36"
 )
 assert "warp recover" in text
 assert text.index('"$MANAGER_PATH" warp recover') < text.index("curl -fsSL")

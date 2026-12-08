@@ -23,12 +23,14 @@ COPY_TUIC = extract_function("copy_tuic_nodes", "show_nodes")
 
 with tempfile.TemporaryDirectory(prefix="jiedian-share-fallback-") as td:
     root = Path(td)
+    # Use a tiny python3 wrapper so only the synthetic TLS host is resolved
+    # to the test origin. Do not globally replace DNS for unrelated lookups.
     fakebin = root / "bin"
     fakebin.mkdir()
     python_wrapper = fakebin / "python3"
     python_wrapper.write_text(
-        f"#!{sys.executable} -S\n"
-        "import os, socket, sys\n"
+        f"#!{sys.executable}\n"
+        "import os, runpy, socket, sys\n"
         "_real_getaddrinfo = socket.getaddrinfo\n"
         "def _fixture_getaddrinfo(host, port, *args, **kwargs):\n"
         "    if host == os.environ.get('TEST_NAIVE_HOST'):\n"
@@ -36,9 +38,12 @@ with tempfile.TemporaryDirectory(prefix="jiedian-share-fallback-") as td:
         "    return _real_getaddrinfo(host, port, *args, **kwargs)\n"
         "socket.getaddrinfo = _fixture_getaddrinfo\n"
         "_args = sys.argv[1:]\n"
-        "if _args and _args[0] == '-': _args = _args[1:]\n"
-        "sys.argv = ['-'] + _args\n"
-        "exec(compile(sys.stdin.read(), '<stdin>', 'exec'), {'__name__': '__main__'})\n",
+        "if _args and _args[0] == '-':\n"
+        "    sys.argv = ['-'] + _args[1:]\n"
+        "    exec(compile(sys.stdin.read(), '<stdin>', 'exec'), {'__name__': '__main__'})\n"
+        "else:\n"
+        "    sys.argv = _args\n"
+        "    runpy.run_path(_args[0], run_name='__main__')\n",
         encoding="utf-8")
     python_wrapper.chmod(0o700)
     direct_dns = dict(
