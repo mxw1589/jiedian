@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.34
+# PROJECT_VERSION=1.5.35
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + TUIC v5 + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11/12 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -58,7 +58,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='abacb4fb4664a115274a2562415eaa68376e8fdd39face7a702ae3d4b794af8b'
+SUBSCRIPTION_SHA256='79020850d4c75ad18d1fc830dd6981c67c8be8ae735c8c2db774ae4e94c07eb5'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_OUTBOUND_STATE_FILE="$APP_DIR/warp-outbound.json"
 WARP_PROXY_PORT=40000

@@ -364,7 +364,20 @@ def sing_box_json(nodes):
 
 
 def naive_json(nodes):
-    return sing_box_json([node for node in nodes if node["type"] == "naive"])
+    """Export only Naive outbounds with a literal origin IP as `server`.
+
+    TLS identity remains independent in tls.server_name. A hostname (including
+    a Cloudflare-proxied hostname) is never accepted as the dial target here.
+    """
+    ip_nodes = []
+    for node in nodes:
+        if not isinstance(node, dict) or node.get("type") != "naive":
+            continue
+        server = node.get("server")
+        if not isinstance(server, str) or "%" in server or address_ip(server) is None:
+            continue
+        ip_nodes.append(node)
+    return sing_box_json(ip_nodes)
 
 
 def tuic_subscription(nodes):

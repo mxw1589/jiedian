@@ -1,4 +1,9 @@
-# Jiedian 管理器 1.5.34
+# Jiedian 管理器 1.5.35
+
+## 1.5.35 更新内容
+
+- NaiveProxy 的 `naive.json` / sing-box JSON 导出增加强制数值 IP 校验：`outbounds[].server` 只能是配置的源站 IPv4 / IPv6，不接受 TLS 域名、Cloudflare CDN 地址或带 zone ID 的 IPv6；`tls.server_name` 始终保留证书域名。若没有有效源站 IP，则不生成 Naive JSON，而不是回退到域名。
+- 保留 TCP 与 UDP-over-TCP v2 两份客户端配置的同一 IP + 独立 SNI 规则；标准 `naive+https://` URI 仍使用域名，因为其 URI Host 同时承担 TLS 身份。
 
 ## 1.5.34 更新内容
 
@@ -25,7 +30,7 @@ sb-manager warp outbound disable
 
 协议编号：1 AnyTLS、2 VLESS WS TLS 直连、3 VLESS + Reality、4 NaiveProxy、5 AnyTLS + Reality、6 VLESS WS Argo、7 Shadowsocks 2022、8 Snell v6、9 Trojan、10 TUIC v5。
 
-网页配置器的安装命令从项目 GitHub `main` 下载管理器，并校验 1.5.34 SHA-256。请先把本 ZIP 中的更新文件推送到 `mxw1589/jiedian` 仓库，再使用网页配置器；在仓库尚未更新前，请直接通过 VPS 上的管理脚本执行 CLI 命令，网页端会因版本 / 哈希不匹配而安全拒绝旧脚本。
+网页配置器的安装命令从项目 GitHub `main` 下载管理器，并校验 1.5.35 SHA-256。请先把本 ZIP 中的更新文件推送到 `mxw1589/jiedian` 仓库，再使用网页配置器；在仓库尚未更新前，请直接通过 VPS 上的管理脚本执行 CLI 命令，网页端会因版本 / 哈希不匹配而安全拒绝旧脚本。
 
 
 TUIC 使用 UDP/QUIC，必须放行系统防火墙和服务商云安全组中的 UDP 端口。普通 Cloudflare 橙云 HTTP 代理不转发任意 TUIC UDP/QUIC 流量；TUIC 应使用可直达 VPS 的公网地址 / 域名。

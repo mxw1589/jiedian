@@ -146,7 +146,23 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 checked_formats.append(request.path.rsplit("/", 1)[-1])
                 do_head(request)
 
-            with patch.object(handler, "do_HEAD", record_head):
+            real_getaddrinfo = socket.getaddrinfo
+
+            def fixture_getaddrinfo(host, port, *args, **kwargs):
+                if host == STATE["tls_domain"]:
+                    return [
+                        (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "",
+                         (STATE["origin_addr"], port)),
+                        (socket.AF_INET6, socket.SOCK_STREAM, socket.IPPROTO_TCP, "",
+                         (STATE["origin_ipv6"], port, 0, 0)),
+                    ]
+                return real_getaddrinfo(host, port, *args, **kwargs)
+
+            # Keep the HTTPS readiness test deterministic and offline. The
+            # Naive URI check should see only the configured origin addresses.
+            with patch.object(handler, "do_HEAD", record_head), patch.object(
+                socket, "getaddrinfo", fixture_getaddrinfo
+            ):
                 SUB["wait_for_https"](check_args, token)
             assert checked_formats == list(SUB["FORMATS"])
             assert_status(opener, f"{base}/sub/{'X' * 43}/v2rayn.txt", 404)
@@ -179,6 +195,16 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             naive_nodes = [node for node in naive_config["outbounds"] if node["type"] == "naive"]
             assert {node["server"] for node in naive_nodes} == {STATE["origin_addr"], STATE["origin_ipv6"]}
             assert all(node["tls"]["server_name"] == "tls.example.com" for node in naive_nodes)
+
+            # Dedicated Naive JSON must never fall back to a domain/CDN address.
+            domain_fallback = dict(naive_nodes[0], server="proxy.example.com")
+            mixed_naive_json = json.loads(SUB["naive_json"](naive_nodes + [domain_fallback]))
+            mixed_naive_nodes = [node for node in mixed_naive_json["outbounds"] if node["type"] == "naive"]
+            assert {node["server"] for node in mixed_naive_nodes} == {STATE["origin_addr"], STATE["origin_ipv6"]}
+            assert all(node["tls"]["server_name"] == "tls.example.com" for node in mixed_naive_nodes)
+            assert SUB["naive_json"]([domain_fallback]) is None
+            scoped_ipv6_fallback = dict(naive_nodes[0], server="fe80::1%eth0")
+            assert SUB["naive_json"]([scoped_ipv6_fallback]) is None
             assert {node["type"] for node in naive_config["outbounds"]} == {"selector", "naive", "direct"}
             assert naive_config["outbounds"][0]["outbounds"] == [node["tag"] for node in naive_nodes]
             getaddrinfo = socket.getaddrinfo

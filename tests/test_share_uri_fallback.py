@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -22,13 +23,30 @@ COPY_TUIC = extract_function("copy_tuic_nodes", "show_nodes")
 
 with tempfile.TemporaryDirectory(prefix="jiedian-share-fallback-") as td:
     root = Path(td)
-    resolver = root / "sitecustomize.py"
-    resolver.write_text(
-        "import os, socket\n"
-        "socket.getaddrinfo = lambda host, port, **kwargs: "
-        "[(None, None, None, None, (os.environ['TEST_NAIVE_DNS'], port))]\n",
+    fakebin = root / "bin"
+    fakebin.mkdir()
+    python_wrapper = fakebin / "python3"
+    python_wrapper.write_text(
+        f"#!{sys.executable} -S\n"
+        "import os, socket, sys\n"
+        "_real_getaddrinfo = socket.getaddrinfo\n"
+        "def _fixture_getaddrinfo(host, port, *args, **kwargs):\n"
+        "    if host == os.environ.get('TEST_NAIVE_HOST'):\n"
+        "        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, '', (os.environ['TEST_NAIVE_DNS'], port))]\n"
+        "    return _real_getaddrinfo(host, port, *args, **kwargs)\n"
+        "socket.getaddrinfo = _fixture_getaddrinfo\n"
+        "_args = sys.argv[1:]\n"
+        "if _args and _args[0] == '-': _args = _args[1:]\n"
+        "sys.argv = ['-'] + _args\n"
+        "exec(compile(sys.stdin.read(), '<stdin>', 'exec'), {'__name__': '__main__'})\n",
         encoding="utf-8")
-    direct_dns = dict(os.environ, PYTHONPATH=str(root), TEST_NAIVE_DNS="104.168.15.75")
+    python_wrapper.chmod(0o700)
+    direct_dns = dict(
+        os.environ,
+        PATH=f"{fakebin}:{os.environ.get('PATH', '')}",
+        TEST_NAIVE_HOST="rn.mouwei.dpdns.org",
+        TEST_NAIVE_DNS="104.168.15.75",
+    )
     state = root / "manager.json"
     stale_helper = root / "stale-sb-subscription"
     stale_helper.write_text("# stale helper\n", encoding="utf-8")
@@ -52,7 +70,7 @@ with tempfile.TemporaryDirectory(prefix="jiedian-share-fallback-") as td:
     harness = root / "run-export.sh"
     harness.write_text(
         "#!/bin/sh\nset -eu\n"
-        "warn() { printf '%s\\n' \"$*\" >&2; }\n"
+        "warn() { printf '%s\n' \"$*\" >&2; }\n"
         f"STATE_FILE={state.as_posix()!r}\n"
         f"SUBSCRIPTION_BIN={stale_helper.as_posix()!r}\n"
         "SUBSCRIPTION_SHA256=0000000000000000000000000000000000000000000000000000000000000000\n"
@@ -98,7 +116,7 @@ with tempfile.TemporaryDirectory(prefix="jiedian-share-fallback-") as td:
     empty_harness = root / "run-empty-helper.sh"
     empty_harness.write_text(
         "#!/bin/sh\nset -eu\n"
-        "warn() { printf '%s\\n' \"$*\" >&2; }\n"
+        "warn() { printf '%s\n' \"$*\" >&2; }\n"
         f"STATE_FILE={state.as_posix()!r}\n"
         f"SUBSCRIPTION_BIN={empty_helper.as_posix()!r}\n"
         f"SUBSCRIPTION_SHA256={helper_hash}\n"
