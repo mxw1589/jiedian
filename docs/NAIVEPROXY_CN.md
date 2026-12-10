@@ -1,4 +1,4 @@
-# NaiveProxy 配置与排障指南（Jiedian Manager 1.5.36）
+# NaiveProxy 配置与排障指南（Jiedian Manager 1.5.37）
 
 ## 1. 服务端条件
 
@@ -38,24 +38,27 @@
 
 ## 3. 节点列表与导入方式
 
-`nodes.txt` 同时显示标准 `naive+https://` 分享链接、Naive 服务端口、TLS 域名，以及源站 IP + 独立 SNI 的 sing-box JSON 文件路径。标准分享链接可逐行复制，也可通过 `sb-manager nodes naive-copy` 输出纯文本链接列表；HTTPS 订阅中的 `naive.txt` 也只包含 Naive 分享链接。需要 JSON 导入时，使用 `naive-client.json`，或运行 `sb-manager nodes copy` 复制完整 sing-box 配置。
+**Naive 统一使用 sing-box JSON 导入，不再生成 `naive+https://` 标准分享链接。** 原因是标准 URI 的 Host 同时承担 TCP 连接目标和 TLS SNI，无法可靠地把 `server=VPS IP` 与 `tls.server_name=证书域名` 分开；导入该 URI 会让客户端把域名填入 `server`，不符合本项目的 IP-only 要求。
 
-### 标准分享链接（naive+https://）
+支持的导入方式：
 
-管理器同时生成标准 NaiveProxy 分享链接，格式为：
+- HTTPS 专用订阅：`naive.json`。
+- 完整订阅：`sing-box.json`。
+- 本地 TCP 配置：`/etc/sing-box/naive-client.json`。
+- 本地 TCP + UDP-over-TCP v2 配置：`/etc/sing-box/naive-client-uot.json`。
+- IPv6 辅助配置：`naive-client-ipv6.json` / `naive-client-ipv6-uot.json`（双栈时生成）。
+- 单独复制 Naive JSON：`sb-manager nodes naive-copy`。
 
-```text
-naive+https://用户名:密码@TLS域名:端口#节点名称
-```
+所有输出的 Naive 节点都必须满足：
 
-- `naive+https://` 是 NaiveProxy 的通用分享 URI scheme；用户名、密码和节点名称会进行 URL 百分号编码。
-- URI 的主机字段同时承担连接目标与 TLS SNI / 证书身份。为保证可连接，`TLS_DOMAIN` 必须配置为 DNS Only，A / AAAA 记录直接指向 VPS 的公网源站地址。
-- 如果 `TLS_DOMAIN` 使用 Cloudflare 橙云代理，标准 URI 会连接到 Cloudflare 边缘地址，而 Naive 入站的独立 TCP 端口不能由普通 Cloudflare 橙云代理转发。此时标准 URI 不可用，应继续使用 `naive-client.json`：它连接数值型源站 IP，并将 `tls.server_name` 单独设为证书域名。
-- 若希望标准 URI 和其他 Cloudflare 橙云域名共存，需要为 Naive 单独准备一个 DNS Only 域名，并确保该域名被服务端证书覆盖；当前版本的标准 URI 使用现有 `TLS_DOMAIN`，不附加客户端不一定识别的非标准 `sni=` 参数。
+- `server` 是当前 `node_ip_mode` 允许的、明确配置的 VPS 源站公网 IP。
+- `tls.server_name` 是证书域名。
+- 不解析 TLS 域名来填充 `server`，不允许 Cloudflare 边缘 IP 或其他非源站地址。
+- 如果没有合法源站 IP，导出失败并提示修复，不会回退到域名。
 
-只有服务端解析到的地址全部属于配置的 Naive 源站时，节点输出、`sb-manager nodes naive-copy` 和 `naive.txt` 才提供 `naive+https://` 分享链接。使用 Cloudflare 橙云时，请导入 `naive.json` 订阅或 `naive-client.json`，两者都通过源站 IP 建立连接并保留证书域名作为 SNI。
+升级到 1.5.37 后，请执行 `sb-manager subscription update` 更新 VPS 上的订阅辅助程序；更新成功后，旧 `/naive.txt` 路径返回 HTTP 410，请改用 `/naive.json`。旧版 `naive+https://` 节点应从客户端删除并重新导入 JSON，避免旧域名仍留在 `server`。
 
-分享链接、`naive.txt` 订阅以及两份客户端 JSON 均包含认证凭据。客户端 JSON 权限设为 `0600`；订阅 URL 使用私有随机令牌并设置 `Cache-Control: private, no-store`。请勿公开分享节点链接或订阅令牌。
+JSON 配置包含认证凭据。客户端 JSON 权限设为 `0600`；订阅 URL 使用私有随机令牌并设置 `Cache-Control: private, no-store`。请勿公开分享节点配置或订阅令牌。
 
 导入后，客户端本地提供 `127.0.0.1:2080` mixed 入站（HTTP + SOCKS）。如客户端本机端口冲突，先修改 JSON 中的 `listen_port`。
 
@@ -97,7 +100,7 @@ sing-box Naive 出站并非每个构建都可用：
 
 | 表现 | 优先检查 |
 |---|---|
-| 连接日志出现 Cloudflare 边缘 IP | 客户端仍在使用旧域名 URI / 旧配置；重新导入 IP 版 JSON |
+| 连接日志出现 Cloudflare 边缘 IP | 客户端仍在使用旧域名 URI / 旧配置；删除旧节点并重新导入 IP + SNI JSON |
 | 连接到源站 IP 超时 | 源站 IP 是否正确、TCP 端口、安全组、防火墙、NAT 映射 |
 | 证书主机名错误 | `tls.server_name` 是否仍为证书域名，证书是否覆盖该域名 |
 | TLS 握手失败 | 证书链、有效期、私钥匹配、SNI |

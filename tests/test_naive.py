@@ -16,9 +16,12 @@ assert "# NAIVE_SERVER_CONFIGURED_ORIGIN_ONLY=1" in SOURCE
 assert 'udp_over_tcp:{enabled:true,version:2}' in SOURCE
 assert 'quic:false' in SOURCE
 assert 'naive-client-uot.json' in SOURCE
-assert 'NAIVE_SHARE_URI=1' in SOURCE
-assert 'sb-manager nodes naive-copy' in SOURCE
-assert 'naive+https://' in SOURCE
+assert "NAIVE_IP_JSON_ONLY=1" in SOURCE
+assert "sb-manager nodes naive-copy" in SOURCE
+assert '--format naive.json' in SOURCE
+assert 'naive.txt' not in SOURCE
+assert "不会回退到域名 server" in SOURCE
+assert "naive+https://" not in SOURCE
 assert 'cert_matches_domain "$CERT_FILE" "$TLS_DOMAIN"' in SOURCE and "does match certificate" in SOURCE
 assert 'openssl x509 -in "$CERT_FILE" -noout -checkend 604800' in SOURCE
 assert 'openssl pkey -in "$KEY_FILE" -pubout' in SOURCE

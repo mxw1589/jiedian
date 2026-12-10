@@ -14,7 +14,7 @@ assert pin and pin.group(1) == manager_sha
 raw = re.search(r"RAW_URL='([^']+)'", text)
 assert raw and raw.group(1) == (
     "https://raw.githubusercontent.com/mxw1589/jiedian/main/"
-    "sb-manager-debian-alpine.sh?v=1.5.36"
+    "sb-manager-debian-alpine.sh?v=1.5.37"
 )
 assert "warp recover" in text
 assert text.index('"$MANAGER_PATH" warp recover') < text.index("curl -fsSL")

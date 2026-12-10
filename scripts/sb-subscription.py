@@ -292,67 +292,6 @@ def v2rayn_uri(node):
     return f'{protocol}://{quote(userinfo, safe="")}@{host_port}?{urlencode(query, quote_via=quote)}#{fragment}'
 
 
-def naive_share_uri(node):
-    """Build the de-facto NaiveProxy share URI.
-
-    The URI host is also the TLS certificate identity/SNI.  It therefore uses
-    tls.server_name, not node.server (which may be a numeric origin IP).
-    """
-    if node.get("type") != "naive":
-        return None
-    tls = node.get("tls") or {}
-    host = tls.get("server_name")
-    if not isinstance(host, str) or not host:
-        return None
-    if address_ip(host) is None and HOST_PATTERN.fullmatch(host) is None:
-        return None
-    port = node.get("server_port")
-    username = node.get("username")
-    password = node.get("password")
-    if type(port) is not int or not 1 <= port <= 65535:
-        return None
-    if not isinstance(username, str) or not username or not isinstance(password, str) or not password:
-        return None
-    # The sing-box outbounds are duplicated by origin family, but this URI
-    # dials the TLS domain. Do not label a dual-stack domain URI as IPv4/IPv6.
-    label = node.get("tag") or f"NaiveProxy-{host}-{port}"
-    origin = node.get("server")
-    suffix = f"-{origin}-{port}-naiveproxy" if isinstance(origin, str) else ""
-    if suffix and label.endswith(suffix):
-        prefix_family = label[:-len(suffix)]
-        prefix, separator, family = prefix_family.rpartition("-")
-        if separator and family in ("ipv4", "ipv6", "domain"):
-            label = f"{prefix + '-' if prefix else ''}domain-{host}-{port}-naiveproxy"
-    return (f"naive+https://{quote(username, safe='')}:{quote(password, safe='')}@"
-            f"{uri_host(host)}:{port}#{quote(label, safe='')}")
-
-
-def naive_subscription(nodes):
-    by_endpoint = {}
-    for node in nodes:
-        link = naive_share_uri(node)
-        if not link:
-            continue
-        host = node["tls"]["server_name"]
-        key = (host, node["server_port"], node["username"], node["password"])
-        _, origins = by_endpoint.setdefault(key, (link, set()))
-        origin = address_ip(node["server"])
-        if origin is not None:
-            origins.add(origin)
-
-    links = []
-    for (host, port, _, _), (link, origins) in by_endpoint.items():
-        if not origins:
-            continue
-        try:
-            resolved = {ip_address(info[4][0]) for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)}
-        except OSError:
-            continue
-        if resolved and resolved <= origins:
-            links.append(link)
-    return ("\n".join(links) + "\n").encode("utf-8") if links else None
-
-
 def v2rayn_subscription(nodes):
     links = [link for link in map(v2rayn_uri, nodes) if link]
     return base64.b64encode(("\n".join(links) + "\n").encode("utf-8")) if links else None
@@ -431,7 +370,6 @@ FORMATS = {
     "v2rayn.txt": ("v2rayN", "text/plain; charset=utf-8", v2rayn_subscription),
     "sing-box.json": ("sing-box", "application/json", sing_box_json),
     "naive.json": ("Karing / sing-box（仅 NaiveProxy JSON）", "application/json", naive_json),
-    "naive.txt": ("NaiveProxy 分享链接（仅 TLS 域名直达源站时可用）", "text/plain; charset=utf-8", naive_subscription),
     "tuic.txt": ("TUIC v5（tuic:// 分享链接）", "text/plain; charset=utf-8", tuic_subscription),
     "tuic.json": ("sing-box（仅 TUIC v5）", "application/json", tuic_json),
     "clash.yaml": ("Clash/Mihomo（兼容旧内核）", "application/yaml; charset=utf-8", clash_yaml),
@@ -476,6 +414,9 @@ class SubscriptionHandler(BaseHTTPRequestHandler):
 
     def respond(self, head_only=False):
         match = SUB_PATH.fullmatch(self.path.partition("?")[0])
+        if match and match[2] == "naive.txt" and secrets.compare_digest(match[1], self.server.token):
+            self.send_error(410, "Naive URI export is retired; import the IP + SNI JSON from naive.json.")
+            return
         if not match or match[2] not in FORMATS or not secrets.compare_digest(match[1], self.server.token):
             self.send_error(404)
             return
@@ -800,7 +741,7 @@ def main(argv=None):
     parser.add_argument("--listen", type=ip_address, help="监听 IP，默认监听所选地址族的所有接口")
     parser.add_argument("--state", type=Path, default=APP_DIR / "manager.json")
     parser.add_argument("--format", choices=tuple(FORMATS), default="sing-box.json",
-                        help="导出格式；默认 sing-box.json，也可指定 naive.txt 或 tuic.txt")
+                        help="导出格式；默认 sing-box.json；Naive 使用 naive.json，TUIC 可指定 tuic.txt")
     parser.add_argument("--token-file", type=Path, default=APP_DIR / "subscription.token")
     parser.add_argument("--cert", type=Path, help="包含该 IP 的证书链 PEM")
     parser.add_argument("--key", type=Path, help="证书私钥 PEM")

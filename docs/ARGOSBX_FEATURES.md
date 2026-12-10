@@ -1,7 +1,7 @@
 # ArgosBX feature reference and Jiedian implementation scope
 
 Date: 2026-12-07
-Jiedian release: 1.5.34
+Jiedian release: 1.5.37
 
 ## Upstream reference
 
@@ -13,9 +13,9 @@ This release uses the upstream project as a feature and configuration reference.
 
 ## Feature mapping
 
-| Requested feature | Jiedian 1.5.34 implementation |
+| Requested feature | Jiedian 1.5.37 implementation |
 |---|---|
-| NaiveProxy | Existing NaiveProxy inbound retained. `naive+https://` links and Naive-only subscription retained. IP+SNI sing-box JSON remains available as a separate mode. |
+| NaiveProxy | Existing NaiveProxy inbound retained. Naive is exported only as IP+SNI sing-box JSON; domain-host `naive+https://` links and the old `naive.txt` subscription are disabled so a domain can never become the Naive server field. |
 | TUIC | New TUIC v5 inbound over QUIC/UDP, shared TLS certificate, generated UUID/password, BBR/CUBIC/New Reno selection, 0-RTT disabled. Exported as `tuic://`, `tuic.txt`, `tuic.json`, full sing-box JSON, and Mihomo YAML. |
 | WARP IP outbound | New sing-box WireGuard Endpoint generated from the manager's WGCF profile. Enabling it sets `route.final` to `warp-out` and uses Cloudflare DoT via the same WARP endpoint. It affects traffic entering sing-box, not the VPS host's own SSH/system traffic. |
 
@@ -41,6 +41,6 @@ sb-manager warp outbound disable
 
 After connecting a client through the WARP-enabled server, verify the actual egress using `https://www.cloudflare.com/cdn-cgi/trace`; look for `warp=on`.
 
-## Jiedian 1.5.34 share-export reliability fix
+## Historical 1.5.34 share-export behavior (superseded in 1.5.37)
 
-NaiveProxy and TUIC share-link display no longer depends exclusively on an installed subscription helper being at the exact manager hash. If the bundled or installed helper is missing or stale, the manager has a small local fallback exporter that reads the protected manager state and validates credentials, ports, TLS domain, and numeric origin addresses before emitting URIs. Naive dual-stack nodes emit one DNS-domain URI (`naive+https://`) because the URI hostname is also the TLS identity; TUIC emits per-address-family `tuic://` links. This fallback does not alter server configuration or subscription-service state.
+In 1.5.34, Naive used a standard domain-host URI and TUIC used per-address-family `tuic://` links. In 1.5.37, the Naive URI path is removed because its Host cannot separate the dial IP from TLS SNI. Naive now uses IP + SNI JSON only; TUIC keeps its URI fallback. This change does not alter server configuration or subscription-service state.

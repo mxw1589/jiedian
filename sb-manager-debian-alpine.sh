@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.36
+# PROJECT_VERSION=1.5.37
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + TUIC v5 + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11/12 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -18,7 +18,7 @@
 # NAIVE_CLIENT_IP_TARGET=1; Naive sing-box client JSON connects to numeric IP and retains TLS SNI
 # NAIVE_ORIGIN_IP_ONLY=1; never resolve TLS / CDN domains as Naive server endpoints
 # NAIVE_SERVER_CONFIGURED_ORIGIN_ONLY=1; all Naive JSON server fields must match configured VPS origin IPs
-# NAIVE_SHARE_URI=1; generate standard naive+https:// links using the TLS domain as endpoint/SNI
+# NAIVE_IP_JSON_ONLY=1; no Naive URI exporter may turn the TLS domain into a server endpoint; all Naive server fields use configured VPS origin IPs
 # WEB_ARGO_QUICK_TUNNEL=1; fixed token or temporary Quick Tunnel
 # WEB_IP_SUBSCRIPTIONS=1; install and display private IP subscriptions
 # SUBSCRIPTION_DEFAULT_NODE=1; sing-box starts with a real node, not an external urltest probe
@@ -59,7 +59,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='2e0888143d8e12f109a6c96232418db7f71b05ca3dcd373c79641cc5c9a531cc'
+SUBSCRIPTION_SHA256='2ba70f1d551fb1f815e6204ece6b6614b28db229facc028ef945eadae23b8c2d'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_OUTBOUND_STATE_FILE="$APP_DIR/warp-outbound.json"
 WARP_PROXY_PORT=40000
@@ -4396,10 +4396,9 @@ copy_nodes() {
 }
 
 copy_naive_nodes_fallback() {
-    command -v python3 >/dev/null 2>&1 || { warn '缺少 Python 3，无法生成 Naive 分享链接。'; return 1; }
-    python3 - "$STATE_FILE" <<'PY_NAIVE_URI'
-import ipaddress, json, re, socket, sys
-from urllib.parse import quote
+    command -v python3 >/dev/null 2>&1 || { warn '缺少 Python 3，无法生成 Naive JSON。'; return 1; }
+    python3 - "$STATE_FILE" <<'PY_NAIVE_JSON'
+import ipaddress, json, sys
 from pathlib import Path
 
 try:
@@ -4408,13 +4407,17 @@ except Exception as exc:
     print(f"无法读取 Naive 节点状态：{exc}", file=sys.stderr)
     raise SystemExit(1)
 
-enabled = state.get("enabled_naive", True)
-if enabled not in (True, 1, "1"):
+if state.get("enabled_naive", True) not in (True, 1, "1"):
     print("当前未启用 NaiveProxy。", file=sys.stderr)
     raise SystemExit(1)
-username, password = state.get("naive_username"), state.get("naive_password")
-host = state.get("tls_domain")
+
+username = state.get("naive_username")
+password = state.get("naive_password")
+tls_domain = state.get("tls_domain")
 raw_port = state.get("naive_port")
+mode = state.get("node_ip_mode", "dual")
+prefix = state.get("node_prefix") or state.get("node_label") or ""
+
 try:
     if isinstance(raw_port, bool):
         raise ValueError
@@ -4424,57 +4427,74 @@ try:
 except (TypeError, ValueError):
     print("Naive 端口无效。", file=sys.stderr)
     raise SystemExit(1)
+
 if not isinstance(username, str) or not username or not isinstance(password, str) or not password:
     print("Naive 用户名或密码为空。", file=sys.stderr)
     raise SystemExit(1)
-def _is_ip(value):
-    try:
-        ipaddress.ip_address(value)
-        return True
-    except ValueError:
-        return False
-
-if not isinstance(host, str) or not host or not (re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", host) or _is_ip(host)):
-    print("Naive TLS 域名无效。", file=sys.stderr)
+if not isinstance(tls_domain, str) or not tls_domain:
+    print("Naive TLS 证书域名为空。", file=sys.stderr)
     raise SystemExit(1)
 
-mode = state.get("node_ip_mode", "dual")
-if mode == "ipv4":
-    origins = [state.get("origin_addr")]
-elif mode == "ipv6":
-    origins = [state.get("origin_ipv6")]
-else:
-    origins = [state.get("origin_addr"), state.get("origin_ipv6")]
-valid_origins = set()
-for origin in origins:
+candidates = {
+    "ipv4": ((state.get("origin_addr"), 4),),
+    "ipv6": ((state.get("origin_ipv6"), 6),),
+    "dual": ((state.get("origin_addr"), 4), (state.get("origin_ipv6"), 6)),
+}.get(mode)
+if candidates is None:
+    print("Naive 节点 IP 模式无效。", file=sys.stderr)
+    raise SystemExit(1)
+
+nodes = []
+seen = set()
+for raw_address, family in candidates:
+    if not isinstance(raw_address, str) or not raw_address or "%" in raw_address:
+        continue
     try:
-        address = ipaddress.ip_address(origin)
-        if mode == "ipv4" and address.version != 4:
-            continue
-        if mode == "ipv6" and address.version != 6:
-            continue
-        valid_origins.add(address)
+        address = ipaddress.ip_address(raw_address)
     except (ValueError, TypeError):
         continue
-if not valid_origins:
-    print("没有可用的数值型源站 IP；拒绝回退到 CDN 或域名解析地址。", file=sys.stderr)
+    if address.version != family or str(address) in seen:
+        continue
+    seen.add(str(address))
+    tag_parts = [str(prefix).strip(), f"ipv{family}", str(address), f"{port}-naiveproxy"]
+    tag = "-".join(part for part in tag_parts if part)
+    nodes.append({
+        "type": "naive",
+        "tag": tag,
+        "server": str(address),
+        "server_port": port,
+        "username": username,
+        "password": password,
+        "tls": {"enabled": True, "server_name": tls_domain},
+    })
+
+if not nodes:
+    print("没有有效的 VPS 源站 IP；拒绝把域名写入 Naive server。", file=sys.stderr)
     raise SystemExit(1)
 
-try:
-    resolved = {ipaddress.ip_address(info[4][0]) for info in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)}
-except OSError:
-    resolved = set()
-if not resolved or not resolved <= valid_origins:
-    print("Naive TLS 域名未直达已配置的源站 IP；请导入 naive-client.json 或 naive.json 订阅。", file=sys.stderr)
-    raise SystemExit(1)
-
-prefix = state.get("node_prefix") or state.get("node_label") or ""
-label = f"{prefix + '-' if prefix else ''}domain-{host}-{port}-naiveproxy"
-uri_host = f"[{host}]" if ":" in host else host
-print(f"naive+https://{quote(username, safe='')}:{quote(password, safe='')}@{uri_host}:{port}#{quote(label, safe='')}")
-PY_NAIVE_URI
+tags = [node["tag"] for node in nodes]
+profile = {
+    "log": {"level": "warn"},
+    "dns": {"servers": [{"type": "local", "tag": "local"}], "final": "local"},
+    "inbounds": [{
+        "type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1",
+        "listen_port": 2080, "set_system_proxy": True,
+    }],
+    "outbounds": [
+        {"type": "selector", "tag": "proxy", "outbounds": tags, "default": tags[0]},
+        *nodes,
+        {"type": "direct", "tag": "direct"},
+    ],
+    "route": {
+        "rules": [{"action": "sniff"}, {"protocol": "dns", "action": "hijack-dns"}],
+        "default_domain_resolver": "local",
+        "auto_detect_interface": True,
+        "final": "proxy",
+    },
 }
-
+print(json.dumps(profile, ensure_ascii=False, indent=2))
+PY_NAIVE_JSON
+}
 copy_tuic_nodes_fallback() {
     command -v python3 >/dev/null 2>&1 || { warn '缺少 Python 3，无法生成 TUIC 分享链接。'; return 1; }
     python3 - "$STATE_FILE" <<'PY_TUIC_URI'
@@ -4544,14 +4564,14 @@ copy_naive_nodes() {
         copy_helper=$SUBSCRIPTION_BIN
     fi
     if [ -n "$copy_helper" ]; then
-        helper_output=$(python3 "$copy_helper" export --state "$STATE_FILE" --format naive.txt) || helper_output=""
+        helper_output=$(python3 "$copy_helper" export --state "$STATE_FILE" --format naive.json) || helper_output=""
         if [ -n "$helper_output" ]; then
             printf '%s\n' "$helper_output"
             return 0
         fi
-        warn '订阅导出程序未返回 Naive 节点；使用管理器内置 Naive URI 导出器。'
+        warn '订阅导出程序未返回 Naive JSON；使用管理器内置 IP-only JSON 导出器。'
     else
-        warn '订阅导出程序缺失或版本不匹配；使用管理器内置 Naive URI 导出器。'
+        warn '订阅导出程序缺失或版本不匹配；使用管理器内置 IP-only JSON 导出器。'
     fi
     copy_naive_nodes_fallback
 }
@@ -4597,10 +4617,10 @@ show_nodes() {
         warn 'Snell v6 客户端配置生成失败；请检查所选源站地址和配置目录。'
     fi
     copy_config=""
-    naive_share_links=""
+    naive_json_profile=""
     tuic_share_links=""
     if [ "$ENABLE_NAIVE" = 1 ]; then
-        naive_share_links=$(copy_naive_nodes) || naive_share_links=""
+        naive_json_profile=$(copy_naive_nodes) || naive_json_profile=""
     fi
     if [ "$ENABLE_TUIC" = 1 ]; then
         tuic_share_links=$(copy_tuic_nodes) || tuic_share_links=""
@@ -4727,13 +4747,12 @@ sb-manager nodes\n\n'
                 tag=$(node_tag_single "${NAIVE_PORT}-naiveproxy" "$NAIVE_CLIENT_SERVER")
                 printf '[%s] NaiveProxy | server：%s | server_port：%s | tls.server_name：%s\n' \
                     "$tag" "$NAIVE_CLIENT_SERVER" "$NAIVE_PORT" "$TLS_DOMAIN"
-                if [ -n "$naive_share_links" ]; then
-                    printf 'NaiveProxy 标准分享链接（naive+https://）：\n%s\n' "$naive_share_links"
-                    printf '单独复制 Naive 分享链接：sb-manager nodes naive-copy\n'
-                    printf 'Naive 专用订阅：在上方 HTTPS 订阅列表中选择 naive.txt。\n'
-                    printf '重要：此标准 URI 使用 TLS 域名作为连接地址和 SNI；该域名必须 DNS Only 直达 VPS，不能使用 Cloudflare 橙云代理。\n'
+                if [ -n "$naive_json_profile" ]; then
+                    printf 'NaiveProxy IP + SNI JSON（server 为 VPS 源站 IP，TLS SNI 为证书域名）：\n%s\n' "$naive_json_profile"
+                    printf '单独复制 Naive IP + SNI JSON：sb-manager nodes naive-copy\n'
+                    printf 'Naive 专用 HTTPS 订阅：在上方订阅列表中选择 naive.json。\n'
                 else
-                    printf 'NaiveProxy 域名链接不可用。请导入下方客户端 JSON，或使用上方的 naive.json 订阅。\n'
+                    printf 'NaiveProxy JSON 导出失败。请检查 VPS 源站 IP、TLS 域名、用户名和密码。不会回退到域名 server。\n'
                 fi
                 if [ -n "$copy_config" ]; then
                     printf 'Naive 单节点复制：每行 JSON 可独立粘贴到 Karing。\n'
@@ -4749,8 +4768,8 @@ sb-manager nodes\n\n'
                 if [ -f "$APP_DIR/naive-client-ipv6.json" ]; then
                     printf 'IPv6 源站：[%s]\nIPv6 客户端 JSON：%s/naive-client-ipv6.json（TCP）、%s/naive-client-ipv6-uot.json（TCP + UDP-over-TCP v2）\n' "$ORIGIN_IPV6" "$APP_DIR" "$APP_DIR"
                 fi
-                printf '说明：naive+https:// 标准分享链接使用域名直连；若域名经过 Cloudflare 橙云代理，请改用 naive-client.json（源站 IP + 独立 TLS SNI），不要导入标准 URI。\n'
-                printf 'JSON 批量导入：sb-manager nodes copy；Naive 分享链接批量复制：sb-manager nodes naive-copy。\n\n'
+                printf 'Naive 节点只提供 JSON：server 使用源站 IP，tls.server_name 使用证书域名；不再生成会把域名写入 server 的 naive+https URI。\n'
+                printf '完整节点批量导入：sb-manager nodes copy；仅 Naive IP + SNI JSON：sb-manager nodes naive-copy。\n\n'
             else
                 printf '[NaiveProxy] 未生成客户端配置：请设置实际源站 IPv4 / IPv6；不会回退到 TLS 域名或 Cloudflare 边缘 IP。\n\n'
             fi

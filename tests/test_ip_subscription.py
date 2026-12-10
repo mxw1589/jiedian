@@ -220,32 +220,17 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             assert {n["server"] for n in ipv6_only_export["outbounds"] if n["type"] == "naive"} == {STATE["origin_ipv6"]}
             assert {node["type"] for node in naive_config["outbounds"]} == {"selector", "naive", "direct"}
             assert naive_config["outbounds"][0]["outbounds"] == [node["tag"] for node in naive_nodes]
-            getaddrinfo = socket.getaddrinfo
-
-            def resolve_via(addresses):
-                def resolve(host, port, *args, **kwargs):
-                    if host != STATE["tls_domain"]:
-                        return getaddrinfo(host, port, *args, **kwargs)
-                    return [(None, None, None, None, (address, port)) for address in addresses]
-                return resolve
-
-            with patch.object(socket, "getaddrinfo", resolve_via([STATE["origin_addr"], "104.21.64.103"])):
-                assert_status(opener, f"{origin}/naive.txt", 503)
-                with opener.open(f"{origin}/naive.json", timeout=5) as response:
-                    assert json.load(response) == naive_config
-            with patch.object(socket, "getaddrinfo", resolve_via([STATE["origin_addr"], STATE["origin_ipv6"]])):
-                with opener.open(f"{origin}/naive.txt", timeout=5) as response:
-                    assert response.headers["Content-Type"].startswith("text/plain")
-                    assert response.headers["Cache-Control"] == "private, no-store"
-                    naive_links = response.read().decode("utf-8").splitlines()
-            assert len(naive_links) == 1  # Dual-stack outbounds share one domain-based URI.
-            naive_link = urlsplit(naive_links[0])
-            assert naive_link.scheme == "naive+https"
-            assert naive_link.hostname == "tls.example.com" and naive_link.port == 24448
-            assert unquote(naive_link.username) == "naive:user@x"
-            assert unquote(naive_link.password) == "naive:pass@/ with%chars"
-            assert unquote(naive_link.fragment).startswith("测试-domain-tls.example.com-")
-            assert naive_link.hostname not in {"192.0.2.20", "2001:db8::20"}
+            # The legacy URI endpoint is retired: its URI host would become
+            # the client's Naive server field and cannot carry an independent SNI.
+            assert "naive.txt" not in SUB["FORMATS"]
+            try:
+                opener.open(f"{origin}/naive.txt", timeout=5)
+            except HTTPError as error:
+                with error:
+                    assert error.code == 410
+                    assert "naive.json" in error.read().decode("utf-8")
+            else:
+                raise AssertionError("legacy naive.txt URI endpoint must return HTTP 410")
             with opener.open(f"{origin}/clash.yaml", timeout=5) as response:
                 yaml = response.read().decode("utf-8")
                 records = [json.loads(line[4:]) for line in yaml.splitlines() if line.startswith("  - {")]

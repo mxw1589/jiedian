@@ -16,3 +16,8 @@ NAT VPS 的 `origin_addr` / `origin_ipv6` 应填写服务商分配的公网映�
 
 ## 验收
 自动测试和实际 VPS 连接验证结果见 `docs/TEST_REPORT_1.5.36_NAIVE_ORIGIN_IP.md`。
+
+
+## Superseded by 1.5.37
+
+The standard domain-host `naive+https://` URI described above is disabled in 1.5.37. Use IP + SNI JSON only.

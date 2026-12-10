@@ -132,3 +132,5 @@ assert "require_marker 'WEB_INSTALL_DIAGNOSTICS=1'" in html
 assert "NAIVE_CLIENT_IP_TARGET=1" in shell
 assert "NAIVE_SERVER_CONFIGURED_ORIGIN_ONLY=1" in shell
 assert "require_marker 'NAIVE_SERVER_CONFIGURED_ORIGIN_ONLY=1'" in html
+assert "NAIVE_IP_JSON_ONLY=1" in shell
+assert "require_marker 'NAIVE_IP_JSON_ONLY=1'" in html
