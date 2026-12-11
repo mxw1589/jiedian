@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.37
+# PROJECT_VERSION=1.5.38
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + TUIC v5 + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11/12 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -15,6 +15,8 @@
 # WEB_WS_PREFERENCES=1
 # CF_DIAGNOSTICS=1; direct IPv4/IPv6, Cloudflare challenge and WARP comparison
 # WARP_BACKEND_SELECTION=1; prefer healthy active backend and avoid SOCKS port conflicts
+# WARP_WIREPROXY_ENDPOINT_FAMILY_AUTO=1; pin WGCF UDP endpoint to a locally usable address family
+# WARP_WIREPROXY_REPAIR=1; rebuild the WireProxy runtime profile and safely recover its service
 # NAIVE_CLIENT_IP_TARGET=1; Naive sing-box client JSON connects to numeric IP and retains TLS SNI
 # NAIVE_ORIGIN_IP_ONLY=1; never resolve TLS / CDN domains as Naive server endpoints
 # NAIVE_SERVER_CONFIGURED_ORIGIN_ONLY=1; all Naive JSON server fields must match configured VPS origin IPs
@@ -7830,9 +7832,212 @@ sb-manager cf diagnose" ;;
     fi
 }
 
+warp_udp_family_probe() {
+    warp_probe_family=$1
+    warp_probe_address=$2
+    warp_probe_port=$3
+    command -v python3 >/dev/null 2>&1 || return 1
+    python3 - "$warp_probe_family" "$warp_probe_address" "$warp_probe_port" <<'PY'
+import socket
+import sys
+family, address, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
+af = socket.AF_INET if family == "4" else socket.AF_INET6
+sock = None
+try:
+    sock = socket.socket(af, socket.SOCK_DGRAM)
+    target = (address, port) if family == "4" else (address, port, 0, 0)
+    sock.connect(target)
+except OSError:
+    sys.exit(1)
+finally:
+    if sock is not None:
+        sock.close()
+PY
+}
+
+# Resolve WGCF's endpoint to a numeric address that the host can actually use.
+# Prefer IPv4 when both families have a route; keep the original profile intact.
+warp_wireproxy_select_endpoint() {
+    warp_endpoint=$1
+    case "$warp_endpoint" in
+        \[*\]:*)
+            warp_host=${warp_endpoint#\[}
+            warp_host=${warp_host%%]*}
+            warp_port=${warp_endpoint##*:}
+            ;;
+        *:*)
+            warp_host=${warp_endpoint%:*}
+            warp_port=${warp_endpoint##*:}
+            ;;
+        *)
+            warp_host=$warp_endpoint
+            warp_port=2408
+            ;;
+    esac
+    case "$warp_port" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$warp_port" -ge 1 ] && [ "$warp_port" -le 65535 ] || return 1
+
+    warp_v4_candidates=
+    warp_v6_candidates=
+    if valid_ipv4_address "$warp_host"; then
+        warp_v4_candidates=$warp_host
+    elif valid_ipv6_literal "$warp_host"; then
+        warp_v6_candidates=$warp_host
+    else
+        command -v getent >/dev/null 2>&1 || return 1
+        warp_v4_candidates=$(getent ahostsv4 "$warp_host" 2>/dev/null | awk '!seen[$1]++ {print $1}')
+        warp_v6_candidates=$(getent ahostsv6 "$warp_host" 2>/dev/null | awk '!seen[$1]++ {print $1}')
+    fi
+
+    for warp_family in 4 6; do
+        if [ "$warp_family" = 4 ]; then
+            warp_candidates=$warp_v4_candidates
+        else
+            warp_candidates=$warp_v6_candidates
+        fi
+        for warp_candidate in $warp_candidates; do
+            if [ "$warp_family" = 4 ]; then
+                valid_ipv4_address "$warp_candidate" || continue
+            else
+                valid_ipv6_literal "$warp_candidate" || continue
+            fi
+            command -v ip >/dev/null 2>&1 || continue
+            ip -"$warp_family" route get "$warp_candidate" >/dev/null 2>&1 || continue
+            warp_udp_family_probe "$warp_family" "$warp_candidate" "$warp_port" || continue
+            printf '%s|%s|%s\n' "$warp_candidate" "$warp_port" "$warp_family"
+            return 0
+        done
+    done
+    return 1
+}
+
+warp_wireproxy_prepare_profile() {
+    warp_profile_source="$WARP_WIREPROXY_DIR/wgcf-profile.conf"
+    warp_profile_target="$WARP_WIREPROXY_DIR/wgcf-profile-wireproxy.conf"
+    [ -s "$warp_profile_source" ] || { warn '缺少 WGCF 原始配置；请先执行 sb-manager warp install。'; return 1; }
+    chmod 0600 "$warp_profile_source" || { warn '无法保护 WGCF 原始 profile 权限。'; return 1; }
+    warp_profile_endpoint=$(awk '
+        /^\[Peer\][[:space:]]*$/ { in_peer=1; next }
+        /^\[/ { if (in_peer) exit }
+        in_peer && tolower($0) ~ /^[[:space:]]*endpoint[[:space:]]*=/ {
+            sub(/^[^=]*=[[:space:]]*/, "")
+            gsub(/[[:space:]]+$/, "")
+            print
+            exit
+        }
+    ' "$warp_profile_source")
+    [ -n "$warp_profile_endpoint" ] || { warn 'WGCF 配置中没有找到 Peer Endpoint。'; return 1; }
+    warp_selected_endpoint=$(warp_wireproxy_select_endpoint "$warp_profile_endpoint") || {
+        warn '无法为 WireProxy 选择可用的 UDP Endpoint 地址族。请检查 IPv4/IPv6 Socket、默认路由和 Endpoint DNS；原始 WGCF 配置未修改。'
+        return 1
+    }
+    old_ifs=$IFS
+    IFS='|'
+    set -- $warp_selected_endpoint
+    IFS=$old_ifs
+    warp_selected_ip=$1
+    warp_selected_port=$2
+    warp_selected_family=$3
+    if [ "$warp_selected_family" = 6 ]; then
+        warp_selected_endpoint="[$warp_selected_ip]:$warp_selected_port"
+    else
+        warp_selected_endpoint="$warp_selected_ip:$warp_selected_port"
+    fi
+
+    warp_profile_tmp="$warp_profile_target.tmp.$$"
+    if ! awk -v endpoint="$warp_selected_endpoint" '
+        BEGIN { section=""; replaced=0; count=0 }
+        {
+            trimmed=$0
+            sub(/^[[:space:]]+/, "", trimmed)
+            if (trimmed ~ /^\[[^]]+\][[:space:]]*$/) {
+                section=tolower(trimmed)
+                gsub(/[[:space:]]/, "", section)
+            }
+            if (section == "[peer]" && tolower(trimmed) ~ /^endpoint[[:space:]]*=/) {
+                count++
+                if (count == 1) {
+                    print "Endpoint = " endpoint
+                    replaced=1
+                    next
+                }
+            }
+            print
+        }
+        END { if (!replaced || count != 1) exit 9 }
+    ' "$warp_profile_source" > "$warp_profile_tmp"; then
+        rm -f "$warp_profile_tmp"
+        warn '无法安全改写 WGCF Peer Endpoint（要求恰好一个 Peer Endpoint）；原始配置未修改。'
+        return 1
+    fi
+    chmod 0600 "$warp_profile_tmp" || { rm -f "$warp_profile_tmp"; return 1; }
+    if [ -s "$warp_profile_target" ]; then
+        if ! cmp -s "$warp_profile_target" "$warp_profile_tmp"; then
+            cp -p "$warp_profile_target" "$warp_profile_target.backup.$(date -u +%Y%m%dT%H%M%SZ)" || { rm -f "$warp_profile_tmp"; return 1; }
+        fi
+    fi
+    mv -f "$warp_profile_tmp" "$warp_profile_target" || return 1
+    msg "WireProxy 外层 UDP Endpoint 已固定为 IPv$warp_selected_family：$warp_selected_endpoint；原 WGCF profile 保留不变。"
+}
+
+warp_wireproxy_prepare_config() {
+    warp_wireproxy_prepare_profile || return 1
+    wireproxy_tmp="$WARP_WIREPROXY_CONFIG.tmp.$$"
+    cat > "$wireproxy_tmp" <<EOF || return 1
+WGConfig = $WARP_WIREPROXY_DIR/wgcf-profile-wireproxy.conf
+
+[Socks5]
+BindAddress = 127.0.0.1:$WARP_PROXY_PORT
+EOF
+    chmod 0600 "$wireproxy_tmp" || { rm -f "$wireproxy_tmp"; return 1; }
+    if ! "$WARP_WIREPROXY_BIN" -c "$wireproxy_tmp" -n >/dev/null 2>&1; then
+        rm -f "$wireproxy_tmp"
+        warn 'WireProxy 配置检查失败；没有覆盖当前配置。'
+        return 1
+    fi
+    if [ -s "$WARP_WIREPROXY_CONFIG" ] && ! cmp -s "$WARP_WIREPROXY_CONFIG" "$wireproxy_tmp"; then
+        cp -p "$WARP_WIREPROXY_CONFIG" "$WARP_WIREPROXY_CONFIG.backup.$(date -u +%Y%m%dT%H%M%SZ)" || { rm -f "$wireproxy_tmp"; return 1; }
+    fi
+    mv -f "$wireproxy_tmp" "$WARP_WIREPROXY_CONFIG" || return 1
+}
+
+warp_wireproxy_write_service() {
+    service_tmp="/etc/systemd/system/$WARP_WIREPROXY_SERVICE.new.$$"
+    cat > "$service_tmp" <<EOF || return 1
+[Unit]
+Description=Cloudflare WARP WireGuard userspace SOCKS5 proxy for sing-box
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+ExecStart=$WARP_WIREPROXY_BIN -c $WARP_WIREPROXY_CONFIG
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=$WARP_WIREPROXY_CONFIG $WARP_WIREPROXY_DIR/wgcf-profile-wireproxy.conf
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    chmod 0644 "$service_tmp" || { rm -f "$service_tmp"; return 1; }
+    service_target="/etc/systemd/system/$WARP_WIREPROXY_SERVICE"
+    if [ -s "$service_target" ] && ! cmp -s "$service_target" "$service_tmp"; then
+        cp -p "$service_target" "$service_target.backup.$(date -u +%Y%m%dT%H%M%SZ).$$" || { rm -f "$service_tmp"; return 1; }
+    fi
+    mv -f "$service_tmp" "$service_target" || { rm -f "$service_tmp"; return 1; }
+}
+
 warp_wireproxy_configured() {
     [ -x "$WARP_WIREPROXY_BIN" ] &&
         [ -s "$WARP_WIREPROXY_CONFIG" ] &&
+        [ -s "$WARP_WIREPROXY_DIR/wgcf-profile.conf" ] &&
         [ -s "/etc/systemd/system/$WARP_WIREPROXY_SERVICE" ]
 }
 
@@ -7894,6 +8099,10 @@ warp_active_backend() {
 
 warp_wireproxy_start_and_verify() {
     warp_wireproxy_configured || return 1
+    warp_wireproxy_prepare_config || return 1
+    warp_wireproxy_write_service || return 1
+    systemctl daemon-reload || return 1
+    systemctl reset-failed "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || true
     systemctl "${1:-start}" "$WARP_WIREPROXY_SERVICE" || return 1
     warp_attempt=0
     while [ "$warp_attempt" -lt 20 ]; do
@@ -7904,7 +8113,8 @@ warp_wireproxy_start_and_verify() {
         sleep 2
         warp_attempt=$((warp_attempt + 1))
     done
-    warn 'WireProxy 服务已启动，但 SOCKS5/WARP trace 健康检查失败。'
+    warn 'WireProxy 服务已启动，但 SOCKS5/WARP trace 健康检查失败。最近服务日志：'
+    journalctl -u "$WARP_WIREPROXY_SERVICE" -n 35 --no-pager 2>&1 || true
     systemctl stop "$WARP_WIREPROXY_SERVICE" || true
     return 1
 }
@@ -7914,9 +8124,10 @@ warp_wireproxy_install() {
     [ -f /etc/debian_version ] || { warn 'WireProxy 自动部署目前仅支持 Debian/Ubuntu systemd。'; return 1; }
     [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 || { warn '未检测到运行中的 systemd。'; return 1; }
     set --
-    for package in curl jq tar; do
+    for package in curl jq tar python3; do
         command -v "$package" >/dev/null 2>&1 || set -- "$@" "$package"
     done
+    command -v ip >/dev/null 2>&1 || set -- "$@" iproute2
     command -v sha256sum >/dev/null 2>&1 || set -- "$@" coreutils
     command -v ss >/dev/null 2>&1 || set -- "$@" iproute2
     if [ "$#" -gt 0 ]; then
@@ -7993,48 +8204,8 @@ warp_wireproxy_install() {
     [ -s "$WARP_WIREPROXY_DIR/wgcf-profile.conf" ] || { warn 'WGCF 没有生成 wgcf-profile.conf。'; return 1; }
     chmod 0600 "$WARP_WIREPROXY_DIR/wgcf-account.toml" "$WARP_WIREPROXY_DIR/wgcf-profile.conf" || return 1
 
-    wireproxy_tmp="$WARP_WIREPROXY_CONFIG.tmp.$$"
-    cat > "$wireproxy_tmp" <<EOF || return 1
-WGConfig = $WARP_WIREPROXY_DIR/wgcf-profile.conf
-
-[Socks5]
-BindAddress = 127.0.0.1:$WARP_PROXY_PORT
-EOF
-    chmod 0600 "$wireproxy_tmp" || return 1
-    if ! "$WARP_WIREPROXY_BIN" -c "$wireproxy_tmp" -n >/dev/null 2>&1; then
-        rm -f "$wireproxy_tmp"
-        warn 'WireProxy 配置检查失败；没有覆盖当前配置。'
-        return 1
-    fi
-    if [ -s "$WARP_WIREPROXY_CONFIG" ]; then
-        cp -p "$WARP_WIREPROXY_CONFIG" "$WARP_WIREPROXY_CONFIG.backup.$(date -u +%Y%m%dT%H%M%SZ)" || return 1
-    fi
-    mv -f "$wireproxy_tmp" "$WARP_WIREPROXY_CONFIG" || return 1
-
-    service_tmp="/etc/systemd/system/$WARP_WIREPROXY_SERVICE.new.$$"
-    cat > "$service_tmp" <<EOF || return 1
-[Unit]
-Description=Cloudflare WARP WireGuard userspace SOCKS5 proxy for sing-box
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-Type=simple
-ExecStart=$WARP_WIREPROXY_BIN -c $WARP_WIREPROXY_CONFIG
-Restart=on-failure
-RestartSec=5
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=true
-ReadOnlyPaths=$WARP_WIREPROXY_CONFIG $WARP_WIREPROXY_DIR/wgcf-profile.conf
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-
-[Install]
-WantedBy=multi-user.target
-EOF
-    chmod 0644 "$service_tmp" || return 1
-    mv -f "$service_tmp" "/etc/systemd/system/$WARP_WIREPROXY_SERVICE" || return 1
+    warp_wireproxy_prepare_config || return 1
+    warp_wireproxy_write_service || return 1
     systemctl daemon-reload || { warn 'systemd daemon-reload 失败。'; return 1; }
 
     if warp_official_proxy_ready; then
@@ -8052,6 +8223,75 @@ EOF
         build_config require-warp || return 1
     fi
     msg 'Linux WARP WireProxy 后端已安装。它使用用户态 WireGuard，不创建 wg0、不修改 VPS 默认路由；sing-box 仍只把配置的 TCP 域名交给本机 SOCKS5。'
+}
+
+
+warp_wireproxy_repair_fail_safe() {
+    if [ -s "$WARP_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_STATE_FILE" 2>/dev/null || printf false)" = true ]; then
+        warn 'WireProxy 修复未成功；为避免目标域名流量被送入失效代理，正在关闭 WARP 域名分流并恢复 Direct（已保存的域名后缀会保留）。'
+        warp_disable_routing || warn '自动恢复 Direct 失败；请立即执行 sb-manager warp recover。'
+    fi
+}
+
+warp_wireproxy_repair() {
+    need_root
+    [ -f /etc/debian_version ] || { warn 'WireProxy 自动修复目前仅支持 Debian/Ubuntu systemd。'; return 1; }
+    [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1 || { warn '未检测到运行中的 systemd。'; return 1; }
+    if [ -s "$WARP_OUTBOUND_STATE_FILE" ] && [ "$(jq -r '.enabled // false' "$WARP_OUTBOUND_STATE_FILE" 2>/dev/null)" = true ]; then
+        warn '当前启用了 WARP 全局出站；请先关闭全局出站，再修复域名分流后端。'
+        return 1
+    fi
+    if warp_official_proxy_ready; then
+        msg '检测到官方 WARP Local Proxy 已健康运行；无需启动 WireProxy，也不会争抢 SOCKS5 端口。'
+        return 0
+    fi
+    if [ ! -x "$WARP_WIREPROXY_BIN" ] || [ ! -x "$WARP_WGCF_BIN" ] ||
+       [ ! -s "$WARP_WIREPROXY_DIR/wgcf-account.toml" ] ||
+       [ ! -s "$WARP_WIREPROXY_DIR/wgcf-profile.conf" ] ||
+       [ ! -s "/etc/systemd/system/$WARP_WIREPROXY_SERVICE" ]; then
+        msg 'WireProxy 安装文件或 WGCF profile 不完整，转入完整安装流程。'
+        if warp_wireproxy_install; then return 0; fi
+        warp_wireproxy_repair_fail_safe
+        return 1
+    fi
+    if ! command -v python3 >/dev/null 2>&1; then
+        if ! apt-get update || ! debian_install_packages --no-install-recommends python3; then
+            warp_wireproxy_repair_fail_safe
+            return 1
+        fi
+    fi
+    if ! command -v ip >/dev/null 2>&1; then
+        if ! apt-get update || ! debian_install_packages --no-install-recommends iproute2; then
+            warp_wireproxy_repair_fail_safe
+            return 1
+        fi
+    fi
+    systemctl stop "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || true
+    systemctl reset-failed "$WARP_WIREPROXY_SERVICE" >/dev/null 2>&1 || true
+    if port_listening "$WARP_PROXY_PORT"; then
+        warn "本机 SOCKS5 端口 $WARP_PROXY_PORT 仍被占用；为避免覆盖其他进程，停止 WireProxy 修复。"
+        warp_wireproxy_repair_fail_safe
+        return 1
+    fi
+    if ! warp_wireproxy_prepare_config; then
+        warp_wireproxy_repair_fail_safe
+        return 1
+    fi
+    if ! warp_wireproxy_write_service; then
+        warp_wireproxy_repair_fail_safe
+        return 1
+    fi
+    if ! systemctl daemon-reload; then
+        warp_wireproxy_repair_fail_safe
+        return 1
+    fi
+    if ! warp_wireproxy_start_and_verify restart; then
+        warp_wireproxy_repair_fail_safe
+        warn 'WireProxy 自动修复未通过健康检查；请检查 journalctl -u sing-box-warp-wireproxy.service -n 100 --no-pager。'
+        return 1
+    fi
+    systemctl enable "$WARP_WIREPROXY_SERVICE" || { warn 'WireProxy 已运行，但无法设置开机启动。'; return 1; }
+    msg 'WireProxy 修复完成：已使用本机可用的 IPv4/IPv6 UDP Endpoint，SOCKS5/WARP trace 健康检查通过。'
 }
 
 warp_official_install() {
@@ -8333,6 +8573,18 @@ warp_diagnose() {
             if warp_wireproxy_configured; then
                 printf 'WireProxy 服务状态：'
                 systemctl is-active "$WARP_WIREPROXY_SERVICE" 2>&1 || true
+                diagnose_peer_endpoint=$(awk '/^\[Peer\][[:space:]]*$/ {p=1;next} /^\[/ {if(p)exit} p && tolower($0) ~ /^[[:space:]]*endpoint[[:space:]]*=/ {sub(/^[^=]*=[[:space:]]*/, ""); print; exit}' "$WARP_WIREPROXY_DIR/wgcf-profile.conf" 2>/dev/null || true)
+                if [ -n "$diagnose_peer_endpoint" ]; then
+                    diagnose_selected_endpoint=$(warp_wireproxy_select_endpoint "$diagnose_peer_endpoint" 2>/dev/null || true)
+                    if [ -n "$diagnose_selected_endpoint" ]; then
+                        printf 'WireProxy Endpoint 可用地址族候选：%s（IP|端口|地址族）\n' "$diagnose_selected_endpoint"
+                    else
+                        warn 'WireProxy Endpoint 没有找到可用的 UDP 地址族/路由；检查 IPv4/IPv6 Socket、路由和 DNS。'
+                    fi
+                fi
+                printf '\n--- WireProxy 最近日志（不显示 WGCF 私钥）---\n'
+                journalctl -u "$WARP_WIREPROXY_SERVICE" -n 35 --no-pager 2>&1 || true
+                printf '\n修复命令：sb-manager warp repair\n'
             fi
             if command -v warp-cli >/dev/null 2>&1; then
                 printf '\n官方 WARP 状态：\n'
@@ -8753,6 +9005,7 @@ warp_recover() {
 warp_command() {
     case "${1:-status}" in
         install|wireproxy-install) warp_wireproxy_install ;;
+        repair|fix) warp_wireproxy_repair ;;
         official-install) warp_official_install ;;
         enable) warp_enable_routing ;;
         disable) warp_disable_routing ;;
@@ -8781,14 +9034,14 @@ warp_command() {
         status) warp_status ;;
         diagnose|diag) shift || true; warp_diagnose "$@" ;;
         *) err '用法：
-sb-manager warp {install|wireproxy-install|official-install|enable|disable|connect|disconnect|recover|status|diagnose [domain]|outbound {enable|disable|status}}' ;;
+sb-manager warp {install|wireproxy-install|repair|official-install|enable|disable|connect|disconnect|recover|status|diagnose [domain]|outbound {enable|disable|status}}' ;;
     esac
 }
 
 warp_menu() {
     warp_status
     printf '\n1. 安装 Linux WireProxy 后端（Debian/Ubuntu）\n2. 启用域名分流\n3. 关闭域名分流\n'
-    printf '4. 连接 WARP\n5. 断开 WARP\n6. 恢复直连网络\n7. 诊断\n8. 安装官方 Local Proxy（兼容入口）\n9. 启用 WARP 全局 IP 出站\n10. 关闭 WARP 全局 IP 出站\n11. 查看全局出站状态\n12. 返回\n请选择：'
+    printf '4. 连接 WARP\n5. 断开 WARP\n6. 恢复直连网络\n7. 诊断\n8. 安装官方 Local Proxy（兼容入口）\n9. 启用 WARP 全局 IP 出站\n10. 关闭 WARP 全局 IP 出站\n11. 查看全局出站状态\n12. 修复 WireProxy 地址族/服务\n13. 返回\n请选择：'
     IFS= read -r warp_choice || warp_choice=9
     case "$warp_choice" in
         1) warp_command install ;;
@@ -8802,7 +9055,8 @@ warp_menu() {
         9) warp_command outbound enable ;;
         10) warp_command outbound disable ;;
         11) warp_command outbound status ;;
-        12|0) return 0 ;;
+        12) warp_command repair ;;
+        13|0) return 0 ;;
         *) warn '无效选项。' ;;
     esac
 }

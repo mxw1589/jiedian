@@ -1,19 +1,21 @@
-# Jiedian 管理器 1.5.37
+# Jiedian 管理器 1.5.38
 
-## 1.5.37 更新内容
+## 1.5.38 更新内容
 
-- Naive 全部客户端导出统一为 IP + SNI JSON：`server` 只能是当前 IP 模式配置的 VPS 源站公网 IP，`tls.server_name` 单独使用证书域名。
-- 移除会把域名变成客户端 `server` 的标准 `naive+https://` 分享 URI；`sb-manager nodes naive-copy` 现在输出 Naive JSON，专用订阅只保留 `naive.json`。
-- 升级后执行 `sb-manager subscription update` 更新服务器上的订阅辅助程序；旧 `/naive.txt` 路径随后返回 HTTP 410。删除客户端旧域名节点，再重新导入 JSON。
-- 订阅辅助程序缺失或哈希不匹配时，内置回退导出器同样只输出 IP + SNI JSON，拒绝域名、错误地址族和无效源站 IP。
+- 修复 WireProxy/WGCF 外层 UDP Endpoint 地址族选择：检测 IPv4/IPv6 UDP Socket 和路由；双栈均可用时优先 IPv4，IPv4 不可用时回退 IPv6。仅在 WireProxy 专用派生 profile 中固定 Endpoint IP，原始 WGCF profile 保持不变。
+- 新增 `sb-manager warp repair`（别名 `fix`）：重建派生 WireGuard profile、WireProxy 配置和 systemd 服务，执行配置预检、服务重启及 SOCKS5 Cloudflare trace 健康检查；若后端配置、启动或健康检查失败且旧分流已启用，会自动恢复 Direct 并保留域名列表。
+- WireProxy systemd 服务增加启动失败限速，避免地址族故障时无限重启刷日志；诊断会显示可用 Endpoint 地址族候选及最近服务日志。
+- README 新增 Google、Gemini、YouTube 指定域名走 WARP、其余流量走 Direct 的一键复制命令。
+- 保留 1.5.37 Naive IP-only：Naive `server` 仍只输出 VPS 源站 IP，证书域名只放在 `tls.server_name`。
 
-## 1.5.37 一键安装预设
+## 1.5.38 一键安装预设
 
-- 新增 `install_jiedian_1.5.37.sh` 和 `install-config/jiedian-1.5.37-replace.json`。
+- 新增 `install_jiedian_1.5.38.sh` 和 `install-config/jiedian-1.5.38-replace.json`。
 - 预设继续采用 schema 12、协议替换策略；WARP 全局出站仍为显式可选项。
-- 使用：`sh install_jiedian_1.5.37.sh --check` 先做完整性检查；确认后执行 `sh install_jiedian_1.5.37.sh`。
+- 使用：`sh install_jiedian_1.5.38.sh --check` 先做完整性检查；确认后执行 `sh install_jiedian_1.5.38.sh`。
+- 详细预设步骤：[`docs/INSTALL_PRESET_1.5.38_CN.md`](docs/INSTALL_PRESET_1.5.38_CN.md)。
 
-详细 Naive 配置与迁移说明：[`docs/NAIVEPROXY_CN.md`](docs/NAIVEPROXY_CN.md)。测试报告：[`docs/TEST_REPORT_1.5.37_NAIVE_IP_ONLY.md`](docs/TEST_REPORT_1.5.37_NAIVE_IP_ONLY.md)。
+详细 Naive 配置与迁移说明：[`docs/NAIVEPROXY_CN.md`](docs/NAIVEPROXY_CN.md)。WARP 使用说明见本 README 的“Cloudflare WARP 与自定义域名后缀分流”章节。
 
 ## 1.5.36 更新内容
 
@@ -52,7 +54,7 @@ sb-manager warp outbound disable
 
 协议编号：1 AnyTLS、2 VLESS WS TLS 直连、3 VLESS + Reality、4 NaiveProxy、5 AnyTLS + Reality、6 VLESS WS Argo、7 Shadowsocks 2022、8 Snell v6、9 Trojan、10 TUIC v5。
 
-网页配置器的安装命令从项目 GitHub `main` 下载管理器，并校验 1.5.37 SHA-256。请先把本 ZIP 中的更新文件推送到 `mxw1589/jiedian` 仓库，再使用网页配置器；在仓库尚未更新前，请直接通过 VPS 上的管理脚本执行 CLI 命令，网页端会因版本 / 哈希不匹配而安全拒绝旧脚本。
+网页配置器的安装命令从项目 GitHub `main` 下载管理器，并校验 1.5.38 SHA-256。请先把本 ZIP 中的更新文件推送到 `mxw1589/jiedian` 仓库，再使用网页配置器；在仓库尚未更新前，请直接通过 VPS 上的管理脚本执行 CLI 命令，网页端会因版本 / 哈希不匹配而安全拒绝旧脚本。
 
 
 TUIC 使用 UDP/QUIC，必须放行系统防火墙和服务商云安全组中的 UDP 端口。普通 Cloudflare 橙云 HTTP 代理不转发任意 TUIC UDP/QUIC 流量；TUIC 应使用可直达 VPS 的公网地址 / 域名。
@@ -550,7 +552,7 @@ cd /opt/jiedian/jiedian-main
 sh tests/run-tests.sh
 ```
 
-`release.json` 和网页安装器的 SHA-256 对应同一版本的管理脚本。域名分流恢复脚本继续校验其固定提交中的历史版本。
+`release.json`、网页安装器和 `scripts/update-domain-split-hotfix.sh` 均校验当前同一版本的管理脚本 SHA-256。
 
 ## 发布到 GitHub Pages
 
@@ -594,6 +596,36 @@ Debian / Ubuntu systemd VPS 使用 `sb-manager warp install`，或在主菜单 2
 - 本地 SOCKS5 健康检查通过后才启用分流。如果重连失败，已启用的分流会尝试恢复直连并保留后缀列表。
 - WARP 模式、MASQUE 或代理端口无法确认时，脚本绝不继续执行 `warp-cli connect`，避免意外启用全局 WARP 隧道并接管 VPS 默认路由。
 
+### Google / Gemini / YouTube 一键域名分流（其他流量保持 Direct）
+
+Debian / Ubuntu + systemd VPS 可直接复制执行下面整段命令。`warp repair` 会先检查现有后端；如果尚未安装，会进入安装流程（首次 WGCF 注册需要在终端接受服务条款）。修复通过后才添加域名并启用 TCP 域名分流。未匹配域名仍走 `direct`，不启用全局 WARP。
+
+```sh
+sb-manager warp repair && \
+ sb-manager domain add \
+  google.com \
+  gemini.google.com \
+  googleapis.com \
+  gstatic.com \
+  googleusercontent.com \
+  clients6.google.com \
+  withgoogle.com \
+  youtube.com \
+  youtube-nocookie.com \
+  youtu.be \
+  googlevideo.com \
+  ytimg.com \
+  ggpht.com \
+  gvt1.com \
+  gvt2.com \
+  gvt3.com && \
+ sb-manager warp enable && \
+ sb-manager warp diagnose gemini.google.com && \
+ sb-manager warp diagnose www.youtube.com
+```
+
+`google.com` 已覆盖 `gemini.google.com`，单独列出 Gemini 是为了让规则清单更直观；`googleapis.com` 覆盖 Gemini API 主机（例如 `generativelanguage.googleapis.com`）。YouTube 视频流常用的 `googlevideo.com`、图片 `ytimg.com` / `ggpht.com` 也已加入。此功能仍是 TCP-only：UDP/QUIC、普通 DNS、裸 IP 和 ECH 隐藏 SNI 不保证命中规则，按 direct 兜底。查看或删除规则：`sb-manager domain list` / `sb-manager domain remove google.com youtube.com`。
+
 ```sh
 # 安装 Linux 用户态 WARP 后端（Debian/Ubuntu systemd）
 sb-manager warp install
@@ -633,7 +665,7 @@ sb-manager domain clear
 
 在 VPS 的 root 终端运行 `sb-manager update`。新版会校验 GitHub 发布清单和脚本，并备份当前管理器。需要按保存的节点状态重建服务配置时，接着运行 `sb-manager install`。遇到旧版 WARP 导致 GitHub 无法连接时，先执行 `sb-manager warp recover` 恢复直连，更新后可用 `sb-manager warp enable` 重新启用已保存的规则。
 
-`scripts/update-domain-split-hotfix.sh` 固定指向历史修复版本，适用于该版本的恢复场景。
+`scripts/update-domain-split-hotfix.sh` 固定校验 v1.5.38 管理器，适用于先恢复 Direct、再原子更新管理器并按原状态重新启用分流的场景。
 
 注意：
 - WireProxy 自动安装仅支持 Debian/Ubuntu systemd；Alpine 可继续使用已验证可用的本地 SOCKS5 代理后端，但本版不自动部署 WireProxy OpenRC 服务。

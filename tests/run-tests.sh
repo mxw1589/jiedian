@@ -80,5 +80,6 @@ python3 "$ROOT/tests/test_core_update.py"
 python3 "$ROOT/tests/test_debian_apt.py"
 
 python3 "$ROOT/tests/test_wireproxy_backend.py"
+python3 "$ROOT/tests/test_wireproxy_endpoint_family.py"
 
 python3 "$ROOT/tests/test_cf_diagnostics.py"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression checks for the 1.5.37 installer preset adapted from the user's 1.5.32 command."""
+"""Regression checks for the 1.5.38 installer preset adapted from the user's 1.5.32 command."""
 import base64
 import hashlib
 import json
@@ -7,25 +7,27 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 manager = (ROOT / "sb-manager-debian-alpine.sh").read_bytes()
 manager_text = manager.decode("utf-8")
 release = json.loads((ROOT / "release.json").read_text(encoding="utf-8"))
-config_path = ROOT / "install-config/jiedian-1.5.37-replace.json"
+config_path = ROOT / "install-config/jiedian-1.5.38-replace.json"
 config = json.loads(config_path.read_text(encoding="utf-8"))
-installer_path = ROOT / "install_jiedian_1.5.37.sh"
+installer_path = ROOT / "install_jiedian_1.5.38.sh"
 installer = installer_path.read_text(encoding="utf-8")
 
-assert release["version"] == "1.5.37"
+assert release["version"] == "1.5.38"
 manager_sha = hashlib.sha256(manager).hexdigest()
 assert release["sha256"] == manager_sha
 assert f"EXPECTED_SHA256='{manager_sha}'" in installer
-assert "VERSION='1.5.37'" in installer
-assert "# PROJECT_VERSION=1.5.37" in manager_text
+assert "VERSION='1.5.38'" in installer
+assert "# PROJECT_VERSION=1.5.38" in manager_text
 for marker in (
     "WEB_CONFIG_MODE=1", "WEB_CONFIG_SCHEMA=12", "WEB_TUIC_V5=1",
     "WARP_WIREGUARD_ENDPOINT_OUTBOUND=1", "WARP_BACKEND_SELECTION=1",
+    "WARP_WIREPROXY_ENDPOINT_FAMILY_AUTO=1", "WARP_WIREPROXY_REPAIR=1",
     "NAIVE_IP_JSON_ONLY=1", "WEB_PROTOCOL_POLICY=1", "WEB_NODE_IP_MODE=1",
     "WEB_INSTALL_INTEGRITY=1",
 ):
@@ -56,13 +58,11 @@ subprocess.run(["sh", "-n", str(installer_path)], check=True)
 subprocess.run(["dash", "-n", str(installer_path)], check=True)
 runner_match = re.search(r"cat > \"\$RUNNER\" <<'SB_INSTALL'\n(.*?)\nSB_INSTALL\n", installer, re.S)
 assert runner_match, "detached runner heredoc missing"
-runner_file = ROOT / ".test-install-runner.tmp.sh"
-runner_file.write_bytes((runner_match.group(1) + "\n").encode("utf-8"))
-try:
+with tempfile.TemporaryDirectory(prefix="jiedian-install-preset-") as runner_dir:
+    runner_file = Path(runner_dir) / "runner.sh"
+    runner_file.write_bytes((runner_match.group(1) + "\n").encode("utf-8"))
     subprocess.run(["sh", "-n", str(runner_file)], check=True)
     subprocess.run(["dash", "-n", str(runner_file)], check=True)
-finally:
-    runner_file.unlink(missing_ok=True)
 check = subprocess.run(["sh", str(installer_path), "--check"], text=True, capture_output=True, check=True)
 assert "完整性检查模式" in check.stdout
 if shutil.which("jq"):
