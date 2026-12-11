@@ -1,7 +1,7 @@
 # Jiedian 管理器 1.5.38
 
 ## 1.5.38 更新内容
-
+https://mxw1589.github.io/jiedian/
 - 修复 WireProxy/WGCF 外层 UDP Endpoint 地址族选择：检测 IPv4/IPv6 UDP Socket 和路由；双栈均可用时优先 IPv4，IPv4 不可用时回退 IPv6。仅在 WireProxy 专用派生 profile 中固定 Endpoint IP，原始 WGCF profile 保持不变。
 - 新增 `sb-manager warp repair`（别名 `fix`）：重建派生 WireGuard profile、WireProxy 配置和 systemd 服务，执行配置预检、服务重启及 SOCKS5 Cloudflare trace 健康检查；若后端配置、启动或健康检查失败且旧分流已启用，会自动恢复 Direct 并保留域名列表。
 - WireProxy systemd 服务增加启动失败限速，避免地址族故障时无限重启刷日志；诊断会显示可用 Endpoint 地址族候选及最近服务日志。
