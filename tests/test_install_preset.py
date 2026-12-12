@@ -18,12 +18,13 @@ config = json.loads(config_path.read_text(encoding="utf-8"))
 installer_path = ROOT / "install_jiedian_1.5.40.sh"
 installer = installer_path.read_text(encoding="utf-8")
 
-assert release["version"] == "1.5.40"
+assert release["version"] == "1.5.41"
 manager_sha = hashlib.sha256(manager).hexdigest()
 assert release["sha256"] == manager_sha
-assert f"EXPECTED_SHA256='{manager_sha}'" in installer
+legacy_pin = re.search(r"EXPECTED_SHA256='([0-9a-f]{64})'", installer)
+assert legacy_pin and legacy_pin.group(1) != manager_sha
 assert "VERSION='1.5.40'" in installer
-assert "# PROJECT_VERSION=1.5.40" in manager_text
+assert "# PROJECT_VERSION=1.5.41" in manager_text
 for marker in (
     "WEB_CONFIG_MODE=1", "WEB_CONFIG_SCHEMA=12", "WEB_TUIC_V5=1",
     "WARP_WIREGUARD_ENDPOINT_OUTBOUND=1", "WARP_BACKEND_SELECTION=1",
@@ -63,8 +64,11 @@ with tempfile.TemporaryDirectory(prefix="jiedian-install-preset-") as runner_dir
     runner_file.write_bytes((runner_match.group(1) + "\n").encode("utf-8"))
     subprocess.run(["sh", "-n", str(runner_file)], check=True)
     subprocess.run(["dash", "-n", str(runner_file)], check=True)
-check = subprocess.run(["sh", str(installer_path), "--check"], text=True, capture_output=True, check=True)
-assert "完整性检查模式" in check.stdout
+# This is a historical v1.5.40 installer retained for reference. The current
+# manager is v1.5.41, so the legacy installer must refuse the mismatched payload.
+check = subprocess.run(["sh", str(installer_path), "--check"], text=True, capture_output=True)
+assert check.returncode != 0
+assert "版本不匹配" in check.stdout + check.stderr
 if shutil.which("jq"):
     subprocess.run(["jq", "-e", ".schema == 12 and .protocols.naive and .protocols.tuic and .protocols.trojan and .protocols.ws_tls and .protocols.ws_argo and .protocols.ss2022 and .protocol_policy == \"replace\"", str(config_path)], check=True, stdout=subprocess.DEVNULL)
 

@@ -13,7 +13,7 @@ manager = (ROOT / "sb-manager-debian-alpine.sh").read_bytes()
 helper = (ROOT / "scripts/sb-subscription.py").read_bytes()
 release = json.loads((ROOT / "release.json").read_text(encoding="utf-8"))
 
-assert release["version"] == "1.5.40"
+assert release["version"] == "1.5.41"
 assert release["sha256"] == hashlib.sha256(manager).hexdigest()
 assert re.search(r"SUBSCRIPTION_SHA256='([0-9a-f]{64})'", manager.decode())
 assert re.search(r"SUBSCRIPTION_SHA256='([0-9a-f]{64})'", manager.decode()).group(1) == hashlib.sha256(helper).hexdigest()

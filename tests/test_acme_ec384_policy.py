@@ -5,7 +5,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
-assert "# PROJECT_VERSION=1.5.40" in source
+assert "# PROJECT_VERSION=1.5.41" in source
 assert "ACME_EC384_KEY_POLICY=1" in source
 assert "--keylength ec-256" not in source
 assert source.count("--keylength ec-384") == 3
