@@ -134,6 +134,7 @@ if issue_http_cert cert.example.test; then exit 0; else exit 1; fi
         })
         proc = subprocess.run(["sh", str(harness)], env=env, text=True, capture_output=True)
         args = issue_args.read_text().splitlines()
+        assert "--keylength" in args and args[args.index("--keylength") + 1] == "ec-384"
         assert ("--listen-v4" in args) == local_ipv4
         assert ("--listen-v6" in args) == local_ipv6
         outputs_exist = (out / "fullchain.pem").is_file() and (out / "privkey.pem").is_file()

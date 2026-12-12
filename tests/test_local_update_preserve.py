@@ -13,7 +13,7 @@ manager = (ROOT / "sb-manager-debian-alpine.sh").read_bytes()
 helper = (ROOT / "scripts/sb-subscription.py").read_bytes()
 release = json.loads((ROOT / "release.json").read_text(encoding="utf-8"))
 
-assert release["version"] == "1.5.39"
+assert release["version"] == "1.5.40"
 assert release["sha256"] == hashlib.sha256(manager).hexdigest()
 assert re.search(r"SUBSCRIPTION_SHA256='([0-9a-f]{64})'", manager.decode())
 assert re.search(r"SUBSCRIPTION_SHA256='([0-9a-f]{64})'", manager.decode()).group(1) == hashlib.sha256(helper).hexdigest()
@@ -28,6 +28,7 @@ assert '[ -s /etc/sing-box/warp-wireproxy/wgcf-account.toml ]' in source
 assert '[ -s /etc/sing-box/warp-wireproxy/wgcf-profile.conf ]' in source
 assert '[ -x /usr/local/bin/wireproxy ]' in source
 assert '[ -f /etc/systemd/system/sing-box-warp-wireproxy.service ]' in source
+assert "ACME_EC384_KEY_POLICY=1" in source
 assert "python3 \"$SUBSCRIPTION_SOURCE\" install --quiet" in source
 assert "cp -p \"$MANAGER_TARGET\" \"$MANAGER_BACKUP\"" in source
 assert "mv -f \"$MANAGER_STAGE\" \"$MANAGER_TARGET\"" in source

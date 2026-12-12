@@ -1,4 +1,4 @@
-# NaiveProxy 配置与排障指南（Jiedian Manager 1.5.39）
+# NaiveProxy 配置与排障指南（Jiedian Manager 1.5.40）
 
 ## 1. 服务端条件
 
@@ -32,7 +32,7 @@
 - `server`：必须是明确配置的 VPS 源站 IPv4 / IPv6。
 - `server_port`：Naive 服务端口；若 NAT 公网映射端口不同，应使用客户端实际可访问的公网映射端口。
 - `tls.server_name`：保留证书域名，负责 TLS SNI 与证书主机名验证。
-- 不生成 `tls.insecure`，不关闭证书验证。1.5.39 导出时还会剔除旧配置遗留在 Naive outbound 或 `tls` 对象中的 `insecure` 字段，避免客户端报 `insecure is not supported on naive outbound`。
+- 不生成 `tls.insecure`，不关闭证书验证。1.5.40 导出时还会剔除旧配置遗留在 Naive outbound 或 `tls` 对象中的 `insecure` 字段，避免客户端报 `insecure is not supported on naive outbound`。
 
 **不会把 TLS 域名解析成 IP 作为回退。** HTTPS `naive.json` 与总 `sing-box.json` 导出时还会再次对照 `manager.json` 的 `origin_addr` / `origin_ipv6`，只允许当前 IP 模式中明确配置的源站地址；即使节点列表被混入其他数字 IP，也会被剔除。没有匹配源站地址时返回无兼容节点，不会退回域名或其他 IP。 如果域名启用了 Cloudflare 橙云代理，DNS 返回的 `104.21.x.x`、`172.67.x.x`、`2606:4700:...` 等地址属于 Cloudflare 边缘节点，不是 VPS 源站。把它们写入 `server` 仍然可能连接超时。因此，管理器只接受明确配置的数值型源站地址；缺少源站 IP 时会停止生成并提示修正。
 
@@ -56,7 +56,7 @@
 - 不解析 TLS 域名来填充 `server`，不允许 Cloudflare 边缘 IP 或其他非源站地址。
 - 如果没有合法源站 IP，导出失败并提示修复，不会回退到域名。
 
-升级到 1.5.39 后，请执行 `sb-manager subscription update` 更新 VPS 上的订阅辅助程序；更新成功后，旧 `/naive.txt` 路径返回 HTTP 410，请改用 `/naive.json`。旧版 `naive+https://` 节点或包含 `insecure` 的旧 Naive 节点应从客户端删除并重新导入 JSON，避免旧域名仍留在 `server` 或不兼容字段继续留在客户端配置中。
+升级到 1.5.40 后，请执行 `sb-manager subscription update` 更新 VPS 上的订阅辅助程序；更新成功后，旧 `/naive.txt` 路径返回 HTTP 410，请改用 `/naive.json`。旧版 `naive+https://` 节点或包含 `insecure` 的旧 Naive 节点应从客户端删除并重新导入 JSON，避免旧域名仍留在 `server` 或不兼容字段继续留在客户端配置中。
 
 JSON 配置包含认证凭据。客户端 JSON 权限设为 `0600`；订阅 URL 使用私有随机令牌并设置 `Cache-Control: private, no-store`。请勿公开分享节点配置或订阅令牌。
 
@@ -107,5 +107,5 @@ sing-box Naive 出站并非每个构建都可用：
 | 没有 `h2` ALPN | 服务端 Naive TLS / sing-box 配置和版本 |
 | IPv6 客户端可用、IPv4-only 客户端不可用 | VPS 是否没有公网 IPv4 入站 |
 | TCP 正常、UDP 应用不通 | 是否导入 UoT v2 配置；客户端是否支持 UoT |
-| `insecure is not supported on naive outbound` | 删除客户端旧 Naive 节点，更新订阅辅助程序后重新导入 `naive.json` / `naive-client.json`；1.5.39 导出器会移除遗留 `insecure` 字段 |
+| `insecure is not supported on naive outbound` | 删除客户端旧 Naive 节点，更新订阅辅助程序后重新导入 `naive.json` / `naive-client.json`；1.5.40 导出器会移除遗留 `insecure` 字段 |
 | 客户端提示 Naive 核心不可用 | 客户端 sing-box 构建是否包含 libcronet 运行时 |

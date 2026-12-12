@@ -1,13 +1,13 @@
-# 已有 VPS 安全原地升级（Jiedian Manager 1.5.39）
+# 已有 VPS 安全原地升级（Jiedian Manager 1.5.40）
 
-此流程用于已经安装 Jiedian Manager 的 VPS，例如从 v1.5.38 升级到 v1.5.39。它不是首次安装器，也不会应用协议替换预设。
+此流程用于已经安装 Jiedian Manager 的 VPS，例如从 v1.5.38 升级到 v1.5.40。它不是首次安装器，也不会应用协议替换预设。
 
 ## 1. 上传并解压完整 ZIP
 
-将 `Jiedian_Manager_v1.5.39_Final.zip` 上传到 VPS，解压后进入目录：
+将 `Jiedian_Manager_v1.5.40_Final.zip` 上传到 VPS，解压后进入目录：
 
 ```sh
-cd /root/Jiedian_Manager_v1.5.39
+cd /root/Jiedian_Manager_v1.5.40
 ```
 
 ## 2. 先做只读预检
@@ -57,4 +57,4 @@ curl -fsS --connect-timeout 5 --max-time 20 \
 
 ## 5. 不要使用覆盖安装预设升级现有 VPS
 
-`install_jiedian_1.5.39.sh` 对应的 `install-config/jiedian-1.5.39-replace.json` 使用 `protocol_policy=replace`。它用于按预设重建协议集合，不是保留现有节点的版本更新流程。已有 VPS 应使用 `scripts/update-manager-preserve.sh`。
+`install_jiedian_1.5.40.sh` 对应的 `install-config/jiedian-1.5.40-replace.json` 使用 `protocol_policy=replace`。它用于按预设重建协议集合，不是保留现有节点的版本更新流程。已有 VPS 应使用 `scripts/update-manager-preserve.sh`。

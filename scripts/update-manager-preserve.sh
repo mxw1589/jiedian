@@ -75,6 +75,7 @@ PY
 ) || fail '无法计算订阅程序 SHA-256。'
 [ "$ACTUAL_SUBSCRIPTION_SHA" = "$EXPECTED_SUBSCRIPTION_SHA" ] || fail '订阅程序 SHA-256 与管理器要求不一致。'
 grep -Fq 'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK' "$MANAGER_SOURCE" || fail '管理器缺少 AF_NETLINK 服务配置。'
+grep -Fq 'ACME_EC384_KEY_POLICY=1' "$MANAGER_SOURCE" || fail '管理器缺少 ACME ECDSA P-384 兼容策略。'
 grep -Fq 'def sanitize_naive_outbound(node):' "$SUBSCRIPTION_SOURCE" || fail '订阅程序缺少 Naive insecure 兼容清理。'
 
 if [ "$CHECK_ONLY" -eq 1 ]; then

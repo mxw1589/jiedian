@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.39
+# PROJECT_VERSION=1.5.40
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + TUIC v5 + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11/12 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -18,6 +18,7 @@
 # WARP_WIREPROXY_ENDPOINT_FAMILY_AUTO=1; pin WGCF UDP endpoint to a locally usable address family
 # WARP_WIREPROXY_REPAIR=1; rebuild the WireProxy runtime profile and safely recover its service
 # WARP_WIREPROXY_AF_NETLINK=1; allow Linux route-netlink sockets required by userspace WireGuard
+# ACME_EC384_KEY_POLICY=1; use ECDSA P-384 because acme.sh 3.1.8 refuses new P-256 keys without --force
 # NAIVE_CLIENT_IP_TARGET=1; Naive sing-box client JSON connects to numeric IP and retains TLS SNI
 # NAIVE_ORIGIN_IP_ONLY=1; never resolve TLS / CDN domains as Naive server endpoints
 # NAIVE_SERVER_CONFIGURED_ORIGIN_ONLY=1; all Naive JSON server fields must match configured VPS origin IPs
@@ -2614,7 +2615,7 @@ issue_cloudflare_cert() {
     acme_domain_conf="$acme_internal_dir/${domain}.conf"
     acme_conf_backup=""
     acme_conf_existed=0
-    set -- --issue --server letsencrypt --dns dns_cf -d "$domain" --keylength ec-256
+    set -- --issue --server letsencrypt --dns dns_cf -d "$domain" --keylength ec-384
     if [ -s "$acme_domain_conf" ]; then
         acme_conf_existed=1
         acme_conf_backup=$(mktemp "$acme_domain_conf.backup.XXXXXX") || return 1
@@ -2735,7 +2736,7 @@ issue_http_cert() {
         warn '无法创建 HTTP-01 诊断日志。'; return 1;
     }
     acme_issue_status_file="${acme_issue_log}.status"
-    set -- --issue --server letsencrypt --standalone -d "$domain" --keylength ec-256
+    set -- --issue --server letsencrypt --standalone -d "$domain" --keylength ec-384
 
     # Detect the local listener families independently from advertised node IPs.
     # A NAT VPS may have a private local IPv4 address which is still the correct
@@ -4193,7 +4194,7 @@ issue_subscription_certificate() (
     issue_status=0
     run_with_timeout 300 "$acme_bin" --issue --home "$acme_home" --config-home "$acme_config" \
         --server letsencrypt --certificate-profile shortlived --days 3 "$challenge_option" "$listen_option" \
-        --keylength ec-256 -d "$subscription_ip" || issue_status=$?
+        --keylength ec-384 -d "$subscription_ip" || issue_status=$?
     case "$issue_status" in
         0|2) ;;
         *) warn "订阅 IP 证书申请失败。请检查公网 TCP $challenge_port 是否转发到本机且未被占用。"; return 1 ;;
