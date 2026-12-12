@@ -1,6 +1,54 @@
-# Jiedian 管理器 1.5.38
+# Jiedian 管理器 1.5.39
 
-## 1.5.38 更新内容
+## 1.5.39 更新内容
+
+- **修复 WireProxy 的 systemd 地址族白名单**：此前服务只允许 `AF_INET AF_INET6 AF_UNIX`，在 Linux userspace WireGuard 的 route-netlink 初始化路径上缺少 `AF_NETLINK`，导致 WireProxy 启动/健康检查失败。现在生成的 `sing-box-warp-wireproxy.service` 明确允许 `AF_NETLINK`，同时保留 `NoNewPrivileges`、`PrivateTmp`、`ProtectSystem=strict`、`ProtectHome` 等沙箱限制。
+- `sb-manager warp repair` 会重新生成包含 `AF_NETLINK` 的服务单元，再执行 systemd reload、重启、SOCKS5 监听与 Cloudflare Trace 检查。只有 Trace 返回 `warp=on` / `warp=plus` 才算健康；不创建 `wg0`，不修改 VPS 默认路由。
+- 保留 Google / Gemini / YouTube 域名清单，包括 `googlevideo.com`、`ytimg.com`、`ggpht.com`；域名分流仍为 TCP-only，UDP/QUIC、普通 DNS 和未匹配域名继续走原有 Direct 路径。
+- NaiveProxy 导出仍使用源站 IP + TLS SNI；1.5.39 会从 Naive outbound 和 TLS 对象中剔除旧配置遗留的 `insecure` 字段，不关闭证书验证。Karing 已导入的旧节点不会被服务器端更新自动修改，请删除旧的无效客户端节点并重新导入本管理器生成的 Naive JSON；外部订阅节点则需由其提供方修正。
+- 补充客户端 DNS 日志边界说明：Karing 的 `dns_proxy_out`、本地 DNS 上游及 Windows 代理连接由客户端配置控制，不由 VPS 上的 Jiedian Manager 管理；`NXDOMAIN` 表示 DNS 返回不存在记录，不能单独视为 WARP 路由故障。
+
+## 已有 VPS 安全原地升级（推荐）
+
+如果 VPS 已经运行 Jiedian Manager（例如 1.5.38），**不要把 `install_jiedian_1.5.39.sh` 当作普通升级脚本执行**。该安装预设采用 `protocol_policy=replace`，会按预设重建协议集合。已有 VPS 请先将 ZIP 完整解压到 VPS，再使用下面的本地更新器：
+
+```sh
+cd /root/Jiedian_Manager_v1.5.39
+sh scripts/update-manager-preserve.sh --check
+sh scripts/update-manager-preserve.sh --repair-warp
+```
+
+本地更新器从 ZIP 读取管理器和订阅程序，不依赖先把文件发布到 GitHub；会校验 `release.json`、管理器 SHA-256、订阅程序 SHA-256 和脚本语法，备份旧管理器后原子替换。检测到现有 HTTPS 订阅服务时，会使用 ZIP 内的 `sb-subscription.py` 更新服务程序并执行 HTTPS 健康检查；原订阅 IP、端口、token、证书和服务配置由订阅程序的事务式安装流程保留。
+
+更新器不会执行 `install-web-config`，不会重建 `/etc/sing-box/manager.json` 或 `config.json`，也不会重新分配协议端口、UUID、密码、PSK 或证书。`--repair-warp` 只在检测到现有 WireProxy 与 WGCF 二进制、WGCF account/profile 和 systemd 服务均完整时调用 `sb-manager warp repair`；缺少任一组件时会跳过，避免触发首次注册或新安装。若 WARP 健康检查失败，管理器会按 fail-safe 逻辑尝试关闭失效的 WARP 域名分流并恢复 Direct，已保存的域名后缀会保留。
+
+可选参数：`--skip-subscription` 跳过已有 HTTPS 订阅服务更新；不加 `--repair-warp` 时只更新管理器和订阅程序，不主动重启 WireProxy。更新完成后可执行 `sb-manager warp diagnose gemini.google.com` 复核。完整步骤见 [`docs/UPGRADE_EXISTING_VPS_CN.md`](docs/UPGRADE_EXISTING_VPS_CN.md)。
+
+## Karing / sing-box 旧 NaiveProxy 配置清理
+
+最新客户端日志中的 `insecure is not supported on naive outbound` 表示 Karing 当前导入的 Naive 节点仍带有旧版 `insecure` 字段。服务器端更新不会自动改写已经保存在 Windows/Karing 中的配置；本 ZIP 提供离线工具，只删除 `type: naive` 出站对象上的 `insecure` 和 `tls.insecure`，其他协议和字段保持不变，TLS 证书验证仍然开启。
+
+先从 Karing 导出 sing-box JSON 配置，再在电脑上运行：
+
+```sh
+python3 scripts/sanitize-naive-config.py karing-export.json
+```
+
+默认生成 `karing-export.sanitized.json`，不会覆盖原文件；在 Linux/macOS 上输出权限设为 `0600`，Windows 沿用目标目录的文件 ACL。确认内容后再将清理后的配置导入 Karing。Windows 可用 `py -3 scripts/sanitize-naive-config.py karing-export.json` 运行。若输出文件已存在，需显式添加 `--force`。如果这些 Naive 节点来自第三方订阅，订阅刷新后错误可能重新出现，仍需订阅提供方修正；清理字段后若证书域名或证书链本身不匹配，连接会按正常 TLS 验证规则失败，不应关闭证书验证。
+
+## 客户端 DNS 日志边界
+
+Karing 日志中 `dns_proxy_out` 连接 `104.168.15.75:28393` 的 `no route to internet` 属于 Windows/Karing 客户端的 DNS 上游路径，不由 VPS 上的 Jiedian Manager 控制。新上传的 08:35 日志出现的是 `NXDOMAIN`（DNS 否定响应）、部分 `direct` 连接超时，以及 Naive 配置创建失败；不能把这些记录合并成 WARP 服务故障。请在 Karing 客户端侧检查 `dns_proxy_out` 的服务器地址、端口、传输协议和 detour；需要查看实际客户端配置 JSON 才能进一步确定应改哪个 DNS 出站。
+
+## 1.5.39 一键安装预设
+
+- 新增 `install_jiedian_1.5.39.sh` 和 `install-config/jiedian-1.5.39-replace.json`，沿用 1.5.38 的 schema 12 / 协议替换预设。
+- 预设继续启用双栈、Trojan、直连 WS TLS、Argo WS TLS、Shadowsocks 2022、NaiveProxy、TUIC v5；WARP 全局出站仍须显式选择。
+- 使用：`sh install_jiedian_1.5.39.sh --check` 先做完整性检查；确认后执行 `sh install_jiedian_1.5.39.sh`。
+- 详细步骤：[`docs/INSTALL_PRESET_1.5.39_CN.md`](docs/INSTALL_PRESET_1.5.39_CN.md)。
+- 本地回归结果：[`docs/TEST_REPORT_1.5.39.md`](docs/TEST_REPORT_1.5.39.md)。
+
+## 1.5.38 历史更新内容
 
 - 修复 WireProxy/WGCF 外层 UDP Endpoint 地址族选择：检测 IPv4/IPv6 UDP Socket 和路由；双栈均可用时优先 IPv4，IPv4 不可用时回退 IPv6。仅在 WireProxy 专用派生 profile 中固定 Endpoint IP，原始 WGCF profile 保持不变。
 - 新增 `sb-manager warp repair`（别名 `fix`）：重建派生 WireGuard profile、WireProxy 配置和 systemd 服务，执行配置预检、服务重启及 SOCKS5 Cloudflare trace 健康检查；若后端配置、启动或健康检查失败且旧分流已启用，会自动恢复 Direct 并保留域名列表。
@@ -8,7 +56,7 @@
 - README 新增 Google、Gemini、YouTube 指定域名走 WARP、其余流量走 Direct 的一键复制命令。
 - 保留 1.5.37 Naive IP-only：Naive `server` 仍只输出 VPS 源站 IP，证书域名只放在 `tls.server_name`。
 
-## 1.5.38 一键安装预设
+## 1.5.38 历史安装预设
 
 - 新增 `install_jiedian_1.5.38.sh` 和 `install-config/jiedian-1.5.38-replace.json`。
 - 预设继续采用 schema 12、协议替换策略；WARP 全局出站仍为显式可选项。
@@ -54,7 +102,7 @@ sb-manager warp outbound disable
 
 协议编号：1 AnyTLS、2 VLESS WS TLS 直连、3 VLESS + Reality、4 NaiveProxy、5 AnyTLS + Reality、6 VLESS WS Argo、7 Shadowsocks 2022、8 Snell v6、9 Trojan、10 TUIC v5。
 
-网页配置器的安装命令从项目 GitHub `main` 下载管理器，并校验 1.5.38 SHA-256。请先把本 ZIP 中的更新文件推送到 `mxw1589/jiedian` 仓库，再使用网页配置器；在仓库尚未更新前，请直接通过 VPS 上的管理脚本执行 CLI 命令，网页端会因版本 / 哈希不匹配而安全拒绝旧脚本。
+网页配置器的安装命令从项目 GitHub `main` 下载管理器，并校验 1.5.39 SHA-256。请先把本 ZIP 中的更新文件推送到 `mxw1589/jiedian` 仓库，再使用网页配置器；在仓库尚未更新前，请直接通过 VPS 上的管理脚本执行 CLI 命令，网页端会因版本 / 哈希不匹配而安全拒绝旧脚本。
 
 
 TUIC 使用 UDP/QUIC，必须放行系统防火墙和服务商云安全组中的 UDP 端口。普通 Cloudflare 橙云 HTTP 代理不转发任意 TUIC UDP/QUIC 流量；TUIC 应使用可直达 VPS 的公网地址 / 域名。
@@ -552,7 +600,7 @@ cd /opt/jiedian/jiedian-main
 sh tests/run-tests.sh
 ```
 
-`release.json`、网页安装器和 `scripts/update-domain-split-hotfix.sh` 均校验当前同一版本的管理脚本 SHA-256。
+`release.json`、网页安装器、远程热修复脚本和 ZIP 本地原地更新器均校验当前同一版本的管理脚本 SHA-256。
 
 ## 发布到 GitHub Pages
 
@@ -665,7 +713,7 @@ sb-manager domain clear
 
 在 VPS 的 root 终端运行 `sb-manager update`。新版会校验 GitHub 发布清单和脚本，并备份当前管理器。需要按保存的节点状态重建服务配置时，接着运行 `sb-manager install`。遇到旧版 WARP 导致 GitHub 无法连接时，先执行 `sb-manager warp recover` 恢复直连，更新后可用 `sb-manager warp enable` 重新启用已保存的规则。
 
-`scripts/update-domain-split-hotfix.sh` 固定校验 v1.5.38 管理器，适用于先恢复 Direct、再原子更新管理器并按原状态重新启用分流的场景。
+`scripts/update-domain-split-hotfix.sh` 固定校验 v1.5.39 管理器，适用于管理器已发布到 GitHub main 后的远程热修复；已有 VPS 更推荐使用 `scripts/update-manager-preserve.sh`，从 ZIP 本地安全更新且不重建协议配置。
 
 注意：
 - WireProxy 自动安装仅支持 Debian/Ubuntu systemd；Alpine 可继续使用已验证可用的本地 SOCKS5 代理后端，但本版不自动部署 WireProxy OpenRC 服务。
@@ -680,6 +728,14 @@ sb-manager domain clear
 - Cloudflare WARP modes / Local proxy：<https://developers.cloudflare.com/warp-client/warp-modes/>
 - Cloudflare One Local proxy 的 MASQUE 要求与限制：<https://developers.cloudflare.com/cloudflare-one/team-and-resources/devices/cloudflare-one-client/configure/modes/>
 - sing-box Route Rule / Rule Action：<https://sing-box.sagernet.org/configuration/route/rule/> 和 <https://sing-box.sagernet.org/configuration/route/rule_action/>
+
+### 客户端日志边界：DNS、NaiveProxy 与连接取消
+
+- 日志若出现 `dns_proxy_out`、`dial udp <地址>:<端口>: no route to internet`，这是 Karing / Windows 客户端的 DNS 出站路径问题。VPS 上的 `sb-manager warp repair` 只能修复 VPS 的 WireProxy 服务，不能替客户端更改 DNS 上游、DNS 出站代理或 Windows 本地路由。
+- `NXDOMAIN` 是 DNS 对某次查询返回的“名称不存在”结果；它与 `no route to internet`、DNS 超时不是同一种错误。应结合具体查询域名和所用 DNS 上游判断，不要仅凭 NXDOMAIN 修改 WARP。
+- `insecure is not supported on naive outbound` 表示客户端加载的 NaiveProxy 出站包含当前 sing-box 不支持的 `insecure` 字段。1.5.39 的订阅导出会剔除 Naive outbound / TLS 对象中的该字段，并保留 `tls.server_name` 做正常证书主机名验证；服务器端更新不会自动改写 Karing 已导入的旧节点，需删除旧导入项，再从当前 `/etc/sing-box/naive-client.json` 或 `naive.json` 重新导入。外部订阅节点应由其提供方修正。
+- `context canceled`、`operation was canceled`、本机回环连接 `connection aborted` 常出现在客户端重载、关闭或 URLTest 取消期间；需要在 Karing 稳定运行后重新测试，不能单独作为远端 VPS 节点失效的证据。
+- Jiedian 的 WARP 域名分流发生在 VPS sing-box 入站流量上；它不会接管 Karing 的 DNS 查询，也不会改变客户端本地 `dns_proxy_out`。当前域名规则只匹配 TCP，UDP/QUIC 和普通 DNS 按现有路径处理。
 
 ## TCP BBR 智能网络调优（v1.5.3）
 

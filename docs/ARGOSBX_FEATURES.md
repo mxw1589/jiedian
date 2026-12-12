@@ -1,7 +1,7 @@
 # ArgosBX feature reference and Jiedian implementation scope
 
-Date: 2026-12-07
-Jiedian release: 1.5.38
+Date: 2026-12-12
+Jiedian release: 1.5.39
 
 ## Upstream reference
 
@@ -13,7 +13,7 @@ This release uses the upstream project as a feature and configuration reference.
 
 ## Feature mapping
 
-| Requested feature | Jiedian 1.5.38 implementation |
+| Requested feature | Jiedian 1.5.39 implementation |
 |---|---|
 | NaiveProxy | Existing NaiveProxy inbound retained. Naive is exported only as IP+SNI sing-box JSON; domain-host `naive+https://` links and the old `naive.txt` subscription are disabled so a domain can never become the Naive server field. |
 | TUIC | New TUIC v5 inbound over QUIC/UDP, shared TLS certificate, generated UUID/password, BBR/CUBIC/New Reno selection, 0-RTT disabled. Exported as `tuic://`, `tuic.txt`, `tuic.json`, full sing-box JSON, and Mihomo YAML. |

@@ -186,6 +186,7 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
                 assert not any(node["type"] == "urltest" for node in config["outbounds"])
                 assert "gstatic.com/generate_204" not in json.dumps(config)
                 assert {node["server"] for node in config["outbounds"] if node["type"] == "naive"} == {STATE["origin_addr"], STATE["origin_ipv6"]}
+                assert all("insecure" not in node and "insecure" not in node.get("tls", {}) for node in config["outbounds"] if node["type"] == "naive")
                 assert config["inbounds"] == [{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080, "set_system_proxy": True}]
                 assert next(n for n in config["outbounds"] if n["type"] == "naive")["tls"]["server_name"] == "tls.example.com"
                 snell = [n for n in config["outbounds"] if n["type"] == "snell"]
@@ -200,12 +201,14 @@ with TemporaryDirectory(prefix="jiedian-subscription-") as work:
             # addresses, never a domain or an unrelated CDN/edge IP.
             malicious_domain = dict(naive_nodes[0], server="proxy.example.com")
             malicious_edge = dict(naive_nodes[0], server="104.21.64.103")
+            legacy_naive = dict(naive_nodes[0], insecure=False, tls={**naive_nodes[0]["tls"], "insecure": False})
             mixed_export = json.loads(SUB["naive_json"](
-                naive_nodes + [malicious_domain, malicious_edge], STATE
+                naive_nodes + [malicious_domain, malicious_edge, legacy_naive], STATE
             ))
             mixed_export_nodes = [n for n in mixed_export["outbounds"] if n["type"] == "naive"]
             assert {n["server"] for n in mixed_export_nodes} == {STATE["origin_addr"], STATE["origin_ipv6"]}
             assert all(n["tls"]["server_name"] == STATE["tls_domain"] for n in mixed_export_nodes)
+            assert all("insecure" not in n and "insecure" not in n["tls"] for n in mixed_export_nodes)
             assert SUB["naive_json"]([malicious_domain], STATE) is None
             assert SUB["naive_json"]([malicious_edge], STATE) is None
             assert SUB["naive_json"](naive_nodes, dict(STATE, origin_addr="proxy.example.com", origin_ipv6="")) is None

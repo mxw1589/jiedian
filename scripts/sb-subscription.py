@@ -179,10 +179,30 @@ def installed_nodes(state):
     return nodes
 
 
+def sanitize_naive_outbound(node):
+    """Remove legacy insecure flags unsupported by sing-box Naive outbounds.
+
+    Naive always keeps normal certificate-chain and hostname verification.
+    Older imported profiles may carry an `insecure` key at the outbound or
+    TLS level; never re-export that unsupported compatibility field.
+    """
+    if not isinstance(node, dict) or node.get("type") != "naive":
+        return node
+    cleaned = dict(node)
+    cleaned.pop("insecure", None)
+    tls = cleaned.get("tls")
+    if isinstance(tls, dict):
+        tls = dict(tls)
+        tls.pop("insecure", None)
+        cleaned["tls"] = tls
+    return cleaned
+
+
 def sing_box_config(nodes):
     if not nodes:
         return None
-    tags = [node["tag"] for node in nodes]
+    export_nodes = [sanitize_naive_outbound(node) for node in nodes]
+    tags = [node["tag"] for node in export_nodes]
     # Do not make an external URL-test group the default route. A probe target
     # can be blocked or unreachable even while the proxy node itself works.
     # Explicitly select a real node so a fresh import has a usable default.
@@ -194,7 +214,7 @@ def sing_box_config(nodes):
             {"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080,
              "set_system_proxy": True},
         ],
-        "outbounds": [selector, *nodes, {"type": "direct", "tag": "direct"}],
+        "outbounds": [selector, *export_nodes, {"type": "direct", "tag": "direct"}],
         "route": {"rules": [{"action": "sniff"}, {"protocol": "dns", "action": "hijack-dns"}],
                   "default_domain_resolver": "local", "auto_detect_interface": True, "final": "proxy"},
     }

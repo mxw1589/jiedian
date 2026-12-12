@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.38
+# PROJECT_VERSION=1.5.39
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + TUIC v5 + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11/12 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -17,10 +17,12 @@
 # WARP_BACKEND_SELECTION=1; prefer healthy active backend and avoid SOCKS port conflicts
 # WARP_WIREPROXY_ENDPOINT_FAMILY_AUTO=1; pin WGCF UDP endpoint to a locally usable address family
 # WARP_WIREPROXY_REPAIR=1; rebuild the WireProxy runtime profile and safely recover its service
+# WARP_WIREPROXY_AF_NETLINK=1; allow Linux route-netlink sockets required by userspace WireGuard
 # NAIVE_CLIENT_IP_TARGET=1; Naive sing-box client JSON connects to numeric IP and retains TLS SNI
 # NAIVE_ORIGIN_IP_ONLY=1; never resolve TLS / CDN domains as Naive server endpoints
 # NAIVE_SERVER_CONFIGURED_ORIGIN_ONLY=1; all Naive JSON server fields must match configured VPS origin IPs
 # NAIVE_IP_JSON_ONLY=1; no Naive URI exporter may turn the TLS domain into a server endpoint; all Naive server fields use configured VPS origin IPs
+# NAIVE_LEGACY_INSECURE_SANITIZE=1; strip unsupported legacy insecure keys from Naive JSON exports
 # WEB_ARGO_QUICK_TUNNEL=1; fixed token or temporary Quick Tunnel
 # WEB_IP_SUBSCRIPTIONS=1; install and display private IP subscriptions
 # SUBSCRIPTION_DEFAULT_NODE=1; sing-box starts with a real node, not an external urltest probe
@@ -61,7 +63,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='2ba70f1d551fb1f815e6204ece6b6614b28db229facc028ef945eadae23b8c2d'
+SUBSCRIPTION_SHA256='077deb9a740f981aafbb16b099ef18fa6ea352f5e1413facb1bbdc38fa557524'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_OUTBOUND_STATE_FILE="$APP_DIR/warp-outbound.json"
 WARP_PROXY_PORT=40000
@@ -8021,7 +8023,7 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadOnlyPaths=$WARP_WIREPROXY_CONFIG $WARP_WIREPROXY_DIR/wgcf-profile-wireproxy.conf
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 
 [Install]
 WantedBy=multi-user.target
@@ -8565,6 +8567,12 @@ warp_diagnose() {
             printf '\n--- 当前活动后端：Linux WireProxy / WGCF ---\n'
             "$WARP_WIREPROXY_BIN" --version 2>&1 || true
             systemctl status "$WARP_WIREPROXY_SERVICE" --no-pager 2>&1 | tail -n 12 || true
+            diagnose_families=$(systemctl show "$WARP_WIREPROXY_SERVICE" -p RestrictAddressFamilies --no-pager 2>/dev/null | sed -n 's/^RestrictAddressFamilies=//p')
+            printf 'systemd RestrictAddressFamilies：%s\n' "${diagnose_families:-（systemd 未返回该属性）}"
+            case " $diagnose_families " in
+                *' AF_NETLINK '*) msg 'systemd 地址族白名单包含 AF_NETLINK：通过。' ;;
+                *) warn 'systemd 地址族白名单缺少 AF_NETLINK；WireProxy 下次启动可能再次失败。请执行 sb-manager warp repair。'; diagnose_failed=1 ;;
+            esac
             msg "WireProxy systemd 服务 active；SOCKS5 实际出站测试通过：127.0.0.1:$WARP_PROXY_PORT。"
             ;;
         *)
@@ -8573,6 +8581,12 @@ warp_diagnose() {
             if warp_wireproxy_configured; then
                 printf 'WireProxy 服务状态：'
                 systemctl is-active "$WARP_WIREPROXY_SERVICE" 2>&1 || true
+                diagnose_families=$(systemctl show "$WARP_WIREPROXY_SERVICE" -p RestrictAddressFamilies --no-pager 2>/dev/null | sed -n 's/^RestrictAddressFamilies=//p')
+                printf 'systemd RestrictAddressFamilies：%s\n' "${diagnose_families:-（systemd 未返回该属性）}"
+                case " $diagnose_families " in
+                    *' AF_NETLINK '*) : ;;
+                    *) warn '当前服务单元缺少 AF_NETLINK；warp repair 会重新生成正确的地址族白名单。' ;;
+                esac
                 diagnose_peer_endpoint=$(awk '/^\[Peer\][[:space:]]*$/ {p=1;next} /^\[/ {if(p)exit} p && tolower($0) ~ /^[[:space:]]*endpoint[[:space:]]*=/ {sub(/^[^=]*=[[:space:]]*/, ""); print; exit}' "$WARP_WIREPROXY_DIR/wgcf-profile.conf" 2>/dev/null || true)
                 if [ -n "$diagnose_peer_endpoint" ]; then
                     diagnose_selected_endpoint=$(warp_wireproxy_select_endpoint "$diagnose_peer_endpoint" 2>/dev/null || true)

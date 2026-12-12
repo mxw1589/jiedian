@@ -9,7 +9,14 @@ assert 'warp_wireproxy_select_endpoint()' in s
 assert 'warp_wireproxy_prepare_profile()' in s
 assert 'warp_wireproxy_prepare_config()' in s
 assert 'warp_wireproxy_write_service()' in s
+service_writer = s[s.index('warp_wireproxy_write_service() {'):s.index('\nwarp_wireproxy_configured() {')]
+assert 'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK' in service_writer
 assert 'StartLimitBurst=3' in s and 'RestartSec=10' in s
+# Linux userspace WireGuard needs AF_NETLINK for route-netlink sockets.
+assert 'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK' in s
+assert '# WARP_WIREPROXY_AF_NETLINK=1' in s
+assert 'systemctl show "$WARP_WIREPROXY_SERVICE" -p RestrictAddressFamilies' in s
+assert 'systemd 地址族白名单包含 AF_NETLINK' in s
 assert 'chmod 0600 "$warp_profile_source"' in s
 assert 'port_listening "$WARP_PROXY_PORT"' in s
 assert 'warp_wireproxy_repair()' in s
