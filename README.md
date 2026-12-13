@@ -1,49 +1,54 @@
-# Jiedian 管理器 1.5.41
+# Jiedian 管理器 1.5.42
 
-## 1.5.41 更新内容
+## 1.5.42 更新内容
 
-- **已有 VPS 默认安全覆盖升级**：检测到现有 `/etc/sing-box/manager.json`、`/etc/sing-box/config.json` 或 `/usr/local/sbin/sb-manager` 时，安装器默认只更新管理器与已安装的订阅辅助程序，不运行 `install-web-config`，不会重建协议集合、端口、UUID、密码、PSK、Reality 密钥、证书、Cloudflare Token 或 Argo Token。
-- **显式替换才执行协议重建**：只有明确运行 `sh install_jiedian_1.5.41.sh --replace` 才按协议替换预设重新配置；未勾选旧协议会被移除。请勿把 `--replace` 用作普通版本升级。
-- **部分安装保护**：检测到旧管理器或 sing-box 配置，但 `manager.json` 缺失时停止，不把不完整状态误判为首次安装。
+- **安全原地覆盖升级**：已有 VPS 默认只替换管理器脚本与已安装的订阅辅助程序，不执行 `install-web-config`，不重建协议集合、端口、UUID、密码、PSK、Reality 密钥、证书、Cloudflare Token 或 Argo Token。
+- **清理残留任务锁记录**：ZIP 原地更新器与 `sb-manager` 共用 `/run/lock/sb-manager.lock`。确认锁 PID 已退出或 PID 已被复用后，才会原子回收失效锁记录；检测到真实运行中的管理任务时立即停止，不删除锁、不终止进程。
+- **保留诊断与端口历史**：不会清除 `/var/log/sb-manager-installer/` 中的安装日志、退出码、进度和结果文件，也不会清除 `/var/backups/sb-manager/last-ports.json` 或 Shell 历史。
+- **并发更新保护**：更新器持有管理器独占锁完成管理器 / 订阅 helper 替换；订阅更新失败时按事务逻辑恢复旧管理器，保留备份。
 - 默认原地升级不主动重启 WARP；需要修复现有 WireProxy 时显式使用 `--repair-warp`。该路径只在 WGCF account/profile、WireProxy 二进制和 systemd unit 均存在时调用修复，不触发首次注册。
-- 保留 1.5.40 的 ACME ECDSA P-384（`ec-384`）、WireProxy systemd `AF_NETLINK`、NaiveProxy 旧 `insecure` 清理、Google / Gemini / YouTube 域名分流等功能。
-- 首次安装仍可直接运行 `sh install_jiedian_1.5.41.sh`；没有旧状态时按默认预设安装所选协议。网页配置器继续默认使用“保留以前的协议”策略。
+- 保留 1.5.41 的安全安装默认策略，以及 ACME ECDSA P-384、WireProxy systemd `AF_NETLINK`、NaiveProxy 旧 `insecure` 清理、Google / Gemini / YouTube 域名分流等功能。
 
-## 已有 VPS：默认不会清除以前的配置
+## 已有 VPS：默认安全覆盖更新
 
 先解压完整 ZIP，再执行：
 
 ```sh
-cd /root/Jiedian_Manager_v1.5.41
-sh install_jiedian_1.5.41.sh --check
-sh install_jiedian_1.5.41.sh
+cd /root/Jiedian_Manager_v1.5.42
+sh install_jiedian_1.5.42.sh --check
+sh install_jiedian_1.5.42.sh
 ```
 
-如果需要同时修复现有 WARP：
+默认只更新管理器与已安装的订阅辅助程序，不重建 sing-box 协议配置，不改变节点端口、凭据、证书或订阅 Token。
+
+更新时如果发现 `/run/lock/sb-manager.lock`：
+- 锁对应进程已退出或 PID 已被复用：确认记录未变化后，自动清理残留锁并继续更新。
+- 管理器任务仍在运行：不会删除锁或强制结束进程；请先运行 `sb-manager lock-status`，等待任务结束后再重试。
+- 锁记录状态不明确：安全停止，不会猜测性删除。
+
+如需同时修复现有 WARP：
 
 ```sh
-sh install_jiedian_1.5.41.sh --repair-warp
+sh install_jiedian_1.5.42.sh --repair-warp
 ```
 
-原地升级器会备份旧管理器并原子替换，更新现有订阅 helper（如已安装），但不会写入 `/etc/sing-box/manager.json` 或 `/etc/sing-box/config.json`。它不会重分配协议端口、UUID、密码、PSK、证书或订阅 token。默认不重启 WARP，避免升级时中断现有流量。
-
-若明确需要重建协议集合，才执行：
+只有明确需要重建协议集合时，才执行破坏性的替换：
 
 ```sh
-sh install_jiedian_1.5.41.sh --replace
+sh install_jiedian_1.5.42.sh --replace
 ```
 
-该选项有破坏性，会移除未勾选的旧协议，并可能更新已选协议的共享 TLS / Argo 设置。执行前应备份 `/etc/sing-box`。详细说明见 [`docs/INSTALL_PRESET_1.5.41_CN.md`](docs/INSTALL_PRESET_1.5.41_CN.md) 和 [`docs/UPGRADE_EXISTING_VPS_CN.md`](docs/UPGRADE_EXISTING_VPS_CN.md)。
+`--replace` 会移除未勾选的旧协议，并可能更新已勾选协议的共享 TLS / Argo 设置；它不是普通版本升级命令。
 
-## 1.5.41 安装完整性检查
+## 1.5.42 安装完整性检查
 
 ```sh
-sh install_jiedian_1.5.41.sh --check
+sh install_jiedian_1.5.42.sh --check
 ```
 
-检查覆盖管理器版本与 SHA-256、WARP / ACME / Naive 功能标记、preserve / replace 两套预设、原地升级器和 Shell 语法；只读检查不会修改 VPS。
+只读检查管理器版本与 SHA-256、功能标记、preserve / replace 两套 schema 12 预设、原地更新器锁保护、订阅 helper 哈希和 Shell 语法；不会修改 VPS。
 
-本地测试报告：[`docs/TEST_REPORT_1.5.41.md`](docs/TEST_REPORT_1.5.41.md)。
+本地测试报告：[`docs/TEST_REPORT_1.5.42.md`](docs/TEST_REPORT_1.5.42.md)。
 
 ## 1.5.38 历史更新内容
 
@@ -710,7 +715,7 @@ sb-manager domain clear
 
 在 VPS 的 root 终端运行 `sb-manager update`。新版会校验 GitHub 发布清单和脚本，并备份当前管理器。需要按保存的节点状态重建服务配置时，接着运行 `sb-manager install`。遇到旧版 WARP 导致 GitHub 无法连接时，先执行 `sb-manager warp recover` 恢复直连，更新后可用 `sb-manager warp enable` 重新启用已保存的规则。
 
-`scripts/update-domain-split-hotfix.sh` 固定校验 v1.5.41 管理器，适用于管理器已发布到 GitHub main 后的远程热修复；已有 VPS 更推荐使用 `scripts/update-manager-preserve.sh`，从 ZIP 本地安全更新且不重建协议配置。
+`scripts/update-domain-split-hotfix.sh` 固定校验 v1.5.42 管理器，适用于管理器已发布到 GitHub main 后的远程热修复；已有 VPS 更推荐使用 `scripts/update-manager-preserve.sh`，从 ZIP 本地安全更新且不重建协议配置。
 
 注意：
 - WireProxy 自动安装仅支持 Debian/Ubuntu systemd；Alpine 可继续使用已验证可用的本地 SOCKS5 代理后端，但本版不自动部署 WireProxy OpenRC 服务。
@@ -803,7 +808,7 @@ sb-manager core update
 
 内核升级从 SagerNet 官方稳定发布下载，沿用当前节点端口、凭据、证书和分流配置。
 
-## 管理器锁诊断（1.5.3 lock / WARP update）
+## 管理器锁诊断
 
 新版 `sb-manager` 菜单会等待正在运行的任务。也可以随时用以下命令查看锁状态：
 
@@ -811,4 +816,4 @@ sb-manager core update
 sb-manager lock-status
 ```
 
-它会显示锁 PID、进程启动时间标识和命令行。若显示管理器仍在运行，请等待原安装任务退出；不要直接删除 `/run/lock/sb-manager.lock` 或 kill 未确认的 PID。若进程已退出或 PID 被复用，下一次正常启动会安全回收旧锁。
+它会显示锁 PID、进程启动时间标识和命令行。若显示管理器仍在运行，请等待原安装任务退出；不要直接删除 `/run/lock/sb-manager.lock` 或 kill 未确认的 PID。若进程已退出或 PID 被复用，下一次正常启动或 1.5.42 ZIP 原地更新器会安全回收旧锁。更新器会保留安装日志、任务状态文件和端口历史。

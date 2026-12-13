@@ -77,6 +77,7 @@ python3 "$ROOT/tests/test_warp_routing.py"
 python3 "$ROOT/tests/test_domain_suffix_batch.py"
 python3 "$ROOT/tests/test_domain_split_updater.py"
 python3 "$ROOT/tests/test_local_update_preserve.py"
+python3 "$ROOT/tests/test_update_lock.py"
 python3 "$ROOT/tests/test_tcp_tune.py"
 
 python3 "$ROOT/tests/test_manager_update.py"

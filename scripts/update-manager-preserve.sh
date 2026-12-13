@@ -27,6 +27,128 @@ done
 
 fail() { echo "[更新失败] $1" >&2; exit 1; }
 
+
+# Serialize the ZIP-local updater with the installed manager. A stale lock is
+# reclaimed only after its owner PID/starttime has been checked twice. Live
+# tasks are never killed or have their lock record removed.
+LOCK_DIR=/run/lock/sb-manager.lock
+LOCK_OWNED=0
+
+manager_update_process_start_time() {
+    manager_pid=$1
+    [ -r "/proc/$manager_pid/stat" ] || return 1
+    manager_stat=$(cat "/proc/$manager_pid/stat" 2>/dev/null) || return 1
+    manager_stat=${manager_stat##*) }
+    set -f
+    set -- $manager_stat
+    set +f
+    [ "$#" -ge 20 ] || return 1
+    printf '%s\n' "${20}"
+}
+
+manager_update_lock_owner_alive() {
+    owner_pid=$1
+    [ "$owner_pid" -gt 1 ] 2>/dev/null || return 1
+    kill -0 "$owner_pid" 2>/dev/null || return 1
+
+    if [ -r "$LOCK_DIR/starttime" ]; then
+        saved_start=$(cat "$LOCK_DIR/starttime" 2>/dev/null || true)
+        current_start=$(manager_update_process_start_time "$owner_pid" 2>/dev/null || true)
+        # A missing/empty procfs value is ambiguous; fail closed.
+        [ -n "$current_start" ] || return 0
+        case "$saved_start" in ''|*[!0-9]*) return 0 ;; esac
+        [ "$saved_start" = "$current_start" ]
+        return $?
+    fi
+
+    # Compatibility with PID-only locks created by earlier releases.
+    if [ -r "/proc/$owner_pid/cmdline" ]; then
+        owner_cmdline=$(tr '\000' ' ' < "/proc/$owner_pid/cmdline" 2>/dev/null || true)
+        case "$owner_cmdline" in
+            *sb-manager*|*sb-manager-debian-alpine.sh*|*update-manager-preserve.sh*) return 0 ;;
+            *) return 1 ;;
+        esac
+    fi
+
+    # If procfs cannot establish the command, do not delete a live PID's lock.
+    return 0
+}
+
+release_manager_update_lock() {
+    [ "$LOCK_OWNED" -eq 1 ] || return 0
+    lock_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+    [ "$lock_pid" = "$$" ] || return 0
+    saved_start=$(cat "$LOCK_DIR/starttime" 2>/dev/null || true)
+    if [ -n "$saved_start" ]; then
+        current_start=$(manager_update_process_start_time "$$" 2>/dev/null || true)
+        [ -n "$current_start" ] && [ "$saved_start" = "$current_start" ] || return 0
+    fi
+    rm -f "$LOCK_DIR/pid" "$LOCK_DIR/starttime"
+    rmdir "$LOCK_DIR" 2>/dev/null || true
+    LOCK_OWNED=0
+}
+
+acquire_manager_update_lock() {
+    lock_parent=${LOCK_DIR%/*}
+    [ -n "$lock_parent" ] || lock_parent=/run/lock
+    install -d -m 0755 "$lock_parent" || fail "无法创建管理器锁目录：$lock_parent"
+    lock_attempt=0
+    while [ "$lock_attempt" -lt 5 ]; do
+        if mkdir "$LOCK_DIR" 2>/dev/null; then
+            if ! printf '%s\n' "$$" > "$LOCK_DIR/pid"; then
+                rmdir "$LOCK_DIR" 2>/dev/null || true
+                fail '无法写入更新锁 PID。'
+            fi
+            own_start=$(manager_update_process_start_time "$$" 2>/dev/null || true)
+            if [ -n "$own_start" ] && ! printf '%s\n' "$own_start" > "$LOCK_DIR/starttime"; then
+                rm -f "$LOCK_DIR/pid"
+                rmdir "$LOCK_DIR" 2>/dev/null || true
+                fail '无法写入更新锁进程标识。'
+            fi
+            LOCK_OWNED=1
+            echo "[更新锁] 已取得管理器独占锁。"
+            return 0
+        fi
+
+        lock_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+        lock_start=$(cat "$LOCK_DIR/starttime" 2>/dev/null || true)
+        case "$lock_pid" in
+            ''|*[!0-9]*)
+                # The lock owner may still be creating its PID file.
+                sleep 1
+                lock_attempt=$((lock_attempt + 1))
+                ;;
+            *)
+                if [ "$lock_pid" -le 1 ] 2>/dev/null; then
+                    sleep 1
+                    lock_attempt=$((lock_attempt + 1))
+                    continue
+                fi
+                if manager_update_lock_owner_alive "$lock_pid"; then
+                    fail "检测到管理器任务仍在运行（PID $lock_pid）；未删除锁记录，也未覆盖脚本。请运行 sb-manager lock-status，等待任务结束后重试。"
+                fi
+
+                # Re-read the lock record immediately before atomically moving
+                # it out of the way; never remove a lock that changed owners.
+                lock_pid_now=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+                lock_start_now=$(cat "$LOCK_DIR/starttime" 2>/dev/null || true)
+                if [ "$lock_pid_now" = "$lock_pid" ] &&
+                   [ "$lock_start_now" = "$lock_start" ]; then
+                    stale_lock="${LOCK_DIR}.stale.$$.$lock_attempt"
+                    if [ ! -e "$stale_lock" ] && mv "$LOCK_DIR" "$stale_lock" 2>/dev/null; then
+                        rm -rf "$stale_lock"
+                        echo "[锁清理] 已确认旧管理任务 PID $lock_pid 已退出或 PID 已被复用，清理残留任务锁记录。"
+                        continue
+                    fi
+                fi
+                sleep 1
+                lock_attempt=$((lock_attempt + 1))
+                ;;
+        esac
+    done
+    fail '无法安全取得管理器更新锁；没有删除不确定的锁记录。请运行 sb-manager lock-status 检查后重试。'
+}
+
 [ -s "$MANAGER_SOURCE" ] || fail 'ZIP 中缺少 sb-manager-debian-alpine.sh。'
 [ -s "$SUBSCRIPTION_SOURCE" ] || fail 'ZIP 中缺少 scripts/sb-subscription.py。'
 [ -s "$RELEASE_FILE" ] || fail 'ZIP 中缺少 release.json。'
@@ -77,6 +199,8 @@ PY
 grep -Fq 'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK' "$MANAGER_SOURCE" || fail '管理器缺少 AF_NETLINK 服务配置。'
 grep -Fq 'ACME_EC384_KEY_POLICY=1' "$MANAGER_SOURCE" || fail '管理器缺少 ACME ECDSA P-384 兼容策略。'
 grep -Fq 'def sanitize_naive_outbound(node):' "$SUBSCRIPTION_SOURCE" || fail '订阅程序缺少 Naive insecure 兼容清理。'
+grep -Fq 'acquire_manager_update_lock() {' "$0" || fail '原地更新器缺少管理器锁保护。'
+grep -Fq 'manager_update_lock_owner_alive() {' "$0" || fail '原地更新器缺少失效锁判定。'
 
 if [ "$CHECK_ONLY" -eq 1 ]; then
     echo "[检查通过] Jiedian Manager $RELEASE_VERSION"
@@ -88,6 +212,41 @@ fi
 
 [ "$(id -u)" -eq 0 ] || fail '请以 root 用户执行。'
 [ -s "$MANAGER_STATE" ] || fail '未找到 /etc/sing-box/manager.json；本脚本只用于已有安装的原地升级，不用于首次安装。'
+
+MANAGER_TARGET=''
+MANAGER_STAGE=''
+MANAGER_BACKUP=''
+MANAGER_REPLACED=0
+UPDATE_COMMITTED=0
+SUBSCRIPTION_BACKUP=
+
+cleanup() {
+    rc=$?
+    trap - EXIT INT TERM
+    trap '' HUP
+    [ -z "$MANAGER_STAGE" ] || rm -f "$MANAGER_STAGE"
+    if [ "$MANAGER_REPLACED" -eq 1 ] && [ "$UPDATE_COMMITTED" -eq 0 ]; then
+        rollback_stage=$(mktemp "${MANAGER_TARGET}.rollback.XXXXXX" 2>/dev/null) || rollback_stage=''
+        if [ -n "$rollback_stage" ] &&
+           cp -p "$MANAGER_BACKUP" "$rollback_stage" &&
+           mv -f "$rollback_stage" "$MANAGER_TARGET"; then
+            echo "[回滚] 已恢复旧管理器；备份保留：$MANAGER_BACKUP" >&2
+        else
+            [ -z "$rollback_stage" ] || rm -f "$rollback_stage"
+            echo "[严重警告] 管理器回滚失败；请手动恢复：$MANAGER_BACKUP" >&2
+        fi
+    fi
+    release_manager_update_lock
+    exit "$rc"
+}
+
+# Take the same lock used by sb-manager. Stale PID records are removed only
+# after proving the recorded process is gone or its PID has been reused.
+acquire_manager_update_lock
+trap cleanup EXIT
+trap '' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 MANAGER_COMMAND=$(command -v sb-manager 2>/dev/null || true)
 case "$MANAGER_COMMAND" in
@@ -112,32 +271,6 @@ PY
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 MANAGER_BACKUP="$MANAGER_TARGET.backup.$STAMP"
 MANAGER_STAGE=$(mktemp "${MANAGER_TARGET}.new.XXXXXX") || fail '无法创建管理器临时文件。'
-MANAGER_REPLACED=0
-UPDATE_COMMITTED=0
-SUBSCRIPTION_BACKUP=
-cleanup() {
-    rc=$?
-    trap - EXIT HUP INT TERM
-    rm -f "$MANAGER_STAGE"
-    if [ "$MANAGER_REPLACED" -eq 1 ] && [ "$UPDATE_COMMITTED" -eq 0 ]; then
-        rollback_stage=$(mktemp "${MANAGER_TARGET}.rollback.XXXXXX") || {
-            echo "[严重警告] 管理器回滚临时文件创建失败；备份保留：$MANAGER_BACKUP" >&2
-            exit "$rc"
-        }
-        if cp -p "$MANAGER_BACKUP" "$rollback_stage" && mv -f "$rollback_stage" "$MANAGER_TARGET"; then
-            echo "[回滚] 已恢复旧管理器；备份保留：$MANAGER_BACKUP" >&2
-        else
-            rm -f "$rollback_stage"
-            echo "[严重警告] 管理器回滚失败；请手动恢复：$MANAGER_BACKUP" >&2
-        fi
-    fi
-    exit "$rc"
-}
-trap cleanup EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
 cp -p "$MANAGER_TARGET" "$MANAGER_BACKUP" || fail '无法备份现有管理器。'
 install -m 0700 "$MANAGER_SOURCE" "$MANAGER_STAGE" || fail '无法准备新管理器。'
 sh -n "$MANAGER_STAGE" || fail '临时管理器语法检查失败。'
@@ -164,6 +297,7 @@ fi
 # health check must not roll back the fixed manager; the manager itself uses
 # fail-safe Direct routing when an enabled WARP route cannot be recovered.
 UPDATE_COMMITTED=1
+release_manager_update_lock
 
 if [ "$REPAIR_WARP" -eq 1 ]; then
     # Call repair only when this is already a complete WGCF/WireProxy install.
