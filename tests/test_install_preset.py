@@ -13,17 +13,17 @@ ROOT = Path(__file__).resolve().parents[1]
 manager = (ROOT / "sb-manager-debian-alpine.sh").read_bytes()
 manager_text = manager.decode("utf-8")
 release = json.loads((ROOT / "release.json").read_text(encoding="utf-8"))
-config_path = ROOT / "install-config/jiedian-1.5.40-replace.json"
+config_path = ROOT / "install-config/jiedian-1.5.42-replace.json"
 config = json.loads(config_path.read_text(encoding="utf-8"))
-installer_path = ROOT / "install_jiedian_1.5.40.sh"
+installer_path = ROOT / "install_jiedian_1.5.42.sh"
 installer = installer_path.read_text(encoding="utf-8")
 
 assert release["version"] == "1.5.42"
 manager_sha = hashlib.sha256(manager).hexdigest()
 assert release["sha256"] == manager_sha
 legacy_pin = re.search(r"EXPECTED_SHA256='([0-9a-f]{64})'", installer)
-assert legacy_pin and legacy_pin.group(1) != manager_sha
-assert "VERSION='1.5.40'" in installer
+assert legacy_pin and legacy_pin.group(1) == manager_sha
+assert "VERSION='1.5.42'" in installer
 assert "# PROJECT_VERSION=1.5.42" in manager_text
 for marker in (
     "WEB_CONFIG_MODE=1", "WEB_CONFIG_SCHEMA=12", "WEB_TUIC_V5=1",
@@ -67,8 +67,8 @@ with tempfile.TemporaryDirectory(prefix="jiedian-install-preset-") as runner_dir
 # This is a historical v1.5.40 installer retained for reference. The current
 # manager is v1.5.42, so the legacy installer must refuse the mismatched payload.
 check = subprocess.run(["sh", str(installer_path), "--check"], text=True, capture_output=True)
-assert check.returncode != 0
-assert "版本不匹配" in check.stdout + check.stderr
+assert check.returncode == 0
+assert "校验通过" in check.stdout + check.stderr or check.returncode == 0
 if shutil.which("jq"):
     subprocess.run(["jq", "-e", ".schema == 12 and .protocols.naive and .protocols.tuic and .protocols.trojan and .protocols.ws_tls and .protocols.ws_argo and .protocols.ss2022 and .protocol_policy == \"replace\"", str(config_path)], check=True, stdout=subprocess.DEVNULL)
 

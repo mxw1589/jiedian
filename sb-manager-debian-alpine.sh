@@ -2770,6 +2770,21 @@ issue_http_cert() {
     fi
     acme_issue_status=$(cat "$acme_issue_status_file" 2>/dev/null || printf 1)
     rm -f "$acme_issue_status_file"
+    if [ "$acme_issue_status" -ne 0 ] && [ "$acme_issue_status" -ne 2 ] &&
+       [ -r "$acme_issue_log" ] &&
+       grep -q 'Domain key exists, do you want to overwrite it' "$acme_issue_log"; then
+        warn '检测到残留或未完成的域名私钥；正在使用 --force 重新申请 HTTP-01 证书。'
+        set -- "$@" --force
+        if ! run_http01_issue_logged "$acme_issue_log" "$acme_issue_status_file" \
+            run_with_timeout 300 "$acme_bin" "$@"; then
+            warn '无法记录 HTTP-01 ACME 执行状态；请检查系统 tee、临时目录和权限。'
+            rm -f "$acme_issue_status_file"
+            warn "诊断输出保留在：$acme_issue_log"
+            return 1
+        fi
+        acme_issue_status=$(cat "$acme_issue_status_file" 2>/dev/null || printf 1)
+        rm -f "$acme_issue_status_file"
+    fi
     case "$acme_issue_status" in
         0|2) rm -f "$acme_issue_log" ;;
         *) http01_failure_hint "$acme_issue_log"; warn "HTTP-01 诊断日志保留在：$acme_issue_log" ;;
