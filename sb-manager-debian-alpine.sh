@@ -5629,11 +5629,35 @@ detect_nat64_public_ipv4() {
     return 1
 }
 
+detect_public_ipv4_egress() {
+    command -v curl >/dev/null 2>&1 || return 1
+    for ipv4_probe_url in \
+        'https://api.ipify.org' \
+        'https://ipv4.icanhazip.com/' \
+        'https://v4.ident.me/'; do
+        probe_ipv4=$(curl -4 --noproxy '*' -fsS --connect-timeout 5 --max-time 8 "$ipv4_probe_url" 2>/dev/null |
+            tr -d ' \r\n\t') || probe_ipv4=""
+        if valid_ipv4_address "$probe_ipv4"; then
+            printf '%s\n' "$probe_ipv4"
+            return 0
+        fi
+    done
+    return 1
+}
+
 resolve_install_addresses() {
     native_v4=$(native_route_source 4)
     native_v6=$(native_route_source 6)
     if [ "$NEED_ORIGIN" = 1 ] || [ "$ENABLE_WS_TLS" = 1 ]; then
-        if [ -z "$ORIGIN_ADDR" ] && [ -n "$native_v4" ]; then ORIGIN_ADDR=$(detect_origin_ip 4 "$native_v4"); fi
+        if [ -z "$ORIGIN_ADDR" ] && [ -n "$native_v4" ]; then
+            ORIGIN_ADDR=$(detect_origin_ip 4 "$native_v4")
+            if [ -z "$ORIGIN_ADDR" ] && { [ "$NODE_IP_MODE" = ipv4 ] || [ -z "$native_v6" ]; }; then
+                ORIGIN_ADDR=$(detect_public_ipv4_egress 2>/dev/null || true)
+                if [ -n "$ORIGIN_ADDR" ]; then
+                    warn "本地网卡未绑定公网 IPv4（路由源地址：$native_v4），已通过公网出站探测到 IPv4：$ORIGIN_ADDR；若为共享 NAT VPS，请确认服务商端口映射一致。"
+                fi
+            fi
+        fi
         if [ -z "$ORIGIN_IPV6" ] && [ -n "$native_v6" ]; then ORIGIN_IPV6=$(detect_origin_ip 6 "$native_v6"); fi
     else
         ORIGIN_ADDR=""
@@ -7051,7 +7075,11 @@ change_origin_addresses() {
     if [ "$new_ipv4" = '-' ]; then new_ipv4=""; fi
     if [ "$new_ipv6" = '-' ]; then new_ipv6=""; fi
     if [ "$new_ipv4" = 'auto' ]; then
-        new_ipv4=$(detect_origin_ip 4 "$(native_route_source 4)")
+        auto_route_v4=$(native_route_source 4)
+        new_ipv4=$(detect_origin_ip 4 "$auto_route_v4")
+        if [ -z "$new_ipv4" ] && [ -n "$auto_route_v4" ]; then
+            new_ipv4=$(detect_public_ipv4_egress 2>/dev/null || true)
+        fi
         valid_ipv4_address "$new_ipv4" || new_ipv4=""
     fi
     if [ "$new_ipv6" = 'auto' ]; then

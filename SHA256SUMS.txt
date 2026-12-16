@@ -39,7 +39,7 @@ b7a7577dd50e5400afba6b00c55356c6a208188c751020e49adad0701ae80c96  ./docs/TEST_RE
 c47c9de3eb20e6e916097c2b99bc40ecd30355d6b61a66e5a42e3fcb5dfd998d  ./docs/TWO_HOP_DEPLOY_CN.md
 ac048b977cebf43b8dff8aa41a0db55e336996ad57ce791da8b779c883b95c72  ./docs/UPGRADE_EXISTING_VPS_CN.md
 6d9b1b0fe0c07e13603ff5fb767945bebb43a5ff94111d5b4866df56cae9ea6c  ./docs/WS_TLS_ARGO_CN.md
-8d5fb666d5d5d385867b2cde735232246b2ded8f916e6a8643dec1b8ab995896  ./index.html
+484e7e6748e832db9b30722a6cef37b14b9f469cba4717c73c30ad2168d4cc47  ./index.html
 1960262ee447c7005502cda92252c5b88fd395e2073b23b1c4f5af07c3b6ca3e  ./install-config/jiedian-1.5.33-preserve.json
 157e75991ec2cc0beefb672b226f5319c69b59ea4a4a5388b572ccdc01c3e374  ./install-config/jiedian-1.5.34-replace.json
 157e75991ec2cc0beefb672b226f5319c69b59ea4a4a5388b572ccdc01c3e374  ./install-config/jiedian-1.5.36-replace.json
@@ -59,12 +59,12 @@ acaa199e095ca59001ad98a0681284c18101221ea045ce67b516c99992fc8a39  ./install_jied
 7522a28eedd79d722b3781284994308d2e28114f144d5fec550398ea83b6e744  ./install_jiedian_1.5.39.sh
 b289e93a140040208cabce3363a928200098e1a271077ff2e99978f0ca245cc7  ./install_jiedian_1.5.40.sh
 e3fa74d8e23d999e7c197a3d5430a73f243e826d13e35d5891e61b442e4cc278  ./install_jiedian_1.5.41.sh
-2e49b6453a6507f012770926009d980648e14472af7883de00299e5366309332  ./install_jiedian_1.5.42.sh
-06c03f801e3eb15501c3312acebe73f6f3d2d3754c61b40aa7ba7c53aa054dc5  ./release.json
-5a5bcf232e69bea90d16209995e5161aa38761058ef74bbf465bae4dbcb978f0  ./sb-manager-debian-alpine.sh
+9d2ab88270082400bca7f7343fbc6105386d2330d695524378ac8c34e172ac5f  ./install_jiedian_1.5.42.sh
+132bbe45bfc28cf6d10cdf5bfc150760eca07458cec3f9f95869f1cae58c7dec  ./release.json
+feeabc412f64df1af8d6f007087bfa8cac70aea7fdf8e7830998d1efac60e583  ./sb-manager-debian-alpine.sh
 c2d1ee014ea4018400ad063695846cfecffd22631aaa9c8b364d964d05c11599  ./scripts/sanitize-naive-config.py
 077deb9a740f981aafbb16b099ef18fa6ea352f5e1413facb1bbdc38fa557524  ./scripts/sb-subscription.py
-5f986cee98c916f1e0c84b94737e914dd8900a413ab5be619b6c4d7edcd8922a  ./scripts/update-domain-split-hotfix.sh
+f32b9f37628bbd4d645a0421bc716b506a78917d8ab76942a4d82b21afc93fe7  ./scripts/update-domain-split-hotfix.sh
 cc3fc65f42a66f964b7d2070b0fd638ea30d7ef552459ae8393d5f9b586cd128  ./scripts/update-manager-preserve.sh
 d14056037ae520e451b56b1e3a1acd814a48440e4dcc6b3517e308d74e5e4e37  ./tests/fixtures/installer-config-1.5.32-original.json
 9df217e8a0dea9cfbf66ec37ae36e66997ff779ae672fc4048000f0a3e5b92d9  ./tests/run-tests.sh
