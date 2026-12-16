@@ -3183,6 +3183,8 @@ start_cloudflared_service() {
     if [ "$ARGO_MODE" != quick ]; then
         [ -s "$ARGO_TOKEN_FILE" ] || return 1
         rm -f "$CLOUDFLARED_RUNTIME/fixed.log" || return 1
+    else
+        rm -f "$CLOUDFLARED_RUNTIME/quick.log" "$CLOUDFLARED_RUNTIME/quick.pid" || return 1
     fi
     if [ "$SERVICE_KIND" = systemd ]; then
         systemctl restart "$CLOUDFLARED_SERVICE" || return 1
@@ -3192,7 +3194,7 @@ start_cloudflared_service() {
 
     tunnel_wait=0
     if [ "$ARGO_MODE" = quick ]; then
-        until argo_quick_hostname >/dev/null; do
+        until quick_registered_host=$(argo_quick_hostname); do
             [ "$tunnel_wait" -lt 60 ] || {
                 warn "临时 Tunnel 60 秒内未完成注册，请检查 $CLOUDFLARED_RUNTIME/quick.log、VPS 出站网络和 TCP 7844。"
                 tail -n 40 "$CLOUDFLARED_RUNTIME/quick.log" 2>/dev/null || true
@@ -3201,7 +3203,15 @@ start_cloudflared_service() {
             sleep 1
             tunnel_wait=$((tunnel_wait + 1))
         done
-        msg "Cloudflare Quick Tunnel 已注册：$(argo_quick_hostname)"
+        dns_wait=0
+        if command -v getent >/dev/null 2>&1; then
+            until getent ahosts "$quick_registered_host" >/dev/null 2>&1; do
+                [ "$dns_wait" -lt 20 ] || break
+                sleep 1
+                dns_wait=$((dns_wait + 1))
+            done
+        fi
+        msg "Cloudflare Quick Tunnel 已注册：$quick_registered_host"
         return 0
     fi
 
@@ -4556,21 +4566,30 @@ origins = [state.get("origin_addr")] if mode == "ipv4" else ([state.get("origin_
 prefix = state.get("node_prefix") or state.get("node_label") or ""
 seen = set()
 for origin in origins:
+    if not isinstance(origin, str) or not origin.strip():
+        continue
+    origin = origin.strip()
     try:
         address = ipaddress.ip_address(origin)
         if mode == "ipv4" and address.version != 4: continue
         if mode == "ipv6" and address.version != 6: continue
-    except (ValueError, TypeError):
-        continue
-    server = f"[{address}]" if address.version == 6 else str(address)
-    tag = "-".join(part for part in (prefix, f"ipv{address.version}", str(address), "tuic") if part)
+        server = f"[{address}]" if address.version == 6 else str(address)
+        family_label = f"ipv{address.version}"
+        addr_label = str(address)
+    except ValueError:
+        if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", origin):
+            continue
+        server = origin
+        family_label = "domain"
+        addr_label = origin
+    tag = "-".join(part for part in (prefix, family_label, addr_label, "tuic") if part)
     query = urlencode({"congestion_control": cc, "udp_relay_mode": "native", "alpn": "h3", "sni": host, "allow_insecure": "0"}, quote_via=quote)
     link = f"tuic://{quote(uid, safe='')}:{quote(password, safe='')}@{server}:{port}?{query}#{quote(tag, safe='')}"
     if link not in seen:
         seen.add(link)
         print(link)
 if not seen:
-    print("没有可用的数值型源站 IP；拒绝生成无效 TUIC 节点。", file=sys.stderr)
+    print("没有可用的源站地址；拒绝生成无效 TUIC 节点。", file=sys.stderr)
     raise SystemExit(1)
 PY_TUIC_URI
 }
