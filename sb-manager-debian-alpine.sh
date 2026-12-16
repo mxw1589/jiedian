@@ -1,7 +1,7 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
 # PROJECT_VERSION=1.5.42
-# AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + TUIC v5 + Snell v6
+# AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + TUIC v5 + Hysteria2 + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11/12 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
 # WEB_CONFIG_MODE=1; web single-server configuration; overlay install preserves existing settings
@@ -11,6 +11,7 @@
 # WEB_NODE_IP_MODE=1; generate dual-stack, IPv4-only, or IPv6-only node endpoints
 # WEB_SNELL_V6=1; requires sing-box >= 1.14.0; emits protected sing-box client JSON
 # WEB_TUIC_V5=1; TLS/QUIC/UDP inbound, tuic:// links and sing-box/Mihomo subscriptions
+# WEB_HY2=1; Hysteria2 QUIC/UDP inbound, hysteria2:// links and sing-box/Mihomo subscriptions
 # WARP_WIREGUARD_ENDPOINT_OUTBOUND=1; global sing-box egress via WGCF profile and Cloudflare WARP
 # WEB_WS_PREFERENCES=1
 # CF_DIAGNOSTICS=1; direct IPv4/IPv6, Cloudflare challenge and WARP comparison
@@ -49,7 +50,7 @@ PORT_HISTORY_FILTER='
     def usable_ports:
         if type == "object" then
             with_entries(select(.key as $key |
-                (["trojan","anytls","ws_tls","ws_argo","vless_reality","naive","anytls_reality","ss2022","snell_v6","tuic"] | index($key)) != null and
+                (["trojan","anytls","ws_tls","ws_argo","vless_reality","naive","anytls_reality","ss2022","snell_v6","tuic","hy2"] | index($key)) != null and
                 (.value | type == "number" and . >= 1024 and . <= 65535 and floor == .)))
         else {} end;
     def active_ports:
@@ -57,14 +58,14 @@ PORT_HISTORY_FILTER='
         {trojan:.trojan_port,anytls:.anytls_port,
          ws_tls:(if $legacy_argo then null else .ws_port end),
          ws_argo:(if $legacy_argo then .ws_port else .argo_port end),
-         vless_reality:.reality_port,naive:.naive_port,anytls_reality:.anyreality_port,ss2022:.ss2022_port,snell_v6:.snell_v6_port,tuic:.tuic_port} |
+         vless_reality:.reality_port,naive:.naive_port,anytls_reality:.anyreality_port,ss2022:.ss2022_port,snell_v6:.snell_v6_port,tuic:.tuic_port,hy2:.hy2_port} |
         usable_ports;
 '
 STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='077deb9a740f981aafbb16b099ef18fa6ea352f5e1413facb1bbdc38fa557524'
+SUBSCRIPTION_SHA256='11111f602ec3b41e4bae3ecfa86b92e5b1fd6c71c12e2a4da630298eeb70801e'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_OUTBOUND_STATE_FILE="$APP_DIR/warp-outbound.json"
 WARP_PROXY_PORT=40000
@@ -104,6 +105,9 @@ TUIC_UUID=""
 TUIC_PASSWORD=""
 TUIC_CONGESTION_CONTROL=bbr
 ENABLE_TUIC=0
+HY2_PORT=""
+HY2_PASSWORD=""
+ENABLE_HY2=0
 # Selective protocol installation. Missing flags in old manager.json are treated as enabled.
 ENABLE_ANYTLS=1
 ENABLE_WS_TLS=1
@@ -1389,6 +1393,7 @@ assign_ports() {
     ANYREALITY_PORT=$(normalize_optional_port "$ANYREALITY_PORT" 'AnyTLS + Reality') || exit 1
     SNELL_V6_PORT=$(normalize_optional_port "$SNELL_V6_PORT" 'Snell v6') || exit 1
     TUIC_PORT=$(normalize_optional_port "$TUIC_PORT" 'TUIC v5') || exit 1
+    HY2_PORT=$(normalize_optional_port "${HY2_PORT:-}" 'Hysteria2') || exit 1
 
     [ "$ENABLE_ANYTLS" = 1 ] || ANYTLS_PORT=""
     [ "$ENABLE_WS_TLS" = 1 ] || WS_PORT=""
@@ -1399,11 +1404,12 @@ assign_ports() {
     [ "$ENABLE_ANYTLS_REALITY" = 1 ] || ANYREALITY_PORT=""
     [ "$ENABLE_SNELL_V6" = 1 ] || SNELL_V6_PORT=""
     [ "$ENABLE_TUIC" = 1 ] || TUIC_PORT=""
+    [ "${ENABLE_HY2:-0}" = 1 ] || HY2_PORT=""
 
     used_ports=""
     reserved_ports=""
     if [ "${web_schema:-}" = 7 ] || [ "${web_schema:-}" = 8 ] || [ "${web_schema:-}" = 9 ] || [ "${web_schema:-}" = 10 ] || [ "${web_schema:-}" = 11 ] || [ "$PORT_HISTORY" != '{}' ]; then
-        reserved_ports="$TROJAN_PORT $ANYTLS_PORT $WS_PORT $ARGO_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT"
+        reserved_ports="$TROJAN_PORT $ANYTLS_PORT $WS_PORT $ARGO_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT $HY2_PORT"
     fi
     if [ "$PORT_HISTORY" != '{}' ] && [ "${web_replace_config:-0}" = 0 ]; then
         reserve_history_port "$ENABLE_ANYTLS" "$ANYTLS_PORT" anytls 0; ANYTLS_PORT=${history_choice:-$ANYTLS_PORT}
@@ -1416,9 +1422,10 @@ assign_ports() {
         reserve_history_port "$ENABLE_SS2022" "$SS2022_PORT" ss2022 1; SS2022_PORT=${history_choice:-$SS2022_PORT}
         reserve_history_port "$ENABLE_SNELL_V6" "$SNELL_V6_PORT" snell_v6 0; SNELL_V6_PORT=${history_choice:-$SNELL_V6_PORT}
         reserve_history_port "$ENABLE_TUIC" "$TUIC_PORT" tuic 1; TUIC_PORT=${history_choice:-$TUIC_PORT}
+        reserve_history_port "${ENABLE_HY2:-0}" "${HY2_PORT:-}" hy2 1; HY2_PORT=${history_choice:-${HY2_PORT:-}}
     fi
     PORT_FALLBACK_USED=0
-    for protocol_name in 'Trojan' 'AnyTLS' 'VLESS WS TLS' 'VLESS WS Argo' 'VLESS Reality' 'NaiveProxy' 'AnyTLS + Reality' 'Shadowsocks 2022' 'Snell v6' 'TUIC v5'; do
+    for protocol_name in 'Trojan' 'AnyTLS' 'VLESS WS TLS' 'VLESS WS Argo' 'VLESS Reality' 'NaiveProxy' 'AnyTLS + Reality' 'Shadowsocks 2022' 'Snell v6' 'TUIC v5' 'Hysteria2'; do
         case "$protocol_name" in
             'AnyTLS') enabled=$ENABLE_ANYTLS; item_port=$ANYTLS_PORT ;;
             'Trojan') enabled=${ENABLE_TROJAN:-0}; item_port=$TROJAN_PORT ;;
@@ -1430,6 +1437,7 @@ assign_ports() {
             'AnyTLS + Reality') enabled=$ENABLE_ANYTLS_REALITY; item_port=$ANYREALITY_PORT ;;
             'Snell v6') enabled=$ENABLE_SNELL_V6; item_port=$SNELL_V6_PORT ;;
             'TUIC v5') enabled=$ENABLE_TUIC; item_port=$TUIC_PORT ;;
+            'Hysteria2') enabled=${ENABLE_HY2:-0}; item_port=${HY2_PORT:-} ;;
         esac
         [ "$enabled" = 1 ] || continue
 
@@ -1442,9 +1450,9 @@ assign_ports() {
                     PORT_FALLBACK_USED=1
                     ;;
                 *)
-                    if ! check_udp_port="$([ "$protocol_name" = 'Shadowsocks 2022' ] || [ "$protocol_name" = 'TUIC v5' ] && printf 1 || printf 0)" manual_port_available "$item_port" \
+                    if ! check_udp_port="$([ "$protocol_name" = 'Shadowsocks 2022' ] || [ "$protocol_name" = 'TUIC v5' ] || [ "$protocol_name" = 'Hysteria2' ] && printf 1 || printf 0)" manual_port_available "$item_port" \
                         "$PREVIOUS_ANYTLS_PORT" "$PREVIOUS_WS_PORT" "$PREVIOUS_REALITY_PORT" \
-                        "$PREVIOUS_NAIVE_PORT" "$PREVIOUS_ANYREALITY_PORT" "${PREVIOUS_ARGO_PORT:-}" "${PREVIOUS_SS2022_PORT:-}" "${PREVIOUS_SNELL_V6_PORT:-}" "${PREVIOUS_TROJAN_PORT:-}" "${PREVIOUS_TUIC_PORT:-}"; then
+                        "$PREVIOUS_NAIVE_PORT" "$PREVIOUS_ANYREALITY_PORT" "${PREVIOUS_ARGO_PORT:-}" "${PREVIOUS_SS2022_PORT:-}" "${PREVIOUS_SNELL_V6_PORT:-}" "${PREVIOUS_TROJAN_PORT:-}" "${PREVIOUS_TUIC_PORT:-}" "${PREVIOUS_HY2_PORT:-}"; then
                         [ "${web_schema:-}" != 7 ] && [ "${web_schema:-}" != 8 ] && [ "${web_schema:-}" != 9 ] && [ "${web_schema:-}" != 10 ] && [ "${web_schema:-}" != 11 ] && [ "${web_schema:-}" != 12 ] || err "$protocol_name 的端口 $item_port 已被占用。请修改网页端口后重试。"
                         warn "$protocol_name 指定 TCP 端口 $item_port 已被其他程序占用；将自动随机分配。"
                         item_port=""
@@ -1459,6 +1467,7 @@ assign_ports() {
                 'VLESS WS TLS') item_port=$(pick_random_ws_port $used_ports $reserved_ports) || err 'WS TLS 无可用的 Cloudflare HTTPS 代理端口。' ;;
                 'Shadowsocks 2022') item_port=$(check_udp_port=1 pick_random_range_port 10000 65535 $used_ports $reserved_ports) || err '无法为 Shadowsocks 2022 分配空闲 TCP/UDP 端口。' ;;
                 'TUIC v5') item_port=$(check_udp_port=1 pick_random_range_port 10000 65535 $used_ports $reserved_ports) || err '无法为 TUIC v5 分配空闲 UDP 端口。' ;;
+                'Hysteria2') item_port=$(check_udp_port=1 pick_random_range_port 10000 65535 $used_ports $reserved_ports) || err '无法为 Hysteria2 分配空闲 UDP 端口。' ;;
                 'VLESS WS Argo') item_port=$(pick_random_range_port 10000 65535 $used_ports $reserved_ports) || err '无法为 Argo 本机 WS 分配空闲端口。' ;;
                 *) item_port=$(pick_random_range_port 10000 65535 $used_ports $reserved_ports) || err "无法为 $protocol_name 分配可用端口。" ;;
             esac
@@ -1475,10 +1484,11 @@ assign_ports() {
             'AnyTLS + Reality') ANYREALITY_PORT=$item_port ;;
             'Snell v6') SNELL_V6_PORT=$item_port ;;
             'TUIC v5') TUIC_PORT=$item_port ;;
+            'Hysteria2') HY2_PORT=$item_port ;;
         esac
     done
 
-    msg "已选择协议端口：Trojan=${TROJAN_PORT:-未安装}，AnyTLS=${ANYTLS_PORT:-未安装}，WS TLS=${WS_PORT:-未安装}，Argo=${ARGO_PORT:-未安装}，VLESS Reality=${REALITY_PORT:-未安装}，NaiveProxy=${NAIVE_PORT:-未安装}，AnyTLS Reality=${ANYREALITY_PORT:-未安装}，Shadowsocks 2022=${SS2022_PORT:-未安装}，Snell v6=${SNELL_V6_PORT:-未安装}，TUIC=${TUIC_PORT:-未安装}"
+    msg "已选择协议端口：Trojan=${TROJAN_PORT:-未安装}，AnyTLS=${ANYTLS_PORT:-未安装}，WS TLS=${WS_PORT:-未安装}，Argo=${ARGO_PORT:-未安装}，VLESS Reality=${REALITY_PORT:-未安装}，NaiveProxy=${NAIVE_PORT:-未安装}，AnyTLS Reality=${ANYREALITY_PORT:-未安装}，Shadowsocks 2022=${SS2022_PORT:-未安装}，Snell v6=${SNELL_V6_PORT:-未安装}，TUIC=${TUIC_PORT:-未安装}，Hysteria2=${HY2_PORT:-未安装}"
     if [ "$PORT_FALLBACK_USED" -eq 1 ]; then
         warn '至少一个手动端口发生冲突，已自动改用空闲随机端口。请检查 NAT 映射和防火墙。'
     fi
@@ -1526,6 +1536,10 @@ ask_ports() {
         ask_value 'TUIC v5 UDP 端口（留空自动分配）' "$TUIC_PORT"
         TUIC_PORT=$REPLY
     else TUIC_PORT=""; fi
+    if [ "${ENABLE_HY2:-0}" = 1 ]; then
+        ask_value 'Hysteria2 UDP 端口（留空自动分配）' "$HY2_PORT"
+        HY2_PORT=$REPLY
+    else HY2_PORT=""; fi
 }
 
 ipv6_kernel_enabled() {
@@ -3472,6 +3486,7 @@ save_state() {
       --arg enable_snell_v6 "$ENABLE_SNELL_V6" \
       --arg tuic_port "$TUIC_PORT" --arg tuic_uuid "$TUIC_UUID" --arg tuic_password "$TUIC_PASSWORD" \
       --arg tuic_congestion_control "$TUIC_CONGESTION_CONTROL" --arg enable_tuic "$ENABLE_TUIC" \
+      --arg hy2_port "$HY2_PORT" --arg hy2_password "$HY2_PASSWORD" --arg enable_hy2 "${ENABLE_HY2:-0}" \
       --arg enable_ws_argo "$ENABLE_WS_ARGO" \
       --arg argo_mode "${ARGO_MODE:-fixed}" \
       --arg argo_port "$ARGO_PORT" \
@@ -3512,7 +3527,7 @@ save_state() {
       --arg enable_vless_reality "$ENABLE_VLESS_REALITY" \
       --arg enable_naive "$ENABLE_NAIVE" \
       --arg enable_anytls_reality "$ENABLE_ANYTLS_REALITY" \
-      "$PORT_HISTORY_FILTER"'{enabled_trojan:($enable_trojan=="1"),trojan_port:(if $enable_trojan!="1" then null else ($trojan_port|tonumber) end),trojan_password:$trojan_password,origin_addr:$origin_addr,origin_ipv6:$origin_ipv6,preferred_ip:$preferred_ip,preferred_ipv6:$preferred_ipv6,ws_server:$ws_server,enabled_ws_argo:($enable_ws_argo=="1"),enabled_ss2022:($enable_ss2022=="1"),ss2022_port:(if $enable_ss2022=="1" then ($ss2022_port|tonumber) else null end),ss2022_password:$ss2022_password,enabled_snell_v6:($enable_snell_v6=="1"),snell_v6_port:(if $enable_snell_v6=="1" then ($snell_v6_port|tonumber) else null end),snell_v6_psk:$snell_v6_psk,snell_v6_mode:$snell_v6_mode,enabled_tuic:($enable_tuic=="1"),tuic_port:(if $enable_tuic=="1" then ($tuic_port|tonumber) else null end),tuic_uuid:$tuic_uuid,tuic_password:$tuic_password,tuic_congestion_control:$tuic_congestion_control,argo_port:(if $enable_ws_argo=="1" then ($argo_port|tonumber) else null end),argo_mode:$argo_mode,argo_server:$argo_server,argo_uuid:$argo_uuid,argo_path:$argo_path,argo_host:$argo_host,argo_tunnel_name:$argo_tunnel_name,tls_domain:$tls_domain,ws_host:$ws_host,reality_sni:$reality_sni,enabled_anytls:($enable_anytls=="1"),enabled_ws_tls:($enable_ws_tls=="1"),enabled_vless_reality:($enable_vless_reality=="1"),enabled_naive:($enable_naive=="1"),enabled_anytls_reality:($enable_anytls_reality=="1"),anytls_port:(if $enable_anytls=="1" then ($anytls_port|tonumber) else null end),ws_port:(if $enable_ws_tls=="1" then ($ws_port|tonumber) else null end),reality_port:(if $enable_vless_reality=="1" then ($reality_port|tonumber) else null end),naive_port:(if $enable_naive=="1" then ($naive_port|tonumber) else null end),anyreality_port:(if $enable_anytls_reality=="1" then ($anyreality_port|tonumber) else null end),naive_username:$naive_username,naive_password:$naive_password,anyreality_password:$anyreality_password,anyreality_private:$anyreality_private,anyreality_public:$anyreality_public,anyreality_sid:$anyreality_sid,anytls_password:$anytls_password,ws_uuid:$ws_uuid,reality_uuid:$reality_uuid,reality_private:$reality_private,reality_public:$reality_public,reality_sid:$reality_sid,ws_path:$ws_path,cert_file:$cert_file,key_file:$key_file,cert_mode:$cert_mode,cf_zone_name:$cf_zone_name,node_prefix:$node_prefix,node_ip_mode:$node_ip_mode} | .port_history = ($saved_ports + active_ports)' > "$tmp"; then
+      "$PORT_HISTORY_FILTER"'{enabled_trojan:($enable_trojan=="1"),trojan_port:(if $enable_trojan!="1" then null else ($trojan_port|tonumber) end),trojan_password:$trojan_password,origin_addr:$origin_addr,origin_ipv6:$origin_ipv6,preferred_ip:$preferred_ip,preferred_ipv6:$preferred_ipv6,ws_server:$ws_server,enabled_ws_argo:($enable_ws_argo=="1"),enabled_ss2022:($enable_ss2022=="1"),ss2022_port:(if $enable_ss2022=="1" then ($ss2022_port|tonumber) else null end),ss2022_password:$ss2022_password,enabled_snell_v6:($enable_snell_v6=="1"),snell_v6_port:(if $enable_snell_v6=="1" then ($snell_v6_port|tonumber) else null end),snell_v6_psk:$snell_v6_psk,snell_v6_mode:$snell_v6_mode,enabled_tuic:($enable_tuic=="1"),tuic_port:(if $enable_tuic=="1" then ($tuic_port|tonumber) else null end),tuic_uuid:$tuic_uuid,tuic_password:$tuic_password,tuic_congestion_control:$tuic_congestion_control,enabled_hy2:($enable_hy2=="1"),hy2_port:(if $enable_hy2=="1" then ($hy2_port|tonumber) else null end),hy2_password:$hy2_password,argo_port:(if $enable_ws_argo=="1" then ($argo_port|tonumber) else null end),argo_mode:$argo_mode,argo_server:$argo_server,argo_uuid:$argo_uuid,argo_path:$argo_path,argo_host:$argo_host,argo_tunnel_name:$argo_tunnel_name,tls_domain:$tls_domain,ws_host:$ws_host,reality_sni:$reality_sni,enabled_anytls:($enable_anytls=="1"),enabled_ws_tls:($enable_ws_tls=="1"),enabled_vless_reality:($enable_vless_reality=="1"),enabled_naive:($enable_naive=="1"),enabled_anytls_reality:($enable_anytls_reality=="1"),anytls_port:(if $enable_anytls=="1" then ($anytls_port|tonumber) else null end),ws_port:(if $enable_ws_tls=="1" then ($ws_port|tonumber) else null end),reality_port:(if $enable_vless_reality=="1" then ($reality_port|tonumber) else null end),naive_port:(if $enable_naive=="1" then ($naive_port|tonumber) else null end),anyreality_port:(if $enable_anytls_reality=="1" then ($anyreality_port|tonumber) else null end),naive_username:$naive_username,naive_password:$naive_password,anyreality_password:$anyreality_password,anyreality_private:$anyreality_private,anyreality_public:$anyreality_public,anyreality_sid:$anyreality_sid,anytls_password:$anytls_password,ws_uuid:$ws_uuid,reality_uuid:$reality_uuid,reality_private:$reality_private,reality_public:$reality_public,reality_sid:$reality_sid,ws_path:$ws_path,cert_file:$cert_file,key_file:$key_file,cert_mode:$cert_mode,cf_zone_name:$cf_zone_name,node_prefix:$node_prefix,node_ip_mode:$node_ip_mode} | .port_history = ($saved_ports + active_ports)' > "$tmp"; then
         rm -f "$tmp"
         warn '无法生成 manager.json；原有管理状态未更改。'
         return 1
@@ -3554,6 +3569,9 @@ load_state() {
     TUIC_UUID=$(jq -r '.tuic_uuid // ""' "$STATE_FILE")
     TUIC_PASSWORD=$(jq -r '.tuic_password // ""' "$STATE_FILE")
     TUIC_CONGESTION_CONTROL=$(jq -r '.tuic_congestion_control // "bbr"' "$STATE_FILE")
+    ENABLE_HY2=$(jq -r 'if .enabled_hy2 == true then "1" else "0" end' "$STATE_FILE")
+    HY2_PORT=$(jq -r '.hy2_port // ""' "$STATE_FILE")
+    HY2_PASSWORD=$(jq -r '.hy2_password // ""' "$STATE_FILE")
     SNELL_V6_PORT=$(jq -r '.snell_v6_port // ""' "$STATE_FILE")
     SNELL_V6_PSK=$(jq -r '.snell_v6_psk // ""' "$STATE_FILE")
     SNELL_V6_MODE=$(jq -r '.snell_v6_mode // "default"' "$STATE_FILE")
@@ -3624,11 +3642,13 @@ derive_runtime_needs() {
     [ "${ENABLE_TROJAN:-0}" = 1 ] && NEED_CERT=1 && NEED_ORIGIN=1
     [ "$ENABLE_NAIVE" = 1 ] && NEED_CERT=1 && NEED_ORIGIN=1
     [ "$ENABLE_TUIC" = 1 ] && NEED_CERT=1 && NEED_ORIGIN=1
+    [ "${ENABLE_HY2:-0}" = 1 ] && NEED_CERT=1 && NEED_ORIGIN=1
     [ "$ENABLE_VLESS_REALITY" = 1 ] && NEED_ORIGIN=1
     [ "$ENABLE_ANYTLS_REALITY" = 1 ] && NEED_ORIGIN=1
     [ "$ENABLE_SS2022" = 1 ] && NEED_ORIGIN=1
     [ "$ENABLE_SNELL_V6" = 1 ] && NEED_ORIGIN=1
     [ "$ENABLE_TUIC" = 1 ] && NEED_ORIGIN=1
+    [ "${ENABLE_HY2:-0}" = 1 ] && NEED_ORIGIN=1
     if [ "$ENABLE_WS_TLS" = 1 ]; then NEED_CERT=1; fi
 }
 
@@ -3679,6 +3699,8 @@ build_config() {
       --arg snell_v6_mode "$SNELL_V6_MODE" \
       --arg tuic_port "$TUIC_PORT" --arg tuic_uuid "$TUIC_UUID" --arg tuic_password "$TUIC_PASSWORD" --arg tuic_congestion_control "$TUIC_CONGESTION_CONTROL" \
       --argjson enable_tuic "$( [ "$ENABLE_TUIC" = 1 ] && printf true || printf false )" \
+      --arg hy2_port "${HY2_PORT:-}" --arg hy2_password "${HY2_PASSWORD:-}" \
+      --argjson enable_hy2 "$( [ "${ENABLE_HY2:-0}" = 1 ] && printf true || printf false )" \
       --argjson enable_ss2022 "$([ "$ENABLE_SS2022" = 1 ] && printf true || printf false)" \
       --argjson enable_snell_v6 "$([ "$ENABLE_SNELL_V6" = 1 ] && printf true || printf false)" \
       --arg argo_port "$ARGO_PORT" \
@@ -3717,6 +3739,7 @@ build_config() {
         (if $enable_ss2022 then {type:"shadowsocks",tag:"ss2022-in",listen:$listen_addr,listen_port:($ss2022_port|tonumber),method:$ss2022_method,password:$ss2022_password} else empty end),
         (if $enable_snell_v6 then {type:"snell",tag:"snell-v6-in",listen:$listen_addr,listen_port:($snell_v6_port|tonumber),version:6,psk:$snell_v6_psk,mode:$snell_v6_mode} else empty end),
         (if $enable_tuic then {type:"tuic",tag:"tuic-in",listen:$listen_addr,listen_port:($tuic_port|tonumber),users:[{uuid:$tuic_uuid,password:$tuic_password}],congestion_control:$tuic_congestion_control,zero_rtt_handshake:false,heartbeat:"10s",tls:{enabled:true,alpn:["h3"],certificate_path:$cert_file,key_path:$key_file}} else empty end),
+        (if $enable_hy2 then {type:"hysteria2",tag:"hy2-in",listen:$listen_addr,listen_port:($hy2_port|tonumber),users:[{name:"primary",password:$hy2_password}],tls:{enabled:true,alpn:["h3"],certificate_path:$cert_file,key_path:$key_file}} else empty end),
         (if $enable_ws_argo then {type:"vless",tag:"vless-ws-argo-in",listen:"127.0.0.1",listen_port:($argo_port|tonumber),users:[{name:"primary",uuid:$argo_uuid}],transport:{type:"ws",path:$argo_path}} else empty end),
         (if $enable_vless_reality then {type:"vless",tag:"vless-reality-in",listen:$listen_addr,listen_port:($reality_port|tonumber),users:[{uuid:$reality_uuid,flow:"xtls-rprx-vision"}],tls:{enabled:true,server_name:$reality_sni,reality:{enabled:true,handshake:{server:$reality_sni,server_port:443},private_key:$reality_private,short_id:[$reality_sid]}}} else empty end),
         (if $enable_naive then {type:"naive",tag:"naive-in",network:"tcp",listen:$listen_addr,listen_port:($naive_port|tonumber),users:[{username:$naive_username,password:$naive_password}],tls:{enabled:true,server_name:$tls_domain,alpn:["h2"],certificate_path:$cert_file,key_path:$key_file}} else empty end),
@@ -4636,6 +4659,100 @@ copy_tuic_nodes() {
     copy_tuic_nodes_fallback
 }
 
+copy_hy2_nodes_fallback() {
+    command -v python3 >/dev/null 2>&1 || { warn '缺少 Python 3，无法生成 Hysteria2 分享链接。'; return 1; }
+    python3 - "$STATE_FILE" <<'PY_HY2_URI'
+import ipaddress
+import json
+import sys
+from urllib.parse import quote, urlencode
+
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as fh:
+        state = json.load(fh)
+except Exception as exc:
+    print(f"无法读取 Hysteria2 节点状态：{exc}", file=sys.stderr)
+    sys.exit(1)
+if state.get("enabled_hy2") is not True:
+    print("当前未启用 Hysteria2。", file=sys.stderr)
+    sys.exit(1)
+raw_port = state.get("hy2_port")
+try:
+    port = int(raw_port)
+    if port < 1 or port > 65535:
+        raise ValueError
+except Exception:
+    print("Hysteria2 UDP 端口无效。", file=sys.stderr)
+    sys.exit(1)
+password, host = state.get("hy2_password"), state.get("tls_domain")
+if not isinstance(password, str) or not password:
+    print("Hysteria2 密码为空。", file=sys.stderr)
+    sys.exit(1)
+if not isinstance(host, str) or not host.strip():
+    print("Hysteria2 TLS 域名无效。", file=sys.stderr)
+    sys.exit(1)
+host = host.strip()
+prefix = str(state.get("node_prefix") or "node").strip() or "node"
+mode = str(state.get("node_ip_mode") or "auto").strip().lower()
+origin_v4 = str(state.get("origin_addr") or "").strip()
+origin_v6 = str(state.get("origin_ipv6") or "").strip()
+
+def valid_addr(value, family):
+    if not value:
+        return False
+    try:
+        return ipaddress.ip_address(value).version == family
+    except Exception:
+        return family == 4
+
+targets = []
+if mode == "ipv4":
+    if valid_addr(origin_v4, 4):
+        targets.append(("IPv4", "origin", origin_v4, False))
+elif mode == "ipv6":
+    if valid_addr(origin_v6, 6):
+        targets.append(("IPv6", "origin", origin_v6, True))
+else:
+    if valid_addr(origin_v4, 4):
+        targets.append(("IPv4", "origin", origin_v4, False))
+    if valid_addr(origin_v6, 6):
+        targets.append(("IPv6", "origin", origin_v6, True))
+
+query = urlencode({"sni": host, "alpn": "h3", "insecure": "0"})
+lines = []
+for family_label, addr_label, addr, is_v6 in targets:
+    server = f"[{addr}]" if is_v6 else addr
+    tag = "-".join(part for part in (prefix, family_label, addr_label, "hy2") if part)
+    link = f"hysteria2://{quote(password, safe='')}@{server}:{port}?{query}#{quote(tag, safe='')}"
+    lines.append(link)
+
+if not lines:
+    print("没有可用的源站地址；拒绝生成无效 Hysteria2 节点。", file=sys.stderr)
+    sys.exit(1)
+print("\n".join(lines))
+PY_HY2_URI
+}
+
+copy_hy2_nodes() {
+    [ -f "$STATE_FILE" ] || err '未找到状态文件。'
+    load_state
+    [ "${ENABLE_HY2:-0}" = 1 ] || { warn '当前未启用 Hysteria2。'; return 1; }
+    copy_helper=$(subscription_helper_path) || copy_helper=""
+    if [ -n "$copy_helper" ] && command -v python3 >/dev/null 2>&1; then
+        helper_output=""
+        helper_output=$(python3 "$copy_helper" export --state "$STATE_FILE" --format hy2.txt) || helper_output=""
+        if [ -n "$helper_output" ]; then
+            printf '%s
+' "$helper_output"
+            return 0
+        fi
+        warn '订阅导出程序未返回 Hysteria2 节点；使用管理器内置 Hysteria2 URI 导出器。'
+    else
+        warn '订阅导出程序缺失或版本不匹配；使用管理器内置 Hysteria2 URI 导出器。'
+    fi
+    copy_hy2_nodes_fallback
+}
+
 show_nodes() {
     argo_node_host=${ARGO_HOST:-}
     argo_node_server=${ARGO_SERVER:-$argo_node_host}
@@ -4658,13 +4775,17 @@ show_nodes() {
     copy_config=""
     naive_json_profile=""
     tuic_share_links=""
+    hy2_share_links=""
     if [ "$ENABLE_NAIVE" = 1 ]; then
         naive_json_profile=$(copy_naive_nodes) || naive_json_profile=""
     fi
     if [ "$ENABLE_TUIC" = 1 ]; then
         tuic_share_links=$(copy_tuic_nodes) || tuic_share_links=""
     fi
-    if [ "$NAIVE_CLIENT_READY" = 1 ] || [ "$ENABLE_TUIC" = 1 ] || [ "${2:-}" = with-copy ]; then
+    if [ "${ENABLE_HY2:-0}" = 1 ]; then
+        hy2_share_links=$(copy_hy2_nodes) || hy2_share_links=""
+    fi
+    if [ "$NAIVE_CLIENT_READY" = 1 ] || [ "$ENABLE_TUIC" = 1 ] || [ "${ENABLE_HY2:-0}" = 1 ] || [ "${2:-}" = with-copy ]; then
         copy_config=$(copy_nodes) || copy_config=""
     fi
     WS_PATH_ENC=$(jq -nr --arg path "$WS_PATH" '$path | @uri')
@@ -4780,6 +4901,15 @@ sb-manager nodes\n\n'
                 printf 'TUIC 分享链接生成失败；请检查 UUID、密码、源站地址及端口。\n\n'
             fi
         fi
+        if [ "${ENABLE_HY2:-0}" = 1 ]; then
+            printf 'Hysteria2 | UDP：%s | ALPN：h3\n' "$HY2_PORT"
+            if [ -n "$hy2_share_links" ]; then
+                printf 'Hysteria2 分享链接（hysteria2://）：\n%s\n' "$hy2_share_links"
+                printf '单独复制 Hysteria2 节点：sb-manager nodes hy2-copy\n\n'
+            else
+                printf 'Hysteria2 分享链接生成失败；请检查密码、源站地址及端口。\n\n'
+            fi
+        fi
 
         if [ "$ENABLE_NAIVE" = 1 ]; then
             if [ "$NAIVE_CLIENT_READY" = 1 ]; then
@@ -4814,7 +4944,7 @@ sb-manager nodes\n\n'
             fi
         fi
 
-        if [ "${ENABLE_TROJAN:-0}" = 0 ] && [ "$ENABLE_WS_TLS" = 0 ] && [ "$ENABLE_WS_ARGO" = 0 ] && [ "$ENABLE_SS2022" = 0 ] && [ "$ENABLE_ANYTLS" = 0 ] && [ "$ENABLE_VLESS_REALITY" = 0 ] && [ "$ENABLE_NAIVE" = 0 ] && [ "$ENABLE_ANYTLS_REALITY" = 0 ] && [ "$ENABLE_SNELL_V6" = 0 ] && [ "$ENABLE_TUIC" = 0 ]; then
+        if [ "${ENABLE_TROJAN:-0}" = 0 ] && [ "$ENABLE_WS_TLS" = 0 ] && [ "$ENABLE_WS_ARGO" = 0 ] && [ "$ENABLE_SS2022" = 0 ] && [ "$ENABLE_ANYTLS" = 0 ] && [ "$ENABLE_VLESS_REALITY" = 0 ] && [ "$ENABLE_NAIVE" = 0 ] && [ "$ENABLE_ANYTLS_REALITY" = 0 ] && [ "$ENABLE_SNELL_V6" = 0 ] && [ "$ENABLE_TUIC" = 0 ] && [ "${ENABLE_HY2:-0}" = 0 ]; then
             printf '没有启用任何协议。\n'
         fi
     } > "$nodes_tmp"
@@ -4924,6 +5054,7 @@ check_installed_nodes() (
     fi
     [ "$ENABLE_SNELL_V6" = 0 ] || check_protocol_listener tcp_listener_present 'Snell v6' "$SNELL_V6_PORT" || check_failed=1
     [ "$ENABLE_TUIC" = 0 ] || check_protocol_listener udp_listener_present 'TUIC v5' "$TUIC_PORT" || check_failed=1
+    [ "${ENABLE_HY2:-0}" = 0 ] || check_protocol_listener udp_listener_present 'Hysteria2' "$HY2_PORT" || check_failed=1
 
     printf '\n'
     if [ "$check_failed" -eq 0 ]; then
@@ -4957,7 +5088,7 @@ overlay_install() {
     [ -s "$STATE_FILE" ] || err '找不到现有 manager.json，不能执行覆盖安装。'
     manager_state_is_valid || err '现有 manager.json 缺少已启用协议所需参数；为避免破坏原配置，停止覆盖安装。'
 
-    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ENABLE_TUIC + ${ENABLE_TROJAN:-0}))
+    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ENABLE_TUIC + ${ENABLE_HY2:-0} + ${ENABLE_TROJAN:-0}))
     [ "$selected_count" -gt 0 ] || err '当前没有启用的协议。'
     derive_runtime_needs
     if [ "$NEED_CERT" = 1 ]; then
@@ -5018,7 +5149,7 @@ add_pick_port() {
     if [ -n "$add_requested" ]; then
         add_requested=$(normalize_optional_port "$add_requested" "$add_protocol") ||
             err "$add_protocol 端口必须是 1024–65535 的整数。"
-        if ! check_udp_port="$([ "$add_port_mode" = ss2022 ] || [ "$add_port_mode" = tuic ] && printf 1 || printf 0)" port_is_available "$add_requested" "$@"; then
+        if ! check_udp_port="$([ "$add_port_mode" = ss2022 ] || [ "$add_port_mode" = tuic ] || [ "$add_port_mode" = hy2 ] && printf 1 || printf 0)" port_is_available "$add_requested" "$@"; then
             err "$add_protocol 端口 $add_requested 已被现有节点或其他进程占用；为避免修改旧节点，请选择其他端口。"
         fi
         printf '%s\n' "$add_requested"
@@ -5026,13 +5157,13 @@ add_pick_port() {
     fi
 
     if [ -n "$add_history_key" ] && [ "$PORT_HISTORY" != '{}' ] &&
-       add_previous=$(remembered_port "$add_history_key" "$([ "$add_port_mode" = ss2022 ] || [ "$add_port_mode" = tuic ] && printf 1 || printf 0)" "$@"); then
+       add_previous=$(remembered_port "$add_history_key" "$([ "$add_port_mode" = ss2022 ] || [ "$add_port_mode" = tuic ] || [ "$add_port_mode" = hy2 ] && printf 1 || printf 0)" "$@"); then
         printf '%s\n' "$add_previous"
         return 0
     fi
     if [ "$add_port_mode" = ws-direct ]; then
         pick_random_ws_port "$@" || err '没有可用的 VLESS + WS 直连端口（2053、2083、2087、2096、8443）。'
-    elif [ "$add_port_mode" = ss2022 ] || [ "$add_port_mode" = tuic ]; then
+    elif [ "$add_port_mode" = ss2022 ] || [ "$add_port_mode" = tuic ] || [ "$add_port_mode" = hy2 ]; then
         check_udp_port=1 pick_random_range_port 10000 65535 "$@" || err "无法为 $add_protocol 分配新的空闲 UDP 端口。"
     else
         pick_random_range_port 10000 65535 "$@" || err "无法为 $add_protocol 分配新的空闲 TCP 端口。"
@@ -5228,8 +5359,8 @@ select_protocols() (
     protocol_filter=$1
     shift
     set -f
-    protocol_status="$ENABLE_ANYTLS $ENABLE_WS_TLS $ENABLE_VLESS_REALITY $ENABLE_NAIVE $ENABLE_ANYTLS_REALITY $ENABLE_WS_ARGO $ENABLE_SS2022 $ENABLE_SNELL_V6 ${ENABLE_TROJAN:-0} $ENABLE_TUIC"
-    protocol_labels='AnyTLS|VLESS WS TLS 直连|VLESS + Reality|NaiveProxy|AnyTLS + Reality|VLESS WS TLS Argo|Shadowsocks 2022|Snell v6|Trojan|TUIC v5'
+    protocol_status="$ENABLE_ANYTLS $ENABLE_WS_TLS $ENABLE_VLESS_REALITY $ENABLE_NAIVE $ENABLE_ANYTLS_REALITY $ENABLE_WS_ARGO $ENABLE_SS2022 $ENABLE_SNELL_V6 ${ENABLE_TROJAN:-0} $ENABLE_TUIC ${ENABLE_HY2:-0}"
+    protocol_labels='AnyTLS|VLESS WS TLS 直连|VLESS + Reality|NaiveProxy|AnyTLS + Reality|VLESS WS TLS Argo|Shadowsocks 2022|Snell v6|Trojan|TUIC v5|Hysteria2'
     protocol_available=''
     protocol_number=0
     for protocol_enabled in $protocol_status; do
@@ -5291,6 +5422,8 @@ add_missing_protocols() (
     add_old_snell_v6_port=$SNELL_V6_PORT
     add_old_tuic=$ENABLE_TUIC
     add_old_tuic_port=$TUIC_PORT
+    add_old_hy2=${ENABLE_HY2:-0}
+    add_old_hy2_port=${HY2_PORT:-}
     add_old_anyreality_port=$ANYREALITY_PORT
     add_old_argo=$ENABLE_WS_ARGO
     capture_web_state
@@ -5305,6 +5438,7 @@ add_missing_protocols() (
     add_trojan=0
     add_snell_v6=0
     add_tuic=0
+    add_hy2=0
 
     msg '========== 增量添加 sing-box 节点 =========='
     msg '只会添加尚未部署的协议；现有节点的密码、UUID、密钥、端口和 WS 路径不会重新生成。'
@@ -5334,6 +5468,7 @@ add_missing_protocols() (
             9) add_trojan=1; ENABLE_TROJAN=1 ;;
             8) add_snell_v6=1; ENABLE_SNELL_V6=1 ;;
             10) add_tuic=1; ENABLE_TUIC=1 ;;
+            11) add_hy2=1; ENABLE_HY2=1 ;;
         esac
     done
 
@@ -5391,7 +5526,7 @@ apply_added_protocols() {
 
     resolve_install_addresses
 
-    add_reserved_ports="${TROJAN_PORT:-} $ARGO_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT"
+    add_reserved_ports="${TROJAN_PORT:-} $ARGO_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT ${HY2_PORT:-}"
     [ "$add_old_anytls" = 0 ] || add_reserved_ports="$add_reserved_ports $add_old_anytls_port"
     [ "$add_old_ws" = 0 ] || add_reserved_ports="$add_reserved_ports $add_old_ws_port"
     [ "$add_old_reality" = 0 ] || add_reserved_ports="$add_reserved_ports $add_old_reality_port"
@@ -5455,6 +5590,11 @@ apply_added_protocols() {
         TUIC_CONGESTION_CONTROL=$(trim_value "$REPLY")
         case "$TUIC_CONGESTION_CONTROL" in bbr|cubic|new_reno) ;; *) err 'TUIC 拥塞控制只允许 bbr、cubic 或 new_reno。' ;; esac
     fi
+    if [ "$add_hy2" -eq 1 ]; then
+        ask_value '新增 Hysteria2 UDP 端口（留空自动分配）' ''
+        HY2_PORT=$(add_pick_port "$(trim_value "$REPLY")" 'Hysteria2' hy2 "$add_reserved_ports" hy2)
+        add_reserved_ports="$add_reserved_ports $HY2_PORT"
+    fi
     generate_install_credentials
 
     if [ "$add_argo" -eq 1 ]; then
@@ -5487,6 +5627,7 @@ apply_added_protocols() {
     [ "$add_argo" -eq 0 ] || msg 'VLESS + WS Argo 客户端公网端口为 443；本机 WS 端口不需要 NAT 入站映射。'
     [ "$add_snell_v6" -eq 0 ] || printf '  Snell v6：%s/tcp\n' "$SNELL_V6_PORT"
     [ "$add_tuic" -eq 0 ] || printf '  TUIC v5：%s/udp\n' "$TUIC_PORT"
+    [ "$add_hy2" -eq 0 ] || printf '  Hysteria2：%s/udp\n' "$HY2_PORT"
 }
 
 ask_argo_install_fields() {
@@ -5510,7 +5651,7 @@ ask_argo_install_fields() {
 install_wizard() {
     need_root
     ORIGIN_ADDR=""; ORIGIN_IPV6=""; WS_SERVER=""; WS_HOST=""; NODE_IP_MODE=dual
-    ENABLE_ANYTLS=0; ENABLE_WS_TLS=0; ENABLE_WS_ARGO=0; ENABLE_SS2022=0; ENABLE_VLESS_REALITY=0; ENABLE_NAIVE=0; ENABLE_ANYTLS_REALITY=0; ENABLE_SNELL_V6=0; ENABLE_TUIC=0; SNELL_V6_MODE=default; TUIC_CONGESTION_CONTROL=bbr
+    ENABLE_ANYTLS=0; ENABLE_WS_TLS=0; ENABLE_WS_ARGO=0; ENABLE_SS2022=0; ENABLE_VLESS_REALITY=0; ENABLE_NAIVE=0; ENABLE_ANYTLS_REALITY=0; ENABLE_SNELL_V6=0; ENABLE_TUIC=0; ENABLE_HY2=0; SNELL_V6_MODE=default; TUIC_CONGESTION_CONTROL=bbr
     msg '========== sing-box 选择性安装向导 =========='
     ask_value '安装普通 AnyTLS？(y/N)' 'n'; case "$REPLY" in y|Y|yes|YES) ENABLE_ANYTLS=1 ;; esac
     ask_value '安装 Trojan？(y/N)' 'n'; case "$REPLY" in y|Y|yes|YES) ENABLE_TROJAN=1 ;; *) ENABLE_TROJAN=0 ;; esac
@@ -5527,12 +5668,13 @@ install_wizard() {
         TUIC_CONGESTION_CONTROL=$(trim_value "$REPLY")
         case "$TUIC_CONGESTION_CONTROL" in bbr|cubic|new_reno) ;; *) err 'TUIC 拥塞控制只允许 bbr、cubic 或 new_reno。' ;; esac
     fi
+    ask_value '安装 Hysteria2？(y/N)' 'n'; case "$REPLY" in y|Y|yes|YES) ENABLE_HY2=1 ;; esac
     if [ "$ENABLE_SNELL_V6" = 1 ]; then
         ask_value 'Snell v6 流量整形模式（default/unshaped）' 'default'
         SNELL_V6_MODE=$(trim_value "$REPLY")
         case "$SNELL_V6_MODE" in default|unshaped) ;; *) err 'Snell v6 模式只允许 default 或 unshaped。' ;; esac
     fi
-    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ENABLE_TUIC + ${ENABLE_TROJAN:-0}))
+    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ENABLE_TUIC + ${ENABLE_HY2:-0} + ${ENABLE_TROJAN:-0}))
     [ "$selected_count" -gt 0 ] || err '至少选择一种协议。'
 
     ARGO_HOST=""; ARGO_TUNNEL_NAME=""; ARGO_TOKEN=""; ARGO_SERVER=""
@@ -5771,7 +5913,7 @@ generate_install_credentials() {
     if [ "${1:-}" = rotate ]; then
         PREVIOUS_ANYTLS_PORT= PREVIOUS_SS2022_PORT= PREVIOUS_SNELL_V6_PORT=
         PREVIOUS_WS_PORT= PREVIOUS_ARGO_PORT= PREVIOUS_NAIVE_PORT=
-        PREVIOUS_REALITY_PORT= PREVIOUS_ANYREALITY_PORT= PREVIOUS_TUIC_PORT=
+        PREVIOUS_REALITY_PORT= PREVIOUS_ANYREALITY_PORT= PREVIOUS_TUIC_PORT= PREVIOUS_HY2_PORT=
     fi
     if [ "${ENABLE_TROJAN:-0}" = 0 ]; then TROJAN_PASSWORD=""
     elif [ -z "${TROJAN_PASSWORD:-}" ] || [ "${1:-}" = rotate ]; then
@@ -5784,6 +5926,8 @@ generate_install_credentials() {
     if [ "$ENABLE_TUIC" = 0 ]; then TUIC_UUID=""; TUIC_PASSWORD=""; TUIC_CONGESTION_CONTROL=bbr
 elif [ -z "${PREVIOUS_TUIC_PORT:-}" ]; then TUIC_UUID=$("$SB_BIN" generate uuid) && TUIC_PASSWORD=$(openssl rand -hex 24) || err 'TUIC 凭据生成失败。'; fi
     case "$TUIC_CONGESTION_CONTROL" in bbr|cubic|new_reno) ;; *) err 'TUIC 拥塞控制只允许 bbr、cubic 或 new_reno。' ;; esac
+    if [ "${ENABLE_HY2:-0}" = 0 ]; then HY2_PASSWORD=""
+elif [ -z "${PREVIOUS_HY2_PORT:-}" ] || [ -z "${HY2_PASSWORD:-}" ]; then HY2_PASSWORD=$(openssl rand -hex 24) || err 'Hysteria2 密码生成失败。'; fi
     if [ "$ENABLE_SNELL_V6" = 0 ]; then SNELL_V6_PSK=""; SNELL_V6_MODE=default
     elif [ -z "${PREVIOUS_SNELL_V6_PORT:-}" ]; then SNELL_V6_PSK=$(openssl rand -hex 32) || err 'Snell v6 PSK 生成失败。'; fi
     case "$SNELL_V6_MODE" in default|unshaped) ;; *) err 'Snell v6 模式只允许 default 或 unshaped。' ;; esac
@@ -5840,7 +5984,7 @@ reuse_web_certificate() {
 
 install_from_config() {
     selected_count=0
-    for enabled in "$ENABLE_ANYTLS" "$ENABLE_WS_TLS" "$ENABLE_WS_ARGO" "$ENABLE_VLESS_REALITY" "$ENABLE_NAIVE" "$ENABLE_ANYTLS_REALITY" "$ENABLE_SS2022" "$ENABLE_SNELL_V6" "$ENABLE_TUIC" "${ENABLE_TROJAN:-0}"; do
+    for enabled in "$ENABLE_ANYTLS" "$ENABLE_WS_TLS" "$ENABLE_WS_ARGO" "$ENABLE_VLESS_REALITY" "$ENABLE_NAIVE" "$ENABLE_ANYTLS_REALITY" "$ENABLE_SS2022" "$ENABLE_SNELL_V6" "$ENABLE_TUIC" "${ENABLE_HY2:-0}" "${ENABLE_TROJAN:-0}"; do
         [ "$enabled" = 1 ] && selected_count=$((selected_count + 1))
     done
     [ "$selected_count" -gt 0 ] || err '至少选择一种协议。'
@@ -5973,6 +6117,7 @@ install_from_config() {
     [ "$ENABLE_SS2022" = 0 ] || printf '  Shadowsocks 2022: %s/tcp + udp\n' "$SS2022_PORT"
     [ "$ENABLE_SNELL_V6" = 0 ] || printf '  Snell v6: %s/tcp\n' "$SNELL_V6_PORT"
     [ "$ENABLE_TUIC" = 0 ] || printf '  TUIC v5: %s/udp（需在系统防火墙和云安全组放行 UDP）\n' "$TUIC_PORT"
+    [ "${ENABLE_HY2:-0}" = 0 ] || printf '  Hysteria2: %s/udp（需在系统防火墙和云安全组放行 UDP）\n' "$HY2_PORT"
     [ "$ENABLE_WS_TLS" = 0 ] || printf '  VLESS WS TLS: %s/tcp\n' "$WS_PORT"
     [ "$ENABLE_WS_ARGO" = 0 ] || msg '  VLESS WS Argo: 无需公网入站端口（cloudflared 主动出站连接）'
     printf '%s\n' '管理命令：' 'sb-manager'
@@ -6040,6 +6185,7 @@ manager_state_is_valid() {
         (if .ws_mode == "argo" then nonempty(.argo_host) else nonempty(.tls_domain) and ((.ws_host // "") | type == "string") end))) and
       ((.enabled_ss2022 != true) or (nonempty(.ss2022_password) and (.ss2022_port | type == "number"))) and
       ((.enabled_tuic != true) or (nonempty(.tuic_uuid) and nonempty(.tuic_password) and (.tuic_port | type == "number" and floor == . and . >= 1024 and . <= 65535) and ((.tuic_congestion_control // "bbr") == "bbr" or (.tuic_congestion_control // "bbr") == "cubic" or (.tuic_congestion_control // "bbr") == "new_reno"))) and
+      ((.enabled_hy2 != true) or (nonempty(.hy2_password) and (.hy2_port | type == "number" and floor == . and . >= 1024 and . <= 65535))) and
       ((.enabled_snell_v6 != true) or (nonempty(.snell_v6_psk) and (.snell_v6_psk | utf8bytelength >= 12 and utf8bytelength <= 255) and
         (.snell_v6_port | type == "number" and floor == . and . >= 1 and . <= 65535) and
         ((.snell_v6_mode // "default") == "default" or (.snell_v6_mode // "default") == "unshaped"))) and
@@ -6049,15 +6195,15 @@ manager_state_is_valid() {
       ((enabled("enabled_vless_reality") | not) or (nonempty(.reality_uuid) and nonempty(.reality_private) and nonempty(.reality_public) and nonempty(.reality_sid) and (.reality_port | type == "number") and nonempty(.reality_sni))) and
       ((enabled("enabled_naive") | not) or (nonempty(.naive_username) and nonempty(.naive_password) and (.naive_port | type == "number") and nonempty(.tls_domain))) and
       ((enabled("enabled_anytls_reality") | not) or (nonempty(.anyreality_password) and nonempty(.anyreality_private) and nonempty(.anyreality_public) and nonempty(.anyreality_sid) and (.anyreality_port | type == "number") and nonempty(.reality_sni))) and
-      (if (.enabled_trojan == true or .enabled_ss2022 == true or enabled("enabled_anytls") or enabled("enabled_naive") or enabled("enabled_vless_reality") or enabled("enabled_anytls_reality") or (.enabled_snell_v6 == true) or (.enabled_tuic == true)) then (nonempty(.origin_addr) or nonempty(.origin_ipv6)) else true end) and
-      (if (.enabled_trojan == true or enabled("enabled_anytls") or enabled("enabled_naive") or (.enabled_tuic == true) or (enabled("enabled_ws_tls") and (.ws_mode // "direct") == "direct")) then nonempty(.tls_domain) and nonempty(.cert_file) and nonempty(.key_file) and nonempty(.cert_mode) else true end)
+      (if (.enabled_trojan == true or .enabled_ss2022 == true or enabled("enabled_anytls") or enabled("enabled_naive") or enabled("enabled_vless_reality") or enabled("enabled_anytls_reality") or (.enabled_snell_v6 == true) or (.enabled_tuic == true) or (.enabled_hy2 == true)) then (nonempty(.origin_addr) or nonempty(.origin_ipv6)) else true end) and
+      (if (.enabled_trojan == true or enabled("enabled_anytls") or enabled("enabled_naive") or (.enabled_tuic == true) or (.enabled_hy2 == true) or (enabled("enabled_ws_tls") and (.ws_mode // "direct") == "direct")) then nonempty(.tls_domain) and nonempty(.cert_file) and nonempty(.key_file) and nonempty(.cert_mode) else true end)
     ' "$STATE_FILE" >/dev/null 2>&1
 }
 
 capture_web_state() {
     PREVIOUS_TROJAN_PORT=""
     PREVIOUS_ANYTLS_PORT=""; PREVIOUS_WS_PORT=""; PREVIOUS_ARGO_PORT=""
-    PREVIOUS_REALITY_PORT=""; PREVIOUS_NAIVE_PORT=""; PREVIOUS_ANYREALITY_PORT=""; PREVIOUS_SS2022_PORT=""; PREVIOUS_SNELL_V6_PORT=""; PREVIOUS_TUIC_PORT=""
+    PREVIOUS_REALITY_PORT=""; PREVIOUS_NAIVE_PORT=""; PREVIOUS_ANYREALITY_PORT=""; PREVIOUS_SS2022_PORT=""; PREVIOUS_SNELL_V6_PORT=""; PREVIOUS_TUIC_PORT=""; PREVIOUS_HY2_PORT=""
     [ "$ENABLE_ANYTLS" = 0 ] || PREVIOUS_ANYTLS_PORT=$ANYTLS_PORT
     [ "${ENABLE_TROJAN:-0}" = 0 ] || PREVIOUS_TROJAN_PORT=$TROJAN_PORT
     [ "$ENABLE_WS_TLS" = 0 ] || PREVIOUS_WS_PORT=$WS_PORT
@@ -6068,6 +6214,7 @@ capture_web_state() {
     [ "$ENABLE_SS2022" = 0 ] || PREVIOUS_SS2022_PORT=$SS2022_PORT
     [ "$ENABLE_SNELL_V6" = 0 ] || PREVIOUS_SNELL_V6_PORT=$SNELL_V6_PORT
     [ "$ENABLE_TUIC" = 0 ] || PREVIOUS_TUIC_PORT=$TUIC_PORT
+    [ "${ENABLE_HY2:-0}" = 0 ] || PREVIOUS_HY2_PORT=$HY2_PORT
     web_previous_argo=$ENABLE_WS_ARGO
     web_previous_tls_domain=$TLS_DOMAIN
     web_previous_cert_mode=$CERT_MODE
@@ -6098,6 +6245,7 @@ apply_web_protocol_policy() {
     web_requested_anyreality=$ENABLE_ANYTLS_REALITY
     web_requested_snell_v6=$ENABLE_SNELL_V6
     web_requested_tuic=$ENABLE_TUIC
+    web_requested_hy2=${ENABLE_HY2:-0}
 
     web_preserve_old_tls=0
     if [ "${web_old_enable_trojan:-0}" = 1 ]; then
@@ -6143,6 +6291,11 @@ apply_web_protocol_policy() {
         ENABLE_TUIC=1
         TUIC_PORT=${TUIC_PORT:-$PREVIOUS_TUIC_PORT}
         TUIC_CONGESTION_CONTROL=${web_old_tuic_congestion_control:-$TUIC_CONGESTION_CONTROL}
+    fi
+    if [ "${web_old_enable_hy2:-0}" = 1 ]; then
+        [ "$web_requested_hy2" = 1 ] || web_preserve_old_tls=1
+        ENABLE_HY2=1
+        HY2_PORT=${HY2_PORT:-$PREVIOUS_HY2_PORT}
     fi
 
     # TLS domain and certificate mode are shared by AnyTLS, NaiveProxy and
@@ -6255,7 +6408,7 @@ legacy_web_selection_matches() {
     jq -e \
       --arg anytls "$ENABLE_ANYTLS" --arg ws_tls "$ENABLE_WS_TLS" --arg ws_argo "$ENABLE_WS_ARGO" \
       --arg reality "$ENABLE_VLESS_REALITY" --arg naive "$ENABLE_NAIVE" \
-      --arg anyreality "$ENABLE_ANYTLS_REALITY" --arg ss2022 "$ENABLE_SS2022" --arg snell_v6 "$ENABLE_SNELL_V6" --arg tuic "$ENABLE_TUIC" '
+      --arg anyreality "$ENABLE_ANYTLS_REALITY" --arg ss2022 "$ENABLE_SS2022" --arg snell_v6 "$ENABLE_SNELL_V6" --arg tuic "$ENABLE_TUIC" --arg hy2 "${ENABLE_HY2:-0}" '
         def selected($key): .protocols[$key] == true;
         def legacy_argo: .schema == 5 and selected("ws_tls") and .ws_mode == "argo";
         selected("anytls") == ($anytls == "1") and
@@ -6266,7 +6419,8 @@ legacy_web_selection_matches() {
         selected("anytls_reality") == ($anyreality == "1") and
         (.schema == 6 and selected("ss2022")) == ($ss2022 == "1") and
         ((.schema >= 9 and .schema <= 11 and selected("snell_v6")) or (.schema == 12 and selected("snell_v6"))) == ($snell_v6 == "1") and
-        (.schema == 12 and selected("tuic")) == ($tuic == "1")
+        (.schema == 12 and selected("tuic")) == ($tuic == "1") or
+        (.schema == 12 and selected("hy2")) == ($hy2 == "1")
       ' "$web_cfg" >/dev/null
 }
 
@@ -6293,6 +6447,7 @@ install_web_config() {
         (if .schema == 11 then (.node_ip_mode == "dual" or .node_ip_mode == "ipv4" or .node_ip_mode == "ipv6") else true end)
        elif .schema == 12 then
         (.protocols | [.anytls,.ws_tls,.ws_argo,.vless_reality,.naive,.anytls_reality,.ss2022,.snell_v6,.tuic] | all(type == "boolean")) and
+      (.protocols.hy2 == null or (.protocols.hy2 | type == "boolean")) and
         (.snell_v6_mode == null or .snell_v6_mode == "default" or .snell_v6_mode == "unshaped") and
         (.tuic_congestion_control == "bbr" or .tuic_congestion_control == "cubic" or .tuic_congestion_control == "new_reno") and
         (.protocol_policy == "preserve" or .protocol_policy == "replace") and
@@ -6335,6 +6490,7 @@ install_web_config() {
         web_old_enable_snell_v6=$ENABLE_SNELL_V6
         web_old_enable_tuic=$ENABLE_TUIC
         web_old_tuic_congestion_control=$TUIC_CONGESTION_CONTROL
+        web_old_enable_hy2=${ENABLE_HY2:-0}
         web_old_origin_addr=$ORIGIN_ADDR
         web_old_origin_ipv6=$ORIGIN_IPV6
         web_old_tls_domain=$TLS_DOMAIN
@@ -6365,6 +6521,8 @@ install_web_config() {
     ENABLE_TUIC=$(jq -r 'if .schema >= 12 and .protocols.tuic == true then "1" else "0" end' "$web_cfg")
     TUIC_PORT=$(web_port tuic "${PREVIOUS_TUIC_PORT:-}")
     TUIC_CONGESTION_CONTROL=$(jq -r '.tuic_congestion_control // "bbr"' "$web_cfg")
+    ENABLE_HY2=$(jq -r 'if .schema >= 12 and .protocols.hy2 == true then "1" else "0" end' "$web_cfg")
+    HY2_PORT=$(web_port hy2 "${PREVIOUS_HY2_PORT:-}")
     ENABLE_WS_ARGO=$(jq -r 'if .schema >= 6 and .protocols.ws_argo == true then "1" else "0" end' "$web_cfg")
     ARGO_MODE=$(jq -r '.argo_mode // "fixed"' "$web_cfg")
     ARGO_HOST=$(web_string argo_host)
@@ -6399,7 +6557,7 @@ install_web_config() {
     apply_web_protocol_policy
     case "$cert_mode" in cloudflare) CERT_MODE=cloudflare ;; http01) CERT_MODE=standalone ;; manual) CERT_MODE=manual ;; none|'') CERT_MODE=none ;; *) err '不支持的证书方式。' ;; esac
 
-    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ENABLE_TUIC + ${ENABLE_TROJAN:-0}))
+    selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ENABLE_TUIC + ${ENABLE_HY2:-0} + ${ENABLE_TROJAN:-0}))
     [ "$selected_count" -gt 0 ] || err '请至少选择一种协议。'
     derive_runtime_needs
     if [ "$NEED_CERT" = 1 ] && [ "$CERT_MODE" = manual ] && [ -n "$web_manual_cert_path$web_manual_key_path" ]; then
@@ -6859,6 +7017,7 @@ change_single_port() {
         printf '7. Shadowsocks 2022     %s/tcp + udp\n' "$SS2022_PORT"
         printf '8. Snell v6             %s/tcp\n' "$SNELL_V6_PORT"
         printf '10. TUIC v5             %s/udp\n' "$TUIC_PORT"
+        printf '11. Hysteria2           %s/udp\n' "$HY2_PORT"
         printf '0. 返回\n'
         printf '请选择要修改端口的单个节点：'
         IFS= read -r selected_choice || selected_choice=0
@@ -6869,7 +7028,7 @@ change_single_port() {
             [ "${ENABLE_TROJAN:-0}" = 1 ] || { warn '当前未安装 Trojan。'; return 0; }
             selected_name=Trojan
             selected_current=$TROJAN_PORT
-            other_ports="$ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $ARGO_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT"
+            other_ports="$ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $ARGO_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT $HY2_PORT"
             selected_kind=range
             ;;
         1)
@@ -6925,7 +7084,7 @@ change_single_port() {
             [ "$ENABLE_SNELL_V6" = 1 ] || { warn '当前未安装 Snell v6。'; return 0; }
             selected_name='Snell v6'
             selected_current=$SNELL_V6_PORT
-            other_ports="$ARGO_PORT $ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $TUIC_PORT"
+            other_ports="$ARGO_PORT $ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $TUIC_PORT $HY2_PORT"
             selected_kind=range
             ;;
         10)
@@ -6935,6 +7094,13 @@ change_single_port() {
             other_ports="$ARGO_PORT $ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT"
             selected_kind=tuic
             ;;
+        11)
+            [ "${ENABLE_HY2:-0}" = 1 ] || { warn '当前未安装 Hysteria2。'; return 0; }
+            selected_name='Hysteria2'
+            selected_current=$HY2_PORT
+            other_ports="$ARGO_PORT $ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT"
+            selected_kind=hy2
+            ;;
         0) return 0 ;;
         *) warn '无效选择。'; return 0 ;;
     esac
@@ -6943,7 +7109,7 @@ change_single_port() {
     selected_udp=0
     selected_transport=tcp
     if [ "$selected_kind" = ss2022 ]; then selected_udp=1; selected_transport='tcp + udp'; fi
-    if [ "$selected_kind" = tuic ]; then selected_udp=1; selected_transport='udp'; fi
+    if [ "$selected_kind" = tuic ] || [ "$selected_kind" = hy2 ]; then selected_udp=1; selected_transport='udp'; fi
     printf '\n当前 %s 端口：%s/%s\n' "$selected_name" "$selected_current" "$selected_transport"
     if [ "$selected_kind" = ws ]; then
         msg '直连 Cloudflare 橙云 WS TLS 端口请使用 443、2053、2083、2087、2096 或 8443。'
@@ -6955,7 +7121,7 @@ change_single_port() {
             msg '修改本机端口后，请在 Cloudflare 更新固定 Tunnel 的 Service URL。'
         fi
         ask_value '输入新的本机 WS 端口（留空自动随机）' ''
-    elif [ "$selected_kind" = range ] || [ "$selected_kind" = ss2022 ] || [ "$selected_kind" = tuic ]; then
+    elif [ "$selected_kind" = range ] || [ "$selected_kind" = ss2022 ] || [ "$selected_kind" = tuic ] || [ "$selected_kind" = hy2 ]; then
         ask_value '输入新端口（1024–65535；留空自动随机）' ''
     fi
     requested_port=$(trim_value "$REPLY")
@@ -7019,6 +7185,7 @@ change_single_port() {
         7) SS2022_PORT=$selected_new_port ;;
         8) SNELL_V6_PORT=$selected_new_port ;;
         10) TUIC_PORT=$selected_new_port ;;
+        11) HY2_PORT=$selected_new_port ;;
         3) REALITY_PORT=$selected_new_port ;;
         4) NAIVE_PORT=$selected_new_port ;;
         5) ANYREALITY_PORT=$selected_new_port ;;
@@ -7036,6 +7203,7 @@ change_single_port() {
             7) SS2022_PORT=$old_selected_port ;;
             8) SNELL_V6_PORT=$old_selected_port ;;
             10) TUIC_PORT=$old_selected_port ;;
+            11) HY2_PORT=$old_selected_port ;;
             3) REALITY_PORT=$old_selected_port ;;
             4) NAIVE_PORT=$old_selected_port ;;
             5) ANYREALITY_PORT=$old_selected_port ;;
@@ -7051,7 +7219,7 @@ change_single_port() {
 change_ports() {
     [ "$ENABLE_WS_ARGO" = 0 ] || printf 'Argo 本机端口：%s/tcp\n' "$ARGO_PORT"
     [ "$ENABLE_SS2022" = 0 ] || printf 'Shadowsocks 2022 端口：%s/tcp + udp\n' "$SS2022_PORT"
-    printf '当前端口：AnyTLS=%s, WS+TLS=%s, VLESS Reality=%s, NaiveProxy=%s, AnyTLS Reality=%s, Snell v6=%s, TUIC UDP=%s\n' "$ANYTLS_PORT" "$WS_PORT" "$REALITY_PORT" "$NAIVE_PORT" "$ANYREALITY_PORT" "$SNELL_V6_PORT" "$TUIC_PORT"
+    printf '当前端口：AnyTLS=%s, WS+TLS=%s, VLESS Reality=%s, NaiveProxy=%s, AnyTLS Reality=%s, Snell v6=%s, TUIC UDP=%s, Hysteria2 UDP=%s\n' "$ANYTLS_PORT" "$WS_PORT" "$REALITY_PORT" "$NAIVE_PORT" "$ANYREALITY_PORT" "$SNELL_V6_PORT" "$TUIC_PORT" "$HY2_PORT"
     old_trojan=${TROJAN_PORT:-}
     PREVIOUS_TROJAN_PORT=$old_trojan
     old_anytls=$ANYTLS_PORT
@@ -7060,6 +7228,7 @@ change_ports() {
     old_ss2022=$SS2022_PORT
     old_snell_v6=$SNELL_V6_PORT
     old_tuic=$TUIC_PORT
+    old_hy2=$HY2_PORT
     old_reality=$REALITY_PORT
     old_naive=$NAIVE_PORT
     old_anyreality=$ANYREALITY_PORT
@@ -7069,6 +7238,7 @@ change_ports() {
     PREVIOUS_SS2022_PORT=$old_ss2022
     PREVIOUS_SNELL_V6_PORT=$old_snell_v6
     PREVIOUS_TUIC_PORT=$old_tuic
+    PREVIOUS_HY2_PORT=$old_hy2
     PREVIOUS_REALITY_PORT=$old_reality
     PREVIOUS_NAIVE_PORT=$old_naive
     PREVIOUS_ANYREALITY_PORT=$old_anyreality
@@ -7084,6 +7254,7 @@ change_ports() {
         SS2022_PORT=$old_ss2022
         SNELL_V6_PORT=$old_snell_v6
         TUIC_PORT=$old_tuic
+        HY2_PORT=$old_hy2
         REALITY_PORT=$old_reality
         NAIVE_PORT=$old_naive
         ANYREALITY_PORT=$old_anyreality
@@ -7168,6 +7339,7 @@ print_protocol_field_guide() {
         7) msg 'Shadowsocks 2022 不需要证书或 SNI；使用源站地址与 TCP/UDP 端口，密钥可在专属参数中轮换。' ;;
         8) msg 'Snell v6 不需要 TLS 证书或 SNI；需要 sing-box 1.14.0+、源站 IPv4/IPv6、TCP 端口和 12–255 字节 PSK。PSK 自动生成，可在专属参数中轮换；默认 mode=default。' ;;
         10) msg 'TUIC v5 使用 UDP/QUIC，需要 TLS 证书域名、源站公网 IP、UDP 端口、UUID 和密码；默认关闭 0-RTT，并使用 BBR 拥塞控制。请在 VPS 防火墙和云安全组放行 UDP 端口。' ;;
+        11) msg 'Hysteria2 使用 UDP/QUIC，需要 TLS 证书域名、源站公网 IP、UDP 端口和密码（ALPN=h3）。请在 VPS 防火墙和云安全组放行 UDP 端口。' ;;
         3)
             msg 'VLESS + Reality 参数说明：'
             printf '  必填：Reality SNI / 握手目标域名；默认 www.bing.com。\n'
@@ -7214,6 +7386,10 @@ change_protocol_extra_settings() {
             [ -z "$new_cc" ] || case "$new_cc" in bbr|cubic|new_reno) TUIC_CONGESTION_CONTROL=$new_cc ;; *) warn 'TUIC 拥塞控制只允许 bbr、cubic 或 new_reno。'; return 0 ;; esac
             ask_value '重新生成 TUIC UUID 和密码？旧客户端需要重新导入。(y/N)' 'n'
             case "$REPLY" in y|Y|yes|YES) TUIC_UUID=$("$SB_BIN" generate uuid) && TUIC_PASSWORD=$(openssl rand -hex 24) || { warn 'TUIC 凭据生成失败。'; return 0; } ;; esac
+            ;;
+        11)
+            ask_value '重新生成 Hysteria2 密码？旧客户端需要重新导入。(y/N)' 'n'
+            case "$REPLY" in y|Y|yes|YES) HY2_PASSWORD=$(openssl rand -hex 24) || { warn 'Hysteria2 密码生成失败。'; return 0; } ;; esac
             ;;
         8)
             ask_value 'Snell v6 mode（default/unshaped；留空保持）' "$SNELL_V6_MODE"
@@ -7362,10 +7538,11 @@ remove_protocol() (
             9) ENABLE_TROJAN=0; TROJAN_PORT=""; TROJAN_PASSWORD="" ;;
             8) ENABLE_SNELL_V6=0; SNELL_V6_PORT=""; SNELL_V6_PSK=""; SNELL_V6_MODE=default ;;
             10) ENABLE_TUIC=0; TUIC_PORT=""; TUIC_UUID=""; TUIC_PASSWORD=""; TUIC_CONGESTION_CONTROL=bbr ;;
+            11) ENABLE_HY2=0; HY2_PORT=""; HY2_PASSWORD="" ;;
         esac
     done
 
-    remaining_protocols=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ENABLE_TUIC + ${ENABLE_TROJAN:-0}))
+    remaining_protocols=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ENABLE_TUIC + ${ENABLE_HY2:-0} + ${ENABLE_TROJAN:-0}))
     if [ "$remaining_protocols" -eq 0 ]; then
         warn '不能删除最后一个协议。若要移除整个 sing-box 安装，请使用菜单 29 或执行
 sb-manager uninstall'
@@ -7413,6 +7590,7 @@ edit_selected_protocol() {
     printf '7. Shadowsocks 2022    %s\n' "$([ "$ENABLE_SS2022" = 1 ] && printf 已安装 || printf 未安装)"
     printf '8. Snell v6            %s\n' "$([ "$ENABLE_SNELL_V6" = 1 ] && printf 已安装 || printf 未安装)"
     printf '10. TUIC v5            %s\n' "$([ "$ENABLE_TUIC" = 1 ] && printf 已安装 || printf 未安装)"
+    printf '11. Hysteria2          %s\n' "$([ "${ENABLE_HY2:-0}" = 1 ] && printf 已安装 || printf 未安装)"
     printf '0. 返回\n'
     printf '选择要修改的协议：'
     IFS= read -r selected_protocol || selected_protocol=0
@@ -7424,6 +7602,7 @@ edit_selected_protocol() {
         7) [ "$ENABLE_SS2022" = 1 ] || { warn 'Shadowsocks 2022 当前未安装。'; return 0; } ;;
         8) [ "$ENABLE_SNELL_V6" = 1 ] || { warn 'Snell v6 当前未安装。'; return 0; } ;;
         10) [ "$ENABLE_TUIC" = 1 ] || { warn 'TUIC v5 当前未安装。'; return 0; } ;;
+        11) [ "${ENABLE_HY2:-0}" = 1 ] || { warn 'Hysteria2 当前未安装。'; return 0; } ;;
         3) [ "$ENABLE_VLESS_REALITY" = 1 ] || { warn 'VLESS + Reality 当前未安装。'; return 0; } ;;
         4) [ "$ENABLE_NAIVE" = 1 ] || { warn 'NaiveProxy 当前未安装。'; return 0; } ;;
         5) [ "$ENABLE_ANYTLS_REALITY" = 1 ] || { warn 'AnyTLS + Reality 当前未安装。'; return 0; } ;;
@@ -9428,12 +9607,17 @@ sb-manager install-web-config /path/to/config.json'
                 copy_tuic_nodes
                 return $?
                 ;;
+            hy2-copy)
+                [ "$#" -eq 2 ] || err '用法：sb-manager nodes hy2-copy'
+                copy_hy2_nodes
+                return $?
+                ;;
             add|create|wizard) shift 2; set -- add-nodes "$@" ;;
             remove) shift 2; set -- remove-nodes "$@" ;;
             regenerate) shift 2; set -- regenerate-nodes "$@" ;;
             refresh) [ "$#" -eq 2 ] || err '用法：sb-manager nodes refresh'; set -- refresh-argo-nodes ;;
             check) [ "$#" -eq 2 ] || err '用法：sb-manager nodes check'; set -- check-installed-nodes ;;
-            *) err '用法：sb-manager nodes [copy|naive-copy|tuic-copy|add|wizard|remove|regenerate|refresh|check]' ;;
+            *) err '用法：sb-manager nodes [copy|naive-copy|tuic-copy|hy2-copy|add|wizard|remove|regenerate|refresh|check]' ;;
         esac
     fi
     if [ "${1:-}" = ws-check ] || [ "${1:-}" = ws-diagnose ]; then

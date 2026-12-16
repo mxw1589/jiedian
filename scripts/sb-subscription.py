@@ -138,6 +138,11 @@ def installed_nodes(state):
                 password=state["tuic_password"], congestion_control=state.get("tuic_congestion_control", "bbr"),
                 udp_relay_mode="native", zero_rtt_handshake=False,
                 heartbeat="10s", tls=tuic_tls)
+        if state.get("enabled_hy2") is True and state.get("hy2_password") and tls_domain:
+            hy2_tls = tls_settings(tls_domain)
+            hy2_tls["alpn"] = ["h3"]
+            add("hy2", "hysteria2", host, state.get("hy2_port"),
+                password=state["hy2_password"], tls=hy2_tls)
         if state.get("enabled_anytls", True) and state.get("anytls_password") and tls_domain:
             add("anytls", "anytls", host, state.get("anytls_port"),
                 password=state["anytls_password"], tls=tls_settings(tls_domain))
@@ -227,7 +232,7 @@ def mihomo_proxy(node, *, snell_v6=False):
     if protocol == "snell":
         if not snell_v6:
             return None
-    elif protocol not in ("shadowsocks", "anytls", "vless", "trojan", "tuic") or (protocol == "anytls" and reality):
+    elif protocol not in ("shadowsocks", "anytls", "vless", "trojan", "tuic", "hysteria2") or (protocol == "anytls" and reality):
         return None
     proxy = {"name": node["tag"], "type": protocol, "server": node["server"], "port": node["server_port"],
              "udp": True}
@@ -247,6 +252,11 @@ def mihomo_proxy(node, *, snell_v6=False):
                          "reduce-rtt": True,
                          "skip-cert-verify": False,
                      })
+    elif protocol == "hysteria2":
+        if not snell_v6:
+            return None
+        proxy.update(password=node["password"], sni=tls["server_name"],
+                     alpn=tls.get("alpn", ["h3"]), **{"skip-cert-verify": False})
     elif protocol == "vless":
         proxy.update(uuid=node["uuid"], tls=True, servername=tls["server_name"])
         if reality:
@@ -293,6 +303,14 @@ def v2rayn_uri(node):
         }
         userinfo = f'{quote(node["uuid"], safe="")}:{quote(node["password"], safe="")}'
         return f'tuic://{userinfo}@{host_port}?{urlencode(query, quote_via=quote)}#{fragment}'
+    if protocol == "hysteria2":
+        tls = node.get("tls", {})
+        query = {
+            "sni": tls.get("server_name", ""),
+            "alpn": ",".join(tls.get("alpn", ["h3"])),
+            "insecure": "0",
+        }
+        return f'hysteria2://{quote(node["password"], safe="")}@{host_port}?{urlencode(query, quote_via=quote)}#{fragment}'
     if protocol not in ("vless", "anytls", "trojan"):
         return None
     tls = node["tls"]
@@ -386,12 +404,23 @@ def tuic_json(nodes):
     return sing_box_json([node for node in nodes if node.get("type") == "tuic"])
 
 
+def hy2_subscription(nodes):
+    links = [link for node in nodes if node.get("type") == "hysteria2" if (link := v2rayn_uri(node))]
+    return ("\n".join(links) + "\n").encode("utf-8") if links else None
+
+
+def hy2_json(nodes):
+    return sing_box_json([node for node in nodes if node.get("type") == "hysteria2"])
+
+
 FORMATS = {
     "v2rayn.txt": ("v2rayN", "text/plain; charset=utf-8", v2rayn_subscription),
     "sing-box.json": ("sing-box", "application/json", sing_box_json),
     "naive.json": ("Karing / sing-box（仅 NaiveProxy JSON）", "application/json", naive_json),
     "tuic.txt": ("TUIC v5（tuic:// 分享链接）", "text/plain; charset=utf-8", tuic_subscription),
     "tuic.json": ("sing-box（仅 TUIC v5）", "application/json", tuic_json),
+    "hy2.txt": ("Hysteria2（hysteria2:// 分享链接）", "text/plain; charset=utf-8", hy2_subscription),
+    "hy2.json": ("sing-box（仅 Hysteria2）", "application/json", hy2_json),
     "clash.yaml": ("Clash/Mihomo（兼容旧内核）", "application/yaml; charset=utf-8", clash_yaml),
     "mihomo.yaml": ("Mihomo（含 TUIC v5 / Snell v6）", "application/yaml; charset=utf-8", mihomo_yaml),
 }
