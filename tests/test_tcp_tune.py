@@ -156,9 +156,6 @@ tcp_tune_buffer_for_bandwidth 1000 asia | grep -qx 16
 tcp_tune_buffer_for_bandwidth 1000 overseas | grep -qx 64
 tcp_tune_buffer_for_bandwidth 500 asia | grep -qx 12
 tcp_tune_buffer_for_bandwidth 500 overseas | grep -qx 32
-tcp_tune_buffer_for_bandwidth 500 lossy | grep -qx 64
-tcp_tune_buffer_for_bandwidth 100 lossy | grep -qx 24
-tcp_tune_advise | grep -q "垃圾线路提速方案"
 tcp_tune_calculate_memory 512 | grep -qx '8192 16384 32768'
 tcp_tune_calculate_tw_buckets | grep -qx 8000
 rm -f "$TCP_TUNE_PROC_ROOT/net/ipv4/tcp_ehash_entries"

@@ -48,7 +48,6 @@
     <div class="protocol-row" id="portAnyRealityWrap"><label class="protocol-choice" for="pAnyReality"><input type="checkbox" id="pAnyReality"><span class="protocol-copy"><b>AnyTLS + Reality</b><small>无需证书 · TCP</small></span></label><div class="port-cell"><span class="port-kind">TCP</span><input class="protocol-port" id="portAnyReality" type="number" min="1024" max="65535" placeholder="自动" disabled></div></div>
     <div class="protocol-row" id="portSnellWrap"><label class="protocol-choice" for="pSnell"><input type="checkbox" id="pSnell"><span class="protocol-copy"><b>Snell v6</b><small>sing-box ≥ 1.14.0 · PSK 自动生成</small></span></label><div class="port-cell"><span class="port-kind">TCP</span><input class="protocol-port" id="portSnell" type="number" min="1024" max="65535" placeholder="自动" disabled></div></div>
     <div class="protocol-row" id="portTuicWrap"><label class="protocol-choice" for="pTuic"><input type="checkbox" id="pTuic"><span class="protocol-copy"><b>TUIC v5</b><small>QUIC · TLS 证书 · UDP</small></span></label><div class="port-cell"><span class="port-kind">UDP</span><input class="protocol-port" id="portTuic" type="number" min="1024" max="65535" placeholder="自动" disabled></div></div>
-    <div class="protocol-row" id="portHy2Wrap"><label class="protocol-choice" for="pHy2"><input type="checkbox" id="pHy2"><span class="protocol-copy"><b>Hysteria2</b><small>QUIC · TLS 证书 · UDP</small></span></label><div class="port-cell"><span class="port-kind">UDP</span><input class="protocol-port" id="portHy2" type="number" min="1024" max="65535" placeholder="自动" disabled></div></div>
   </div>
   <div class="policy-panel">
     <div class="subhead">已有安装的更新方式</div>
@@ -258,20 +257,20 @@
 "use strict";
 const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.42";
 const EXPECTED_VERSION="1.5.42";
-const EXPECTED_SHA256="33f767eb086a9a476d5a697dc7121a982d414796e61f77813181401fe9bc2286";
+const EXPECTED_SHA256="5a5bcf232e69bea90d16209995e5161aa38761058ef74bbf465bae4dbcb978f0";
 const UNINSTALL_COMMAND="sb-manager uninstall";
 const INVALID_PORT_MESSAGE="已启用协议的手动端口必须是 1024–65535 的整数。";
 const $=id=>document.getElementById(id);
 let protocolPolicy="preserve";
 let nodeIpMode="dual";
-const ids=["pTrojan","pAnytls","pWs","pArgo","pSS2022","pReality","pNaive","pAnyReality","pSnell","pTuic","pHy2","argoMode","argoServer","argoHost","argoTunnelName","argoToken","directWsHost","wsServer","shareWsAddress","nodePrefix","originIPv4","originIPv6","realitySni","tlsDomain","certMode","cfZone","cfToken","cfZoneId","cfEmail","manualCertPath","manualKeyPath","portTrojan","portAnytls","portWs","portArgo","portSS2022","portReality","portNaive","portAnyReality","portSnell","portTuic","portHy2","snellMode","tuicCongestion"];
+const ids=["pTrojan","pAnytls","pWs","pArgo","pSS2022","pReality","pNaive","pAnyReality","pSnell","pTuic","argoMode","argoServer","argoHost","argoTunnelName","argoToken","directWsHost","wsServer","shareWsAddress","nodePrefix","originIPv4","originIPv6","realitySni","tlsDomain","certMode","cfZone","cfToken","cfZoneId","cfEmail","manualCertPath","manualKeyPath","portTrojan","portAnytls","portWs","portArgo","portSS2022","portReality","portNaive","portAnyReality","portSnell","portTuic","snellMode","tuicCongestion"];
 const v=id=>$(id).value.trim();
 const tunnelName=()=>v("argoTunnelName").replace(/ {2,}/g," ");
-const protocolLabels={trojan:"Trojan",anytls:"AnyTLS",ws_tls:"直连 WS TLS",ws_argo:"Argo WS TLS",ss2022:"Shadowsocks 2022",vless_reality:"VLESS + Reality",naive:"NaiveProxy",anytls_reality:"AnyTLS + Reality",snell_v6:"Snell v6",tuic:"TUIC v5",hy2:"Hysteria2"};
+const protocolLabels={trojan:"Trojan",anytls:"AnyTLS",ws_tls:"直连 WS TLS",ws_argo:"Argo WS TLS",ss2022:"Shadowsocks 2022",vless_reality:"VLESS + Reality",naive:"NaiveProxy",anytls_reality:"AnyTLS + Reality",snell_v6:"Snell v6",tuic:"TUIC v5"};
 const selectedNames=p=>Object.entries(protocolLabels).filter(([key])=>p[key]).map(([,label])=>label).join("、");
-function selected(){return {trojan:$("pTrojan").checked,anytls:$("pAnytls").checked,ws_tls:$("pWs").checked,ws_argo:$("pArgo").checked,ss2022:$("pSS2022").checked,vless_reality:$("pReality").checked,naive:$("pNaive").checked,anytls_reality:$("pAnyReality").checked,snell_v6:$("pSnell").checked,tuic:$("pTuic").checked,hy2:$("pHy2").checked};}
-function needsCert(p){return p.trojan||p.anytls||p.naive||p.ws_tls||p.tuic||p.hy2;}
-function needsOrigin(p){return p.trojan||p.ws_tls||p.anytls||p.vless_reality||p.naive||p.anytls_reality||p.ss2022||p.snell_v6||p.tuic||p.hy2;}
+function selected(){return {trojan:$("pTrojan").checked,anytls:$("pAnytls").checked,ws_tls:$("pWs").checked,ws_argo:$("pArgo").checked,ss2022:$("pSS2022").checked,vless_reality:$("pReality").checked,naive:$("pNaive").checked,anytls_reality:$("pAnyReality").checked,snell_v6:$("pSnell").checked,tuic:$("pTuic").checked};}
+function needsCert(p){return p.trojan||p.anytls||p.naive||p.ws_tls||p.tuic;}
+function needsOrigin(p){return p.trojan||p.ws_tls||p.anytls||p.vless_reality||p.naive||p.anytls_reality||p.ss2022||p.snell_v6||p.tuic;}
 function sharesWsAddress(p){return p.ws_tls&&p.ws_argo&&v("argoMode")==="fixed"&&$("shareWsAddress").checked;}
 function b64(s){
   let bytes="";
@@ -300,7 +299,7 @@ function cfgFromForm(){
     ws_server:wsServer,tls_domain:tlsDomain,ws_host:wsHost,
     reality_sni:(p.vless_reality||p.anytls_reality)?(v("realitySni")||"www.bing.com"):"",
     node_prefix:v("nodePrefix"),snell_v6_mode:p.snell_v6?v("snellMode"):"default",tuic_congestion_control:p.tuic?v("tuicCongestion"):"bbr",
-    ports:{trojan:p.trojan?v("portTrojan"):"",snell_v6:p.snell_v6?v("portSnell"):"",anytls:p.anytls?v("portAnytls"):"",ws_tls:p.ws_tls?v("portWs"):"",ws_argo:p.ws_argo?v("portArgo"):"",ss2022:p.ss2022?v("portSS2022"):"",vless_reality:p.vless_reality?v("portReality"):"",naive:p.naive?v("portNaive"):"",anytls_reality:p.anytls_reality?v("portAnyReality"):"",tuic:p.tuic?v("portTuic"):"",hy2:p.hy2?v("portHy2"):""},
+    ports:{trojan:p.trojan?v("portTrojan"):"",snell_v6:p.snell_v6?v("portSnell"):"",anytls:p.anytls?v("portAnytls"):"",ws_tls:p.ws_tls?v("portWs"):"",ws_argo:p.ws_argo?v("portArgo"):"",ss2022:p.ss2022?v("portSS2022"):"",vless_reality:p.vless_reality?v("portReality"):"",naive:p.naive?v("portNaive"):"",anytls_reality:p.anytls_reality?v("portAnyReality"):"",tuic:p.tuic?v("portTuic"):""},
     cert_mode:certMode,cf_zone_name:dnsCert?v("cfZone"):"",cf_zone_id:dnsCert?v("cfZoneId"):"",
     cf_email:dnsCert?v("cfEmail"):"",cf_token:dnsCert?v("cfToken"):"",
     manual_cert_path:manualCert?v("manualCertPath"):"",manual_key_path:manualCert?v("manualKeyPath"):""
@@ -538,8 +537,6 @@ require_marker 'WEB_PROTOCOL_POLICY=1'
 require_marker 'WEB_NODE_IP_MODE=1'
 require_marker 'WEB_SNELL_V6=1'
 require_marker 'WEB_TUIC_V5=1'
-require_marker 'WEB_HY2=1'
-require_marker 'TCP_TUNE_LOSSY_ADVISE=1'
 require_marker 'WARP_WIREGUARD_ENDPOINT_OUTBOUND=1'
 require_marker 'WEB_WS_PREFERENCES=1'
 require_marker 'WEB_PORT_REUSE=1'
@@ -693,7 +690,7 @@ function syncUI(){
   ["cfZone","cfToken","cfZoneId","cfEmail"].forEach(id=>setEnabled(id,dnsCert));
   ["manualCertPath","manualKeyPath"].forEach(id=>setEnabled(id,manualCert));
   $("tlsDomainMark").textContent="必填";$("tlsDomainMark").className="mark req";
-  const portMap=[["portTrojan","portTrojanWrap",p.trojan],["portAnytls","portAnytlsWrap",p.anytls],["portWs","portWsWrap",ws],["portArgo","portArgoWrap",argo],["portSS2022","portSS2022Wrap",p.ss2022],["portReality","portRealityWrap",p.vless_reality],["portNaive","portNaiveWrap",p.naive],["portAnyReality","portAnyRealityWrap",p.anytls_reality],["portSnell","portSnellWrap",p.snell_v6],["portTuic","portTuicWrap",p.tuic],["portHy2","portHy2Wrap",p.hy2]];
+  const portMap=[["portTrojan","portTrojanWrap",p.trojan],["portAnytls","portAnytlsWrap",p.anytls],["portWs","portWsWrap",ws],["portArgo","portArgoWrap",argo],["portSS2022","portSS2022Wrap",p.ss2022],["portReality","portRealityWrap",p.vless_reality],["portNaive","portNaiveWrap",p.naive],["portAnyReality","portAnyRealityWrap",p.anytls_reality],["portSnell","portSnellWrap",p.snell_v6],["portTuic","portTuicWrap",p.tuic]];
   portMap.forEach(([id,wrap,on])=>{setEnabled(id,on);$(wrap).classList.toggle("active",on);});
   $("snellFields").classList.toggle("hidden",!p.snell_v6);setEnabled("snellMode",p.snell_v6);
   $("tuicFields").classList.toggle("hidden",!p.tuic);setEnabled("tuicCongestion",p.tuic);
@@ -702,7 +699,7 @@ function syncUI(){
     :"保留模式下，端口留空会优先沿用上次端口，否则自动分配。";
   $("portHint").textContent=portReuseHint+(fixedArgo?" 固定 Argo 客户端使用 443，Service URL 使用终端显示的本机端口。":argo?" 临时 Argo 客户端使用 443。":" NAT VPS 请确认公网映射端口与本机监听端口。");
   $("selectionHint").className=any?"notice ok":"notice error";
-  $("selectionHint").textContent=any?`已选择 ${Object.values(p).filter(Boolean).length} 种协议。${p.snell_v6?" Snell v6 需要 sing-box 1.14.0+。":""}${p.tuic?" TUIC v5 使用 UDP/QUIC，请放行 UDP 端口。":""}${p.hy2?" Hysteria2 使用 UDP/QUIC，请放行 UDP 端口。":""}`:"请至少选择一种协议。";
+  $("selectionHint").textContent=any?`已选择 ${Object.values(p).filter(Boolean).length} 种协议。${p.snell_v6?" Snell v6 需要 sing-box 1.14.0+。":""}${p.tuic?" TUIC v5 使用 UDP/QUIC，请放行 UDP 端口。":""}`:"请至少选择一种协议。";
   $("keepOldProtocols").classList.toggle("active",protocolPolicy==="preserve");
   $("keepOldProtocols").setAttribute("aria-pressed",protocolPolicy==="preserve"?"true":"false");
   $("replaceOldProtocols").classList.toggle("active",protocolPolicy==="replace");
