@@ -20,3 +20,12 @@
 - `--replace` 仍是显式破坏性协议替换操作。
 - 活跃任务锁不会被强制删除；请先用 `sb-manager lock-status` 检查并等待任务结束。
 - SHA-256 预检、管理器备份、原子替换、订阅 helper 健康检查和管理器回滚均保留。
+
+
+## TUIC v5 分享链接修复（本次 QA 补丁）
+
+- 订阅导出器现在接受旧版状态文件中以十进制字符串保存的端口，并统一进行 1–65535 范围校验，避免因 JSON 数值类型差异静默丢弃 TUIC 节点。
+- TUIC UUID 与 TLS SNI 域名在导出时进行格式验证；密码和查询参数继续执行 URL 编码。
+- 管理器内置 TUIC URI 备用导出器支持 dual 模式下的域名源站以及 IPv4 / IPv6 源站，并正确对 IPv6 加方括号。
+- 修复后 TUIC v5 链接保留 UDP 端口、BBR、native UDP relay、h3 ALPN 与 TLS SNI。
+- 新增回归测试覆盖字符串端口、无效 UUID、无效 SNI、域名源站、IPv6 源站及特殊字符密码。

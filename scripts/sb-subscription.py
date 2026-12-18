@@ -34,6 +34,22 @@ SS2022_METHOD = "2022-blake3-aes-128-gcm"
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 SUB_PATH = re.compile(r"/sub/([A-Za-z0-9_-]{43})/([a-z0-9.\-]+)")
 HOST_PATTERN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
+UUID_PATTERN = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+def valid_tuic_uuid(value):
+    return isinstance(value, str) and UUID_PATTERN.fullmatch(value) is not None
+
+def numeric_port(value):
+    # Older manager.json versions may serialize ports as decimal strings.
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return None
+    if isinstance(value, str) and not re.fullmatch(r"[0-9]{1,5}", value):
+        return None
+    try:
+        port = int(value)
+    except (TypeError, ValueError):
+        return None
+    return port if 1 <= port <= 65535 else None
 NO_COMPATIBLE_NODES = "No installed nodes compatible with this client"
 
 
@@ -109,7 +125,8 @@ def installed_nodes(state):
     nodes = []
 
     def add(label, protocol, host, port, *, host_mode=ip_mode, **settings):
-        if not allowed_host(host, host_mode) or type(port) is not int or not 1 <= port <= 65535:
+        port = numeric_port(port)
+        if not allowed_host(host, host_mode) or port is None:
             return
         address = address_ip(host)
         family = f"ipv{address.version}" if address else "domain"
@@ -130,8 +147,10 @@ def installed_nodes(state):
         if state.get("enabled_trojan") is True and state.get("trojan_password") and tls_domain:
             add("trojan", "trojan", host, state.get("trojan_port"), password=state["trojan_password"],
                 tls=tls_settings(tls_domain))
-        if (state.get("enabled_tuic") is True and state.get("tuic_uuid") and state.get("tuic_password")
-                and tls_domain and state.get("tuic_congestion_control", "bbr") in ("bbr", "cubic", "new_reno")):
+        if (state.get("enabled_tuic") is True and valid_tuic_uuid(state.get("tuic_uuid"))
+                and isinstance(state.get("tuic_password"), str) and state.get("tuic_password")
+                and isinstance(tls_domain, str) and HOST_PATTERN.fullmatch(tls_domain)
+                and state.get("tuic_congestion_control", "bbr") in ("bbr", "cubic", "new_reno")):
             tuic_tls = tls_settings(tls_domain)
             tuic_tls["alpn"] = ["h3"]
             add("tuic", "tuic", host, state.get("tuic_port"), uuid=state["tuic_uuid"],

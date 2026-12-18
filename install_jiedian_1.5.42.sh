@@ -7,7 +7,7 @@ set -eu
 umask 077
 
 VERSION='1.5.42'
-EXPECTED_SHA256='5a5bcf232e69bea90d16209995e5161aa38761058ef74bbf465bae4dbcb978f0'
+EXPECTED_SHA256='e8a2393e0b81da47bb7406f6e15d4f1a86a562e99522204b22437a6d83595665'
 RAW_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.42'
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd)
 LOCAL_MANAGER="$SCRIPT_DIR/sb-manager-debian-alpine.sh"

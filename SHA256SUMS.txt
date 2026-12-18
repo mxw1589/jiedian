@@ -27,7 +27,7 @@ bfbbd1941fd23fab0d6a4719d24560f34dd1346ac8750171070896445a9b7a24  ./docs/RELEASE
 214b941b4bbc3658084aad4ff80865b59154ed1fd2ca0e1904090334332003cf  ./docs/RELEASE_1.5.39.md
 343a596a856c08cf92f4aad3ce535f70b2ff55a4adc8dafe68a264972bfdcb09  ./docs/RELEASE_1.5.40.md
 e4db22d4a498786e11cc4b5bcb98e37cbd92e40962547460209e9c855c15d4ec  ./docs/RELEASE_1.5.41.md
-abe11dbd33a5b18017aa168cee49c83792b626a379d30eab5c0f14b2fc8a6f0e  ./docs/RELEASE_1.5.42.md
+f65a3319ba2ad85fdcc59f53e52b0e353b8681b03c34b2cef90148f672d1cdf4  ./docs/RELEASE_1.5.42.md
 ff8a73c5d0cbb5c2924f0234facd946011c4f61a497c72648ab6808d0e17483e  ./docs/SNELL_V6_CN.md
 c1e2cc5e167180c4c47f95aaa1704f909e19babd7effd4b238ea975f8013467a  ./docs/TEST_REPORT_1.5.36_NAIVE_ORIGIN_IP.md
 d74a8b30ea5e7cbaa1ed9d457a2e10d9bf711ff49bb1c00d01689a1a69dd5e7e  ./docs/TEST_REPORT_1.5.37_NAIVE_IP_ONLY.md
@@ -39,7 +39,7 @@ b7a7577dd50e5400afba6b00c55356c6a208188c751020e49adad0701ae80c96  ./docs/TEST_RE
 c47c9de3eb20e6e916097c2b99bc40ecd30355d6b61a66e5a42e3fcb5dfd998d  ./docs/TWO_HOP_DEPLOY_CN.md
 ac048b977cebf43b8dff8aa41a0db55e336996ad57ce791da8b779c883b95c72  ./docs/UPGRADE_EXISTING_VPS_CN.md
 6d9b1b0fe0c07e13603ff5fb767945bebb43a5ff94111d5b4866df56cae9ea6c  ./docs/WS_TLS_ARGO_CN.md
-8d5fb666d5d5d385867b2cde735232246b2ded8f916e6a8643dec1b8ab995896  ./index.html
+d0ca95d87c6d329b304a63c4963640d01940bc03e330dd2ffb57b36c008eed19  ./index.html
 1960262ee447c7005502cda92252c5b88fd395e2073b23b1c4f5af07c3b6ca3e  ./install-config/jiedian-1.5.33-preserve.json
 157e75991ec2cc0beefb672b226f5319c69b59ea4a4a5388b572ccdc01c3e374  ./install-config/jiedian-1.5.34-replace.json
 157e75991ec2cc0beefb672b226f5319c69b59ea4a4a5388b572ccdc01c3e374  ./install-config/jiedian-1.5.36-replace.json
@@ -59,12 +59,12 @@ acaa199e095ca59001ad98a0681284c18101221ea045ce67b516c99992fc8a39  ./install_jied
 7522a28eedd79d722b3781284994308d2e28114f144d5fec550398ea83b6e744  ./install_jiedian_1.5.39.sh
 b289e93a140040208cabce3363a928200098e1a271077ff2e99978f0ca245cc7  ./install_jiedian_1.5.40.sh
 e3fa74d8e23d999e7c197a3d5430a73f243e826d13e35d5891e61b442e4cc278  ./install_jiedian_1.5.41.sh
-2e49b6453a6507f012770926009d980648e14472af7883de00299e5366309332  ./install_jiedian_1.5.42.sh
-06c03f801e3eb15501c3312acebe73f6f3d2d3754c61b40aa7ba7c53aa054dc5  ./release.json
-5a5bcf232e69bea90d16209995e5161aa38761058ef74bbf465bae4dbcb978f0  ./sb-manager-debian-alpine.sh
+431c2ce71155132effbbc1217c6f6cfbc723c697fcb5305ad6804600f504f365  ./install_jiedian_1.5.42.sh
+f92a4b58c00aab16bf2def507b3058cdaad9eb87dfa53a35cb95f9047b2595a4  ./release.json
+e8a2393e0b81da47bb7406f6e15d4f1a86a562e99522204b22437a6d83595665  ./sb-manager-debian-alpine.sh
 c2d1ee014ea4018400ad063695846cfecffd22631aaa9c8b364d964d05c11599  ./scripts/sanitize-naive-config.py
-077deb9a740f981aafbb16b099ef18fa6ea352f5e1413facb1bbdc38fa557524  ./scripts/sb-subscription.py
-5f986cee98c916f1e0c84b94737e914dd8900a413ab5be619b6c4d7edcd8922a  ./scripts/update-domain-split-hotfix.sh
+a780525e17a6c5235819c34b127f4cbdfaeeb22ca00905b2e6b0e784a4c83ad3  ./scripts/sb-subscription.py
+8b024bd9310dae9f96eded7813a6ec3abfb4c75aded72400bad8d77ac1b8b5f4  ./scripts/update-domain-split-hotfix.sh
 cc3fc65f42a66f964b7d2070b0fd638ea30d7ef552459ae8393d5f9b586cd128  ./scripts/update-manager-preserve.sh
 d14056037ae520e451b56b1e3a1acd814a48440e4dcc6b3517e308d74e5e4e37  ./tests/fixtures/installer-config-1.5.32-original.json
 9df217e8a0dea9cfbf66ec37ae36e66997ff779ae672fc4048000f0a3e5b92d9  ./tests/run-tests.sh
@@ -103,7 +103,7 @@ a0bd7cfcddec78172f6601bf6f07cb3d48ae685c9a293857174ac5e8200adfaa  ./tests/test_s
 71c81c8317a21f624088ac10c14e12c2d14d1b671e23c4582057c0b448dadbe2  ./tests/test_snell_v6.py
 54280b19f65cfa931766bc13c2f935e4e91dc491440657b291dd6909efbd2691  ./tests/test_subscription_update.py
 61afb275c693e2340132f5159ebf2c82b99bd19f86b2c35dbbed38e5c309a009  ./tests/test_tcp_tune.py
-0dfa96754854ffd0cd3ecb65a7e434a4a6bcb716cc909678e22cc8456a993157  ./tests/test_tuic.py
+68e5ce2f5c66140f0a821f6f2de4d5d190232af997fc0ac573596c2bde6320e5  ./tests/test_tuic.py
 fa5a4d41f6f12249dd23903f2ac2ce0850b17ab0079d1e8939fe493dfd96830e  ./tests/test_two_hop_deploy.py
 df87a365990e01231c98e1937b3ae72782e0bd2c3211d1d757b163987c9038a3  ./tests/test_update_lock.py
 ad2988418ee6825f851b7d83ac3fc19b3c9e0a5136c190f8a3f8cb8f774205db  ./tests/test_warp_outbound.py

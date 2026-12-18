@@ -64,7 +64,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='077deb9a740f981aafbb16b099ef18fa6ea352f5e1413facb1bbdc38fa557524'
+SUBSCRIPTION_SHA256='a780525e17a6c5235819c34b127f4cbdfaeeb22ca00905b2e6b0e784a4c83ad3'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_OUTBOUND_STATE_FILE="$APP_DIR/warp-outbound.json"
 WARP_PROXY_PORT=40000
@@ -4526,8 +4526,11 @@ except (TypeError, ValueError):
     print("TUIC UDP 端口无效。", file=sys.stderr)
     raise SystemExit(1)
 uid, password, host = state.get("tuic_uuid"), state.get("tuic_password"), state.get("tls_domain")
-if not isinstance(uid, str) or not uid or not isinstance(password, str) or not password:
-    print("TUIC UUID 或密码为空。", file=sys.stderr)
+if not isinstance(uid, str) or not re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", uid):
+    print("TUIC UUID 格式无效；应为标准 8-4-4-4-12 UUID。", file=sys.stderr)
+    raise SystemExit(1)
+if not isinstance(password, str) or not password:
+    print("TUIC 密码为空。", file=sys.stderr)
     raise SystemExit(1)
 if not isinstance(host, str) or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", host):
     print("TUIC TLS 域名无效。", file=sys.stderr)
@@ -4537,25 +4540,36 @@ if cc not in ("bbr", "cubic", "new_reno"):
     print("TUIC 拥塞控制参数无效。", file=sys.stderr)
     raise SystemExit(1)
 mode = state.get("node_ip_mode", "dual")
+if mode not in ("ipv4", "ipv6", "dual"):
+    print("TUIC 源站地址族设置无效；应为 ipv4、ipv6 或 dual。", file=sys.stderr)
+    raise SystemExit(1)
 origins = [state.get("origin_addr")] if mode == "ipv4" else ([state.get("origin_ipv6")] if mode == "ipv6" else [state.get("origin_addr"), state.get("origin_ipv6")])
 prefix = state.get("node_prefix") or state.get("node_label") or ""
 seen = set()
 for origin in origins:
+    if not isinstance(origin, str) or not origin or "%" in origin:
+        continue
     try:
         address = ipaddress.ip_address(origin)
         if mode == "ipv4" and address.version != 4: continue
         if mode == "ipv6" and address.version != 6: continue
-    except (ValueError, TypeError):
-        continue
-    server = f"[{address}]" if address.version == 6 else str(address)
-    tag = "-".join(part for part in (prefix, f"ipv{address.version}", str(address), "tuic") if part)
+        server_host = str(address)
+        family = f"ipv{address.version}"
+        server = f"[{server_host}]" if address.version == 6 else server_host
+    except ValueError:
+        if mode != "dual" or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", origin):
+            continue
+        server_host = origin
+        family = "domain"
+        server = server_host
+    tag = "-".join(part for part in (prefix, family, server_host, "tuic") if part)
     query = urlencode({"congestion_control": cc, "udp_relay_mode": "native", "alpn": "h3", "sni": host, "allow_insecure": "0"}, quote_via=quote)
     link = f"tuic://{quote(uid, safe='')}:{quote(password, safe='')}@{server}:{port}?{query}#{quote(tag, safe='')}"
     if link not in seen:
         seen.add(link)
         print(link)
 if not seen:
-    print("没有可用的数值型源站 IP；拒绝生成无效 TUIC 节点。", file=sys.stderr)
+    print("没有可用的源站 IP 或有效域名；请检查源站地址族与地址格式。", file=sys.stderr)
     raise SystemExit(1)
 PY_TUIC_URI
 }
@@ -4743,7 +4757,7 @@ sb-manager nodes\n\n'
                 printf 'TUIC 分享链接（tuic://）：\n%s\n' "$tuic_share_links"
                 printf '单独复制 TUIC 节点：sb-manager nodes tuic-copy\n\n'
             else
-                printf 'TUIC 分享链接生成失败；请检查 UUID、密码、源站地址及端口。\n\n'
+                printf 'TUIC 分享链接生成失败；请运行 sb-manager nodes tuic-copy 查看具体原因，并检查 UUID、密码、TLS 域名、源站地址族及 UDP 端口。\n\n'
             fi
         fi
 

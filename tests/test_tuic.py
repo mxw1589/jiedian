@@ -86,6 +86,9 @@ assert legacy_clash is None or b'"type": "tuic"' not in legacy_clash
 
 assert not any(node["type"] == "tuic" for node in SUB["installed_nodes"](dict(STATE, enabled_tuic=False)))
 assert not any(node["type"] == "tuic" for node in SUB["installed_nodes"](dict(STATE, tuic_congestion_control="invalid")))
+assert len([node for node in SUB["installed_nodes"](dict(STATE, tuic_port="24453")) if node["type"] == "tuic"]) == 2
+assert not any(node["type"] == "tuic" for node in SUB["installed_nodes"](dict(STATE, tuic_uuid="not-a-uuid")))
+assert not any(node["type"] == "tuic" for node in SUB["installed_nodes"](dict(STATE, tls_domain="bad domain")))
 
 print("PASS: TUIC v5 inbound schema, UDP listener check, share URI, sing-box JSON, TUIC-only subscription and Mihomo export")
 
@@ -169,3 +172,23 @@ with tempfile.TemporaryDirectory(prefix="jiedian-tuic-state-") as td:
         assert subprocess.run(["sh", str(harness)]).returncode != 0
 
 print("PASS: actual TUIC server inbound generation and state validation")
+
+# Exercise the built-in URI fallback with a hostname source and numeric-string port.
+FALLBACK = extract_function("copy_tuic_nodes_fallback", "copy_naive_nodes")
+with tempfile.TemporaryDirectory(prefix="jiedian-tuic-uri-fallback-") as td:
+    root = Path(td)
+    state_path = root / "manager.json"
+    harness = root / "fallback.sh"
+    fallback_state = dict(STATE, origin_addr="tuic.example.net", origin_ipv6="2001:db8::20",
+                          node_ip_mode="dual", tuic_port="58884")
+    state_path.write_text(json.dumps(fallback_state), encoding="utf-8")
+    harness.write_text("#!/bin/sh\nset -eu\nwarn() { :; }\nSTATE_FILE=\"" + str(state_path) + "\"\n" + FALLBACK + "\ncopy_tuic_nodes_fallback\n", encoding="utf-8")
+    result = subprocess.run(["sh", str(harness)], text=True, capture_output=True, check=True)
+    uris = [urlsplit(line) for line in result.stdout.splitlines() if line.startswith("tuic://")]
+    assert len(uris) == 2
+    assert {uri.hostname for uri in uris} == {"tuic.example.net", "2001:db8::20"}
+    assert all(uri.port == 58884 for uri in uris)
+    assert all(parse_qs(uri.query)["congestion_control"] == ["bbr"] for uri in uris)
+    assert all(parse_qs(uri.query)["sni"] == ["tls.example.com"] for uri in uris)
+
+print("PASS: TUIC fallback accepts hostname/IPv6 origins, numeric-string UDP ports and BBR URI parameters")
