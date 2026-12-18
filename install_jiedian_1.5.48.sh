@@ -1,18 +1,18 @@
 #!/bin/sh
-# Jiedian 1.5.47 installer.
+# Jiedian 1.5.48 installer.
 # Existing installations are updated in-place by default; protocol state is not rewritten.
 # Use --replace only when an explicit protocol-set replacement is intended.
 # Keeps the original detached-install behavior: the install continues after SSH disconnect.
 set -eu
 umask 077
 
-VERSION='1.5.47'
-EXPECTED_SHA256='37b50a658d29999e6f29466876fd8b267d2a81bd97157aaee460cb90b8b94421'
-RAW_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.47'
+VERSION='1.5.48'
+EXPECTED_SHA256='74b85d91c3717792b4e1e2e6758bfb6846b6960351efa8970614aaa431e0f8c7'
+RAW_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.48'
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd)
 LOCAL_MANAGER="$SCRIPT_DIR/sb-manager-debian-alpine.sh"
-CONFIG_PRESERVE="$SCRIPT_DIR/install-config/jiedian-1.5.47-preserve.json"
-CONFIG_REPLACE="$SCRIPT_DIR/install-config/jiedian-1.5.47-replace.json"
+CONFIG_PRESERVE="$SCRIPT_DIR/install-config/jiedian-1.5.48-preserve.json"
+CONFIG_REPLACE="$SCRIPT_DIR/install-config/jiedian-1.5.48-replace.json"
 CONFIG_SOURCE="$CONFIG_PRESERVE"
 FORCE_REPLACE=0
 REPAIR_WARP=0
@@ -42,7 +42,7 @@ for option in "$@"; do
             WARP_OPTION=$option ;;
         --replace) FORCE_REPLACE=1 ;;
         --repair-warp) REPAIR_WARP=1 ;;
-        *) fail '用法：sh install_jiedian_1.5.47.sh [--check] [--replace] [--repair-warp|--enable-warp|--no-warp]' ;;
+        *) fail '用法：sh install_jiedian_1.5.48.sh [--check] [--replace] [--repair-warp|--enable-warp|--no-warp]' ;;
     esac
 done
 [ "$FORCE_REPLACE" -eq 0 ] || CONFIG_SOURCE="$CONFIG_REPLACE"
@@ -58,7 +58,7 @@ else
     OS_FAMILY=unknown
 fi
 
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/jiedian-1.5.47.XXXXXX") || fail '无法创建临时目录。'
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/jiedian-1.5.48.XXXXXX") || fail '无法创建临时目录。'
 MANAGER="$WORK/sb-manager-debian-alpine.sh"
 CONFIG="$WORK/config.json"
 
@@ -110,6 +110,7 @@ for marker in \
     'WEB_PROTOCOL_POLICY=1' \
     'WEB_NODE_IP_MODE=1' \
     'WEB_UNIVERSAL_NAT_RELAY=1' \
+    'WEB_MULTI_RELAY_PROFILES=1' \
     'network_tools_menu()' \
     'network_tools_command()' \
     'network_ensure_tools()' \
@@ -118,13 +119,15 @@ for marker in \
     grep -Fq -- "$marker" "$MANAGER" || fail "管理器缺少必要功能标记：$marker。"
 done
 
-[ -s "$CONFIG_PRESERVE" ] || fail '缺少 install-config/jiedian-1.5.47-preserve.json；请解压完整 ZIP 后运行。'
-[ -s "$CONFIG_REPLACE" ] || fail '缺少 install-config/jiedian-1.5.47-replace.json；请解压完整 ZIP 后运行。'
+[ -s "$CONFIG_PRESERVE" ] || fail '缺少 install-config/jiedian-1.5.48-preserve.json；请解压完整 ZIP 后运行。'
+[ -s "$CONFIG_REPLACE" ] || fail '缺少 install-config/jiedian-1.5.48-replace.json；请解压完整 ZIP 后运行。'
 [ -s "$CONFIG_SOURCE" ] || fail '缺少本次安装所需的配置预设。'
-for tool in deploy_nat_relay.sh deploy_nat_landing.sh deploy_ss2022_landing.sh deploy_landing.sh deploy_relay.sh xray-relay.sh xray-relay-multi.sh; do
+for tool in deploy_nat_relay.sh deploy_nat_landing.sh deploy_ss2022_landing.sh deploy_landing.sh deploy_relay.sh xray-relay.sh xray-relay-multi.sh jiedian-multi-network.sh; do
     [ -s "$SCRIPT_DIR/$tool" ] || fail "ZIP 缺少网络部署工具：$tool"
     sh -n "$SCRIPT_DIR/$tool" || fail "网络部署工具语法错误：$tool"
 done
+[ -s "$SCRIPT_DIR/jiedian-multi-network.py" ] || fail 'ZIP 缺少多中转管理器 Python 文件。'
+python3 -m py_compile "$SCRIPT_DIR/jiedian-multi-network.py" || fail '多中转管理器 Python 语法检查失败。'
 cp "$CONFIG_SOURCE" "$CONFIG" || fail '复制预设配置失败。'
 chmod 0600 "$CONFIG"
 if command -v jq >/dev/null 2>&1; then
@@ -177,7 +180,7 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
     info '完整性检查模式：没有修改系统，也没有执行安装。'
     exit 0
 fi
-[ "$(id -u)" -eq 0 ] || fail '请以 root 用户执行：sudo sh install_jiedian_1.5.47.sh'
+[ "$(id -u)" -eq 0 ] || fail '请以 root 用户执行：sudo sh install_jiedian_1.5.48.sh'
 
 # Existing installations must never be treated as fresh installs by default.
 # The preserve updater swaps only the manager/helper and deliberately does not
@@ -250,7 +253,7 @@ trap 'exit 143' TERM
 SB_INSTALL_PROGRESS_FILE="$PROGRESS_FILE" SB_INSTALL_RESULTS_FILE="$RESULTS_FILE" \
     sh "$MANAGER_FILE" install-web-config "$CONFIG_FILE"
 [ -n "${SB_INSTALL_PROGRESS_FILE:-}" ] && printf '%s\n' '100% 安装完成' > "$SB_INSTALL_PROGRESS_FILE" || true
-printf '%s\n' 'Jiedian 1.5.47 协议安装 / 同步成功。'
+printf '%s\n' 'Jiedian 1.5.48 协议安装 / 同步成功。'
 SB_INSTALL
 chmod 0700 "$RUNNER"
 
@@ -343,11 +346,14 @@ info 'NaiveProxy 请导入节点列表里的 naive.json 订阅或 /etc/sing-box/
 # Install bundled network-role tools after a successful fresh install.
 NETWORK_TARGET_DIR=/usr/local/libexec/sb-manager/network
 install -d -m 0755 "$NETWORK_TARGET_DIR" || fail '无法创建网络部署工具目录。'
-for tool in deploy_nat_relay.sh deploy_nat_landing.sh deploy_ss2022_landing.sh deploy_landing.sh deploy_relay.sh xray-relay.sh xray-relay-multi.sh; do
+for tool in deploy_nat_relay.sh deploy_nat_landing.sh deploy_ss2022_landing.sh deploy_landing.sh deploy_relay.sh xray-relay.sh xray-relay-multi.sh jiedian-multi-network.sh; do
     [ -s "$SCRIPT_DIR/$tool" ] || fail "ZIP 缺少网络部署工具：$tool"
     sh -n "$SCRIPT_DIR/$tool" || fail "网络部署工具语法错误：$tool"
     install -m 0700 "$SCRIPT_DIR/$tool" "$NETWORK_TARGET_DIR/$tool" || fail "安装网络部署工具失败：$tool"
 done
+[ -s "$SCRIPT_DIR/jiedian-multi-network.py" ] || fail 'ZIP 缺少多中转管理器 Python 文件。'
+python3 -m py_compile "$SCRIPT_DIR/jiedian-multi-network.py" || fail '多中转管理器 Python 语法检查失败。'
+install -m 0700 "$SCRIPT_DIR/jiedian-multi-network.py" "$NETWORK_TARGET_DIR/jiedian-multi-network.py" || fail '安装多中转管理器失败。'
 info '中转 / 落地部署工具已安装，可运行 sb-manager network 打开部署中心。'
 
 info '完成。常用命令：'

@@ -21,11 +21,10 @@ assert "27) manager_update --check || true ;;" in shell
 assert "5) rotate_subscription_address || true ;;" in shell
 assert 'subscription_update() (' in shell and 'rotate_subscription_address() {' in shell
 push_script = (ROOT/'一键push到github.bat').read_text(encoding='utf-8')
-assert 'git merge --no-edit --no-overwrite-ignore FETCH_HEAD' in push_script
-assert 'git merge --no-edit --no-overwrite-ignore -X ours FETCH_HEAD' in push_script
-assert 'git merge --abort' in push_script
-assert 'no force push was attempted' in push_script
-assert 'Non-conflicting GitHub changes were retained' in push_script
+assert 'git clone --branch main --single-branch' in push_script
+assert 'git pull --rebase origin main' in push_script
+assert 'git push -u origin main' in push_script
+assert 'No force-push was used' in push_script
 subprocess.run(['sh','-n',str(ROOT/'sb-manager-debian-alpine.sh')],check=True)
 
 # Exercise the real command dispatch and atomic replacement with isolated

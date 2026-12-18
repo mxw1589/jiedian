@@ -1,130 +1,89 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 
+rem Jiedian Manager GitHub publisher - CMD-safe version
 set "REPO_URL=https://github.com/mxw1589/jiedian.git"
-set "REPO_SSH=git@github.com:mxw1589/jiedian.git"
-set "IN_REPO="
+set "SOURCE_DIR=%~dp0"
+set "WORK_DIR="
+set "ORIGIN_URL="
+set "BRANCH="
 
-where git >nul 2>&1 || (
-    echo [ERROR] Install Git for Windows and try again.
-    goto :finish
-)
+where git >nul 2>&1
+if errorlevel 1 goto no_git
 
-pushd "%~dp0" || goto :wrong_repo
-set "IN_REPO=1"
-if not exist ".git" goto :wrong_repo
+rem Use this folder if it is already a Git checkout; otherwise clone main.
+if exist "%SOURCE_DIR%.git\config" goto use_local
 
-set "CURRENT_REF="
-for /f "delims=" %%B in ('git symbolic-ref --quiet HEAD') do set "CURRENT_REF=%%B"
-if not "%CURRENT_REF%"=="refs/heads/main" (
-    echo [ERROR] Switch this checkout to main before pushing.
-    goto :finish
-)
+goto clone_repo
 
-set "PUSH_URL="
-for /f "delims=" %%U in ('git remote get-url --push --all origin 2^>nul') do (
-    if defined PUSH_URL goto :wrong_remote
-    if not "%%U"=="%REPO_URL%" if not "%%U"=="%REPO_SSH%" goto :wrong_remote
-    set "PUSH_URL=%%U"
-)
-if not defined PUSH_URL goto :wrong_remote
+:use_local
+set "WORK_DIR=%SOURCE_DIR%"
+goto enter_work
 
-for /f "delims=" %%P in ('git rev-parse --git-path MERGE_HEAD') do if exist "%%P" (
-    echo [ERROR] Finish or abort the current merge before pushing.
-    goto :finish
-)
+:clone_repo
+set "WORK_DIR=%TEMP%\jiedian-push-%RANDOM%-%RANDOM%"
+echo [1/5] Cloning GitHub main into a temporary working copy...
+git clone --branch main --single-branch "%REPO_URL%" "%WORK_DIR%"
+if errorlevel 1 goto failed
+echo [2/5] Syncing project files into the checkout; preserving GitHub workflows...
+robocopy "%SOURCE_DIR%" "%WORK_DIR%" /MIR /R:2 /W:2 /XD .git .github __pycache__ .pytest_cache .venv node_modules /XF *.zip *.pyc
+if errorlevel 8 goto failed
 
-rem Use --push-only to publish commits that have already been reviewed and staged separately.
-if /i "%~1"=="--push-only" goto :sync_main
-if /i "%~2"=="--push-only" goto :sync_main
+:enter_work
+pushd "%WORK_DIR%"
+if errorlevel 1 goto failed
 
-echo [1/4] Staging all repository changes...
-git add -A -- . || goto :stage_failed
+for /f "delims=" %%U in ('git remote get-url origin 2^>nul') do set "ORIGIN_URL=%%U"
+if /i "%ORIGIN_URL%"=="%REPO_URL%" goto check_branch
+if /i "%ORIGIN_URL%"=="git@github.com:mxw1589/jiedian.git" goto check_branch
+echo [ERROR] origin is not the expected repository: %ORIGIN_URL%
+goto failed_pop
 
-echo [2/4] Committing changes...
-git diff --cached --quiet --
-if errorlevel 2 goto :stage_failed
-if errorlevel 1 (
-    git commit -m "Update repository files" || goto :commit_failed
-) else (
-    echo No new changes to commit.
-)
+:check_branch
+for /f "delims=" %%B in ('git branch --show-current 2^>nul') do set "BRANCH=%%B"
+if /i not "%BRANCH%"=="main" goto wrong_branch
 
-:sync_main
-echo [3/4] Synchronizing with GitHub main...
-set "GIT_NETWORK_OPTIONS="
-git fetch --no-tags "%PUSH_URL%" refs/heads/main && goto :merge_fetched
-echo [WARN] Fetch failed. Retrying once...
-if "%PUSH_URL%"=="%REPO_URL%" set "GIT_NETWORK_OPTIONS=-c http.version=HTTP/1.1 -c protocol.version=0"
-git %GIT_NETWORK_OPTIONS% fetch --no-tags "%PUSH_URL%" refs/heads/main || goto :fetch_failed
+echo [3/5] Staging project changes...
+git add -A
+if errorlevel 1 goto failed_pop
 
-:merge_fetched
-echo [INFO] Attempting a normal three-way merge...
-git merge --no-edit --no-overwrite-ignore FETCH_HEAD
-if errorlevel 1 goto :merge_conflict
-goto :push_main
+git diff --cached --quiet
+if errorlevel 2 goto failed_pop
+if errorlevel 1 goto commit_changes
+echo No changes to commit.
+goto sync_remote
 
-:merge_conflict
-git rev-parse --verify --quiet MERGE_HEAD >nul
-if errorlevel 1 goto :merge_failed
-echo [WARN] Overlapping changes detected. Keeping local changes only for conflicting hunks...
-git merge --abort || goto :merge_abort_failed
-git merge --no-edit --no-overwrite-ignore -X ours FETCH_HEAD
-if errorlevel 1 goto :merge_retry_failed
-echo [INFO] Conflict-aware merge succeeded. Non-conflicting GitHub changes were retained; overlapping hunks use local main.
-goto :push_main
+:commit_changes
+git commit -m "Jiedian Manager: project update"
+if errorlevel 1 goto failed_pop
 
-:push_main
-echo [4/4] Pushing main to GitHub...
-git %GIT_NETWORK_OPTIONS% push -u origin refs/heads/main:refs/heads/main
-if errorlevel 1 goto :push_failed
-echo [SUCCESS] GitHub main is up to date.
-goto :success
+:sync_remote
+echo [4/5] Fetching and rebasing on GitHub main...
+git pull --rebase origin main
+if errorlevel 1 goto failed_pop
 
-:merge_failed
-echo [ERROR] Git could not merge FETCH_HEAD. No push was attempted; local commits are kept.
-goto :finish
+echo [5/5] Pushing to GitHub...
+git push -u origin main
+if errorlevel 1 goto failed_pop
 
-:merge_abort_failed
-echo [ERROR] Git could not abort the failed merge. Do not edit files until the repository status is checked.
-goto :finish
-
-:merge_retry_failed
-git rev-parse --verify --quiet MERGE_HEAD >nul && git merge --abort
-echo [ERROR] Conflict-aware merge also failed. No force push was attempted; local commits are kept.
-goto :finish
-
-:push_failed
-echo [ERROR] Push failed. Local commits are kept; no force push was attempted.
-echo Check the Git output above. If GitHub main changed during the push, run this file again.
-goto :finish
-
-:success
+echo [SUCCESS] GitHub main updated successfully.
 popd
-if /i not "%~1"=="--no-pause" if /i not "%~2"=="--no-pause" pause
+if /i not "%WORK_DIR%"=="%SOURCE_DIR%" echo Temporary checkout: "%WORK_DIR%"
+pause
 exit /b 0
 
-:wrong_repo
-echo [ERROR] Run this batch file from the root of the Git checkout.
-goto :finish
+:wrong_branch
+echo [ERROR] Current branch is "%BRANCH%". Switch to main before publishing.
+goto failed_pop
 
-:wrong_remote
-echo [ERROR] The only origin push URL must be %REPO_URL% or %REPO_SSH%.
-goto :finish
+:no_git
+echo [ERROR] Git for Windows is not installed or Git is not in PATH.
+echo Install Git for Windows, reopen this window, then run this file again.
+goto failed
 
-:stage_failed
-echo [ERROR] Could not stage changes. See the Git output above.
-goto :finish
-
-:commit_failed
-echo [ERROR] Commit failed. Check the Git output and try again.
-goto :finish
-
-:fetch_failed
-echo [ERROR] Could not fetch GitHub main after two attempts. No push was attempted; local commits are kept.
-echo If the connection was reset or timed out, check GitHub connectivity and your Git proxy settings, then try again.
-
-:finish
-if defined IN_REPO popd
-if /i not "%~1"=="--no-pause" if /i not "%~2"=="--no-pause" pause
+:failed_pop
+popd
+:failed
+echo [FAILED] Nothing was force-pushed. Check the Git error above, authentication, and merge conflicts.
+pause
 exit /b 1

@@ -151,10 +151,12 @@ acquire_manager_update_lock() {
 }
 
 [ -s "$MANAGER_SOURCE" ] || fail 'ZIP 中缺少 sb-manager-debian-alpine.sh。'
-for tool in deploy_nat_relay.sh deploy_nat_landing.sh deploy_ss2022_landing.sh deploy_landing.sh deploy_relay.sh xray-relay.sh xray-relay-multi.sh; do
+for tool in deploy_nat_relay.sh deploy_nat_landing.sh deploy_ss2022_landing.sh deploy_landing.sh deploy_relay.sh xray-relay.sh xray-relay-multi.sh jiedian-multi-network.sh; do
     [ -s "$ROOT/$tool" ] || fail "ZIP 中缺少网络部署工具：$tool"
     sh -n "$ROOT/$tool" || fail "网络部署工具语法错误：$tool"
 done
+[ -s "$ROOT/jiedian-multi-network.py" ] || fail 'ZIP 中缺少多中转管理器 Python 文件。'
+python3 -m py_compile "$ROOT/jiedian-multi-network.py" || fail '多中转管理器 Python 语法检查失败。'
 [ -s "$SUBSCRIPTION_SOURCE" ] || fail 'ZIP 中缺少 scripts/sb-subscription.py。'
 [ -s "$RELEASE_FILE" ] || fail 'ZIP 中缺少 release.json。'
 command -v python3 >/dev/null 2>&1 || fail '缺少 Python 3。'
@@ -307,11 +309,14 @@ release_manager_update_lock
 # Ship the network role tools with the manager so menu actions work after ZIP-local upgrade.
 NETWORK_TARGET_DIR=/usr/local/libexec/sb-manager/network
 install -d -m 0755 "$NETWORK_TARGET_DIR" || fail '无法创建网络部署工具目录。'
-for tool in deploy_nat_relay.sh deploy_nat_landing.sh deploy_ss2022_landing.sh deploy_landing.sh deploy_relay.sh xray-relay.sh xray-relay-multi.sh; do
+for tool in deploy_nat_relay.sh deploy_nat_landing.sh deploy_ss2022_landing.sh deploy_landing.sh deploy_relay.sh xray-relay.sh xray-relay-multi.sh jiedian-multi-network.sh; do
     [ -s "$ROOT/$tool" ] || fail "ZIP 缺少网络部署工具：$tool"
     sh -n "$ROOT/$tool" || fail "网络部署工具语法错误：$tool"
     install -m 0700 "$ROOT/$tool" "$NETWORK_TARGET_DIR/$tool" || fail "安装网络部署工具失败：$tool"
 done
+[ -s "$ROOT/jiedian-multi-network.py" ] || fail 'ZIP 中缺少多中转管理器 Python 文件。'
+python3 -m py_compile "$ROOT/jiedian-multi-network.py" || fail '多中转管理器 Python 语法检查失败。'
+install -m 0700 "$ROOT/jiedian-multi-network.py" "$NETWORK_TARGET_DIR/jiedian-multi-network.py" || fail '安装多中转管理器失败。'
 printf '%s\\n' '网络部署工具已安装：/usr/local/libexec/sb-manager/network/'
 
 if [ "$REPAIR_WARP" -eq 1 ]; then

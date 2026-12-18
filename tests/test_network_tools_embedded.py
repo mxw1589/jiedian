@@ -4,7 +4,7 @@ import base64, io, re, tarfile, subprocess, tempfile, os
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 manager=(ROOT/'sb-manager-debian-alpine.sh').read_text(encoding='utf-8')
-assert '# PROJECT_VERSION=1.5.47' in manager
+assert '# PROJECT_VERSION=1.5.48' in manager
 assert 'network_ensure_tools() {' in manager
 assert '    network_ensure_tools\n    network_script=' in manager
 m=re.search(r"network_tool_payload\(\) \{\n    base64 -d <<'JIEDIAN_NETWORK_TOOLS_B64'\n(.*?)\nJIEDIAN_NETWORK_TOOLS_B64", manager, re.S)
@@ -12,7 +12,7 @@ assert m, 'embedded network payload missing'
 data=base64.b64decode(''.join(m.group(1).split()), validate=True)
 with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tf:
     names=set(tf.getnames())
-    expected={'deploy_nat_relay.sh','deploy_nat_landing.sh','deploy_ss2022_landing.sh','deploy_landing.sh','deploy_relay.sh','xray-relay.sh','xray-relay-multi.sh'}
+    expected={'deploy_nat_relay.sh','deploy_nat_landing.sh','deploy_ss2022_landing.sh','deploy_landing.sh','deploy_relay.sh','xray-relay.sh','xray-relay-multi.sh','jiedian-multi-network.sh','jiedian-multi-network.py'}
     assert names == expected, (names, expected)
     for name in expected:
         member=tf.extractfile(name)

@@ -18,13 +18,13 @@ config = json.loads(config_path.read_text(encoding="utf-8"))
 installer_path = ROOT / "install_jiedian_1.5.40.sh"
 installer = installer_path.read_text(encoding="utf-8")
 
-assert release["version"] == "1.5.47"
+assert release["version"] == "1.5.48"
 manager_sha = hashlib.sha256(manager).hexdigest()
 assert release["sha256"] == manager_sha
 legacy_pin = re.search(r"EXPECTED_SHA256='([0-9a-f]{64})'", installer)
 assert legacy_pin and legacy_pin.group(1) != manager_sha
 assert "VERSION='1.5.40'" in installer
-assert "# PROJECT_VERSION=1.5.47" in manager_text
+assert "# PROJECT_VERSION=1.5.48" in manager_text
 for marker in (
     "WEB_CONFIG_MODE=1", "WEB_CONFIG_SCHEMA=12", "WEB_TUIC_V5=1",
     "WARP_WIREGUARD_ENDPOINT_OUTBOUND=1", "WARP_BACKEND_SELECTION=1",
