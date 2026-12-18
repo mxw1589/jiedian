@@ -1,23 +1,23 @@
-# 已有 VPS 安全原地升级（Jiedian Manager 1.5.42）
+# 已有 VPS 安全原地升级（Jiedian Manager 1.5.43）
 
-1.5.42 的一键安装器默认执行安全原地升级。检测到已有安装时，只更新管理器和订阅辅助程序，不运行协议安装 / 替换流程。
+1.5.43 的一键安装器默认执行安全原地升级。检测到已有安装时，只更新管理器和订阅辅助程序，不运行协议安装 / 替换流程。
 
 ## 1. 上传并解压完整 ZIP
 
 ```sh
-cd /root/Jiedian_Manager_v1.5.42
+cd /root/Jiedian_Manager_v1.5.43
 ```
 
 ## 2. 只读预检
 
 ```sh
-sh install_jiedian_1.5.42.sh --check
+sh install_jiedian_1.5.43.sh --check
 ```
 
 ## 3. 默认保留配置升级
 
 ```sh
-sh install_jiedian_1.5.42.sh
+sh install_jiedian_1.5.43.sh
 ```
 
 检测到已有 `/etc/sing-box/manager.json` 后，会调用 `scripts/update-manager-preserve.sh`。它更新管理器和已存在的订阅 helper，不执行 `install-web-config`，不会重建协议配置、端口、UUID、密码、证书、Cloudflare Token 或 Argo Token。
@@ -41,7 +41,7 @@ sb-manager lock-status
 默认不主动重启 WARP。如需修复现有完整 WireProxy/WGCF：
 
 ```sh
-sh install_jiedian_1.5.42.sh --repair-warp
+sh install_jiedian_1.5.43.sh --repair-warp
 ```
 
 ## 4. 部分安装状态
@@ -51,7 +51,7 @@ sh install_jiedian_1.5.42.sh --repair-warp
 ## 5. 显式替换协议（有破坏性）
 
 ```sh
-sh install_jiedian_1.5.42.sh --replace
+sh install_jiedian_1.5.43.sh --replace
 ```
 
 此命令会运行协议替换预设，移除未勾选协议，并可能更改已勾选协议的共享 TLS / Argo 参数。不是常规升级方式。

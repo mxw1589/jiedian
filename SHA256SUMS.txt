@@ -1,6 +1,6 @@
 b56048fc6ce25e30111f1fe68989871dca6185030cc363eee368659c1714b6e9  ./.gitattributes
 e437bd00967431e6dbe86c9ef4e6ced7ac427df71a71deb60403783cdc405897  ./.gitignore
-d4aab6c4f5733a552ccefc01ffc9facce9b973cd4bf4945eeb2bb645131c9060  ./README.md
+8c324d30a98aee8825503693eebd6f1b3e4c43b591877b774c21ad64ae43125e  ./README.md
 9642cebd6379b77a15f5a4dffb54fe78bb6e0288e352d9753267ee168124a2c8  ./cloudflare-edge-dns/.gitignore
 ffdffbc639b4d9230b93abb14b917263552bbbcbafe5141ca62a5a334a7bb79b  ./cloudflare-edge-dns/README.md
 a1fd3074d08df3b951ed02d4aebea0f7f5c0631ac998a1d16c436e9326e21e00  ./cloudflare-edge-dns/package.json
@@ -18,6 +18,7 @@ d40f1ceba43f4e07eab9666d5d74f4a826b4f88f74ecaaa4d163862f6ebf714b  ./docs/INSTALL
 604744e6d847e45738a75e1e84ae5bf5f9eb117a3e7b718582942a844971179c  ./docs/INSTALL_PRESET_1.5.40_CN.md
 355f0e0b49957eb62788135dfbd47b90f4d72f773f2bb2092bed1fe6921bd1d7  ./docs/INSTALL_PRESET_1.5.41_CN.md
 a869ad57f62a639effa0d88854753ad8a03faaa40b80666418ad3ad0533c4c2f  ./docs/INSTALL_PRESET_1.5.42_CN.md
+e7d73c36c4a1da0148c0a388d6579e9a368eeb5611b1c37bf3458e667f7146e9  ./docs/INSTALL_PRESET_1.5.43_CN.md
 9466ac06bf727ace6ceb792605f7b6617c80d03fac977d847cbfacc07ddb0570  ./docs/NAIVEPROXY_CN.md
 d48e67867f02427e038fd84ba195f7b99d42a6ce06849c2ea30a035a6a9b04a0  ./docs/RELEASE_1.5.18.md
 5f5374efb4dfe21a7c73689b700ef245b2d2ff8336ca859ee80e482c227e048e  ./docs/RELEASE_1.5.19.md
@@ -28,6 +29,7 @@ bfbbd1941fd23fab0d6a4719d24560f34dd1346ac8750171070896445a9b7a24  ./docs/RELEASE
 343a596a856c08cf92f4aad3ce535f70b2ff55a4adc8dafe68a264972bfdcb09  ./docs/RELEASE_1.5.40.md
 e4db22d4a498786e11cc4b5bcb98e37cbd92e40962547460209e9c855c15d4ec  ./docs/RELEASE_1.5.41.md
 f65a3319ba2ad85fdcc59f53e52b0e353b8681b03c34b2cef90148f672d1cdf4  ./docs/RELEASE_1.5.42.md
+c195f4ab81c8872fd1d7c64f48db4a5b72acddb90f1a09613f443f1640b50327  ./docs/RELEASE_1.5.43.md
 ff8a73c5d0cbb5c2924f0234facd946011c4f61a497c72648ab6808d0e17483e  ./docs/SNELL_V6_CN.md
 c1e2cc5e167180c4c47f95aaa1704f909e19babd7effd4b238ea975f8013467a  ./docs/TEST_REPORT_1.5.36_NAIVE_ORIGIN_IP.md
 d74a8b30ea5e7cbaa1ed9d457a2e10d9bf711ff49bb1c00d01689a1a69dd5e7e  ./docs/TEST_REPORT_1.5.37_NAIVE_IP_ONLY.md
@@ -36,10 +38,11 @@ b7a7577dd50e5400afba6b00c55356c6a208188c751020e49adad0701ae80c96  ./docs/TEST_RE
 1c72ca88ee1d68697b2315cf1b1756e9ad6d6478c40444e259b34cfa15aae8e1  ./docs/TEST_REPORT_1.5.40.md
 882bc330349b62e68af7effa050eca22e1c5c8c968d325da6903a6f79f9e8d80  ./docs/TEST_REPORT_1.5.41.md
 242b5f199fe5a3ce8ef329c37f9e94983a9973493399b215294244c49aff063c  ./docs/TEST_REPORT_1.5.42.md
+886d333d74b1d108e73b4a05f599d45a6955f04726f9dbb5b4a88f0ad7a35313  ./docs/TEST_REPORT_1.5.43.md
 c47c9de3eb20e6e916097c2b99bc40ecd30355d6b61a66e5a42e3fcb5dfd998d  ./docs/TWO_HOP_DEPLOY_CN.md
-ac048b977cebf43b8dff8aa41a0db55e336996ad57ce791da8b779c883b95c72  ./docs/UPGRADE_EXISTING_VPS_CN.md
+eb2e90397a4d57e704ea20a8921ebc2c2b11633877f79f0518fb715038eff836  ./docs/UPGRADE_EXISTING_VPS_CN.md
 6d9b1b0fe0c07e13603ff5fb767945bebb43a5ff94111d5b4866df56cae9ea6c  ./docs/WS_TLS_ARGO_CN.md
-d0ca95d87c6d329b304a63c4963640d01940bc03e330dd2ffb57b36c008eed19  ./index.html
+41b8eeebec762a052887e0f2e10d083b3fae7ccc9768d02c42b5033737677f31  ./index.html
 1960262ee447c7005502cda92252c5b88fd395e2073b23b1c4f5af07c3b6ca3e  ./install-config/jiedian-1.5.33-preserve.json
 157e75991ec2cc0beefb672b226f5319c69b59ea4a4a5388b572ccdc01c3e374  ./install-config/jiedian-1.5.34-replace.json
 157e75991ec2cc0beefb672b226f5319c69b59ea4a4a5388b572ccdc01c3e374  ./install-config/jiedian-1.5.36-replace.json
@@ -49,8 +52,8 @@ d0ca95d87c6d329b304a63c4963640d01940bc03e330dd2ffb57b36c008eed19  ./index.html
 157e75991ec2cc0beefb672b226f5319c69b59ea4a4a5388b572ccdc01c3e374  ./install-config/jiedian-1.5.40-replace.json
 1960262ee447c7005502cda92252c5b88fd395e2073b23b1c4f5af07c3b6ca3e  ./install-config/jiedian-1.5.41-preserve.json
 157e75991ec2cc0beefb672b226f5319c69b59ea4a4a5388b572ccdc01c3e374  ./install-config/jiedian-1.5.41-replace.json
-1960262ee447c7005502cda92252c5b88fd395e2073b23b1c4f5af07c3b6ca3e  ./install-config/jiedian-1.5.42-preserve.json
-157e75991ec2cc0beefb672b226f5319c69b59ea4a4a5388b572ccdc01c3e374  ./install-config/jiedian-1.5.42-replace.json
+1960262ee447c7005502cda92252c5b88fd395e2073b23b1c4f5af07c3b6ca3e  ./install-config/jiedian-1.5.43-preserve.json
+157e75991ec2cc0beefb672b226f5319c69b59ea4a4a5388b572ccdc01c3e374  ./install-config/jiedian-1.5.43-replace.json
 4df079cb26c90e9411224082dce692c6ffd54ba920ad9dc4e303e1bdf9326685  ./install_jiedian_1.5.33.sh
 e2ca680a7b812aac7cd1ea33b965bfa586fc75188d8f123f0e9985908e42072b  ./install_jiedian_1.5.34.sh
 93621e92d2e9181a54ba313fb6e2107ea638c496bfe844f086cf3bb77ef1dbe8  ./install_jiedian_1.5.36.sh
@@ -59,12 +62,13 @@ acaa199e095ca59001ad98a0681284c18101221ea045ce67b516c99992fc8a39  ./install_jied
 7522a28eedd79d722b3781284994308d2e28114f144d5fec550398ea83b6e744  ./install_jiedian_1.5.39.sh
 b289e93a140040208cabce3363a928200098e1a271077ff2e99978f0ca245cc7  ./install_jiedian_1.5.40.sh
 e3fa74d8e23d999e7c197a3d5430a73f243e826d13e35d5891e61b442e4cc278  ./install_jiedian_1.5.41.sh
-431c2ce71155132effbbc1217c6f6cfbc723c697fcb5305ad6804600f504f365  ./install_jiedian_1.5.42.sh
-f92a4b58c00aab16bf2def507b3058cdaad9eb87dfa53a35cb95f9047b2595a4  ./release.json
-e8a2393e0b81da47bb7406f6e15d4f1a86a562e99522204b22437a6d83595665  ./sb-manager-debian-alpine.sh
+182510275728b53bb981406223a3afb11a177f4c27abba56bdf3c2e9de8553cc  ./install_jiedian_1.5.43.sh
+863b58a3d2384defdb4af82c5a13cfbd2ed171503855166d8216564de6e559bf  ./release.json
+c39d3af7eebb1f2168fb6d5570ea81f576ba1da459cd2198839b2b3506ff72d6  ./sb-manager-debian-alpine.sh
+cf78cb42adbc00d484560d2af50bf0b29270a73601e2b87fc0fd88caf76e219f  ./scripts/diagnose-client-log.py
 c2d1ee014ea4018400ad063695846cfecffd22631aaa9c8b364d964d05c11599  ./scripts/sanitize-naive-config.py
 a780525e17a6c5235819c34b127f4cbdfaeeb22ca00905b2e6b0e784a4c83ad3  ./scripts/sb-subscription.py
-8b024bd9310dae9f96eded7813a6ec3abfb4c75aded72400bad8d77ac1b8b5f4  ./scripts/update-domain-split-hotfix.sh
+035caf9a094471c4118f41192208fc6a831ff382f3d8257b705c3a82146a2ff5  ./scripts/update-domain-split-hotfix.sh
 cc3fc65f42a66f964b7d2070b0fd638ea30d7ef552459ae8393d5f9b586cd128  ./scripts/update-manager-preserve.sh
 d14056037ae520e451b56b1e3a1acd814a48440e4dcc6b3517e308d74e5e4e37  ./tests/fixtures/installer-config-1.5.32-original.json
 9df217e8a0dea9cfbf66ec37ae36e66997ff779ae672fc4048000f0a3e5b92d9  ./tests/run-tests.sh
@@ -76,6 +80,7 @@ d54eb73da466e8f12169560cfc07ac2f3f23aa4247c506592d1f16a49f0d704a  ./tests/test_a
 6dc7c549ff27ccb7899d321eea015f9d4f111acc8aee4ef592196502ae6dc54c  ./tests/test_cf_credentials.py
 79eadeb7b08b3c37c8f2f36079e9395256f73be15132b619773ac5c9efafb3c2  ./tests/test_cf_diagnostics.py
 66261dec8cc2e66fbb51619853b6e471b8ad5c0177b647ead4e39f3ecaa6105e  ./tests/test_cli_nodes_and_argo_recovery.py
+f39ca45348a15c50b584e14bbf4217f757546abcde88bd01e862be7116dc1cfe  ./tests/test_client_log_diagnostics.py
 4fda62ba9c56b9ef4c6262d32160d310fcc8aa5795d53b7e03c6f518e185d9b0  ./tests/test_core_update.py
 0aee037aabd128b85260002a640c625bd8b89df16d1e98e9996d1953ed822bc2  ./tests/test_cron_management.py
 0eedcf64b0a4338a6cf4e473e685882b9bf56ac283b4c05295cc4c2815563fcf  ./tests/test_debian_apt.py
@@ -92,7 +97,7 @@ fc9f7a5942384118c5928c3a66235237eedc3f213980f85530dfbb90001be706  ./tests/test_i
 c8d447afb35f95f3c3feb39950af73d8b3c549e91be2d3d0e6d09e520d9889bb  ./tests/test_naive.py
 86f41922f470cd4dc5c25aa61137403ef951b02759156278dc4d81e32e2fc030  ./tests/test_naive_config_sanitizer.py
 d8951d1db0b68b6314f133c140d9752fe11e38eac8161181e772898e6bcb9ddf  ./tests/test_nat64_http01_diagnostics.py
-8dc0a9e28fc27b431b23bb7d3c7f22f5a717a26d920048e5d173e969e8170374  ./tests/test_node_batches.py
+baab7f2d17efde8a3f8a7f0d585083b15ebbcb5e17711d5aeaab9b2e460810db  ./tests/test_node_batches.py
 5e14d7ee7239f848ccbbe207bafee26773fa1bfa616cecbc7ab0e97e18eaa991  ./tests/test_node_ip_mode.py
 0f986233e536e5831d493c188f39c8ac630e3293e482e00aa38c0d02587d3e58  ./tests/test_ports.py
 5aa434db9074dda70fa334f8566a1584fb600da3a52b21587f7c4810afea817b  ./tests/test_project.py
@@ -112,4 +117,4 @@ ad2988418ee6825f851b7d83ac3fc19b3c9e0a5136c190f8a3f8cb8f774205db  ./tests/test_w
 7a20f30181a6939148197a842dbd451ed1c2159b6f7a1ca45b635cf3f0c5e900  ./tests/test_wireproxy_backend.py
 b32617be768f0a7f14b5865af63935c70aae49c215c9883df2befa35237b82ac  ./tests/test_wireproxy_endpoint_family.py
 a67e51fc021ab8db6bda8369e8e04ab6d48eb985aa82ac3d887fbc631cb6731a  ./tests/test_ws_tls_argo_connectivity.py
-4d7321b608d36c6612751644277e8c71461f02c96035d772602926ed61c31474  ./一键push到github.bat
+4d7321b608d36c6612751644277e8c71461f02c96035d772602926ed61c31474  ./╬úΓòò├ç╬ÿ├╢┬½push╧â├¬Γûægithub.bat

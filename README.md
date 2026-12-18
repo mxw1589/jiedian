@@ -1,6 +1,6 @@
-# Jiedian 管理器 1.5.42
+# Jiedian 管理器 1.5.43
 
-## 1.5.42 更新内容
+## 1.5.43 更新内容
 
 - **安全原地覆盖升级**：已有 VPS 默认只替换管理器脚本与已安装的订阅辅助程序，不执行 `install-web-config`，不重建协议集合、端口、UUID、密码、PSK、Reality 密钥、证书、Cloudflare Token 或 Argo Token。
 - **清理残留任务锁记录**：ZIP 原地更新器与 `sb-manager` 共用 `/run/lock/sb-manager.lock`。确认锁 PID 已退出或 PID 已被复用后，才会原子回收失效锁记录；检测到真实运行中的管理任务时立即停止，不删除锁、不终止进程。
@@ -14,9 +14,9 @@
 先解压完整 ZIP，再执行：
 
 ```sh
-cd /root/Jiedian_Manager_v1.5.42
-sh install_jiedian_1.5.42.sh --check
-sh install_jiedian_1.5.42.sh
+cd /root/Jiedian_Manager_v1.5.43
+sh install_jiedian_1.5.43.sh --check
+sh install_jiedian_1.5.43.sh
 ```
 
 默认只更新管理器与已安装的订阅辅助程序，不重建 sing-box 协议配置，不改变节点端口、凭据、证书或订阅 Token。
@@ -29,26 +29,26 @@ sh install_jiedian_1.5.42.sh
 如需同时修复现有 WARP：
 
 ```sh
-sh install_jiedian_1.5.42.sh --repair-warp
+sh install_jiedian_1.5.43.sh --repair-warp
 ```
 
 只有明确需要重建协议集合时，才执行破坏性的替换：
 
 ```sh
-sh install_jiedian_1.5.42.sh --replace
+sh install_jiedian_1.5.43.sh --replace
 ```
 
 `--replace` 会移除未勾选的旧协议，并可能更新已勾选协议的共享 TLS / Argo 设置；它不是普通版本升级命令。
 
-## 1.5.42 安装完整性检查
+## 1.5.43 安装完整性检查
 
 ```sh
-sh install_jiedian_1.5.42.sh --check
+sh install_jiedian_1.5.43.sh --check
 ```
 
 只读检查管理器版本与 SHA-256、功能标记、preserve / replace 两套 schema 12 预设、原地更新器锁保护、订阅 helper 哈希和 Shell 语法；不会修改 VPS。
 
-本地测试报告：[`docs/TEST_REPORT_1.5.42.md`](docs/TEST_REPORT_1.5.42.md)。
+本地测试报告：[`docs/TEST_REPORT_1.5.43.md`](docs/TEST_REPORT_1.5.43.md)。
 
 ## 1.5.38 历史更新内容
 
@@ -715,7 +715,7 @@ sb-manager domain clear
 
 在 VPS 的 root 终端运行 `sb-manager update`。新版会校验 GitHub 发布清单和脚本，并备份当前管理器。需要按保存的节点状态重建服务配置时，接着运行 `sb-manager install`。遇到旧版 WARP 导致 GitHub 无法连接时，先执行 `sb-manager warp recover` 恢复直连，更新后可用 `sb-manager warp enable` 重新启用已保存的规则。
 
-`scripts/update-domain-split-hotfix.sh` 固定校验 v1.5.42 管理器，适用于管理器已发布到 GitHub main 后的远程热修复；已有 VPS 更推荐使用 `scripts/update-manager-preserve.sh`，从 ZIP 本地安全更新且不重建协议配置。
+`scripts/update-domain-split-hotfix.sh` 固定校验 v1.5.43 管理器，适用于管理器已发布到 GitHub main 后的远程热修复；已有 VPS 更推荐使用 `scripts/update-manager-preserve.sh`，从 ZIP 本地安全更新且不重建协议配置。
 
 注意：
 - WireProxy 自动安装仅支持 Debian/Ubuntu systemd；Alpine 可继续使用已验证可用的本地 SOCKS5 代理后端，但本版不自动部署 WireProxy OpenRC 服务。
@@ -816,4 +816,19 @@ sb-manager core update
 sb-manager lock-status
 ```
 
-它会显示锁 PID、进程启动时间标识和命令行。若显示管理器仍在运行，请等待原安装任务退出；不要直接删除 `/run/lock/sb-manager.lock` 或 kill 未确认的 PID。若进程已退出或 PID 被复用，下一次正常启动或 1.5.42 ZIP 原地更新器会安全回收旧锁。更新器会保留安装日志、任务状态文件和端口历史。
+它会显示锁 PID、进程启动时间标识和命令行。若显示管理器仍在运行，请等待原安装任务退出；不要直接删除 `/run/lock/sb-manager.lock` 或 kill 未确认的 PID。若进程已退出或 PID 被复用，下一次正常启动或 1.5.43 ZIP 原地更新器会安全回收旧锁。更新器会保留安装日志、任务状态文件和端口历史。
+
+## 1.5.43 客户端日志诊断补丁
+
+对 Karing / sing-box 客户端日志进行离线分类（不会修改系统或节点配置）：
+
+```bash
+python3 scripts/diagnose-client-log.py karing.log
+```
+
+- `no route to internet` 且指向 `8.8.8.8:53` / `223.6.6.6:53`：客户端本机没有到 DNS 服务器的可用路由。先恢复默认网关、TUN/系统代理和本机防火墙；这不是 VPS 上 TUIC 分享链接生成器能够修复的问题。
+- `insecure is not supported on naive outbound`：客户端仍在使用含旧 `insecure` 字段的 Naive 配置。重新导入最新 `naive.json` / `naive-client.json`；也可先运行 `python3 scripts/sanitize-naive-config.py <客户端JSON文件>`，再导入生成的 `.sanitized.json`。不要关闭 TLS 验证。
+- TUIC `i/o timeout`：在 VPS 运行 `sb-manager nodes check` 确认 UDP 监听，并在 VPS 防火墙、云安全组和 NAT 同时放行 manager.json 中的 TUIC UDP 端口。
+- TUIC 探测 `EOF`：不等于 URI 一定错误；先确认客户端 DNS/路由正常，再检查 UDP/QUIC 路径与探测目标可达性。
+
+日志诊断只能指出故障层次，无法从客户端日志单独证明 VPS 公网 UDP 已放行。`sb-manager nodes check` 是 VPS 本机监听检查，不代替外网 UDP 握手测试。
