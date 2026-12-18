@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.43
+# PROJECT_VERSION=1.5.44
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + TUIC v5 + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11/12 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -9,6 +9,7 @@
 # WEB_CONFIG_SCHEMA=12; WEB_CONFIG_SCHEMA=11; WEB_CONFIG_SCHEMA=10; WEB_CONFIG_SCHEMA=9; WEB_CONFIG_SCHEMA=8; WEB_CONFIG_SCHEMA=7; WEB_CONFIG_SCHEMA=6; WEB_CONFIG_SCHEMA=5
 # WEB_PROTOCOL_POLICY=1; preserve unselected existing protocols or replace with selected set
 # WEB_NODE_IP_MODE=1; generate dual-stack, IPv4-only, or IPv6-only node endpoints
+# WEB_UNIVERSAL_NAT_RELAY=1; optional WireGuard TCP/UDP relay scripts support public-IP and NAT landing deployments
 # WEB_SNELL_V6=1; requires sing-box >= 1.14.0; emits protected sing-box client JSON
 # WEB_TUIC_V5=1; TLS/QUIC/UDP inbound, tuic:// links and sing-box/Mihomo subscriptions
 # WARP_WIREGUARD_ENDPOINT_OUTBOUND=1; global sing-box egress via WGCF profile and Cloudflare WARP

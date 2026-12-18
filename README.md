@@ -1,4 +1,10 @@
-# Jiedian 管理器 1.5.43
+# Jiedian 管理器 1.5.44
+
+## 1.5.44 更新内容
+
+- **独立公网 IP / NAT 通用部署**：独立公网 VPS 继续使用原生安装流程；NAT 落地模式新增 WireGuard 主动隧道与 nftables TCP/UDP 通用转发脚本，覆盖管理器默认协议端口范围，支持 TUIC v5 / SS2022 等 UDP 协议。
+- **中转与落地脚本内置**：新增 `deploy_nat_relay.sh`、`deploy_nat_landing.sh`，含密钥生成、peer 注册、开机启动、端口转发、SNAT 回程和状态检查；不覆盖 sing-box 主配置。
+- **安全原地升级**：继续保留 1.5.43 默认升级策略、节点凭据、协议配置、证书、订阅 Token、诊断记录和端口历史。
 
 ## 1.5.43 更新内容
 
@@ -14,9 +20,9 @@
 先解压完整 ZIP，再执行：
 
 ```sh
-cd /root/Jiedian_Manager_v1.5.43
-sh install_jiedian_1.5.43.sh --check
-sh install_jiedian_1.5.43.sh
+cd /root/Jiedian_Manager_v1.5.44
+sh install_jiedian_1.5.44.sh --check
+sh install_jiedian_1.5.44.sh
 ```
 
 默认只更新管理器与已安装的订阅辅助程序，不重建 sing-box 协议配置，不改变节点端口、凭据、证书或订阅 Token。
@@ -254,6 +260,15 @@ TUIC 使用 UDP/QUIC，必须放行系统防火墙和服务商云安全组中的
 ## 1.5.8 更新内容
 
 - 主菜单 `1` 和 `sb-manager nodes` 先显示 HTTPS 订阅链接，再显示各协议节点。已有 VPS 可在新版发布到 GitHub 后运行 `sb-manager update` 升级。
+
+
+## 独立公网 IP / NAT 通用部署（1.5.44）
+
+- 独立公网 IP：照常安装管理器，不需要中转。
+- NAT 落地：公网中转机运行 `sh deploy_nat_relay.sh --init`；NAT 落地机运行 `sh deploy_nat_landing.sh --init`；把落地机公钥复制回中转机运行 `sh deploy_nat_relay.sh --add-peer <公钥>`。
+- 在 NAT 落地机安装管理器时，节点公网 IPv4 填写中转机公网 IPv4，节点 IP 模式选 IPv4，协议端口使用默认 10000-65535。TUIC / SS2022 UDP 和其他 TCP 协议由同一 WireGuard + nftables 转发面承载。
+- 详细步骤、安全组端口、DNS-01 证书建议、状态检查和限制：[`docs/UNIVERSAL_PUBLIC_NAT_CN.md`](docs/UNIVERSAL_PUBLIC_NAT_CN.md)。
+- 原有 `deploy_relay.sh` / `deploy_landing.sh` Cloudflare WS TLS 专用串联方案保留不变。
 
 ## 双机串联部署工具（WS 优选 IP → 中转机 → 直连落地机）
 
@@ -715,7 +730,7 @@ sb-manager domain clear
 
 在 VPS 的 root 终端运行 `sb-manager update`。新版会校验 GitHub 发布清单和脚本，并备份当前管理器。需要按保存的节点状态重建服务配置时，接着运行 `sb-manager install`。遇到旧版 WARP 导致 GitHub 无法连接时，先执行 `sb-manager warp recover` 恢复直连，更新后可用 `sb-manager warp enable` 重新启用已保存的规则。
 
-`scripts/update-domain-split-hotfix.sh` 固定校验 v1.5.43 管理器，适用于管理器已发布到 GitHub main 后的远程热修复；已有 VPS 更推荐使用 `scripts/update-manager-preserve.sh`，从 ZIP 本地安全更新且不重建协议配置。
+`scripts/update-domain-split-hotfix.sh` 固定校验 v1.5.44 管理器，适用于管理器已发布到 GitHub main 后的远程热修复；已有 VPS 更推荐使用 `scripts/update-manager-preserve.sh`，从 ZIP 本地安全更新且不重建协议配置。
 
 注意：
 - WireProxy 自动安装仅支持 Debian/Ubuntu systemd；Alpine 可继续使用已验证可用的本地 SOCKS5 代理后端，但本版不自动部署 WireProxy OpenRC 服务。

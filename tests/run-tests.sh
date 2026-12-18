@@ -42,6 +42,7 @@ else
 fi
 sh "$ROOT/tests/test-node-export.sh"
 python3 "$ROOT/tests/test_two_hop_deploy.py"
+python3 "$ROOT/tests/test_nat_universal_deploy.py"
 python3 "$ROOT/tests/test_project.py"
 python3 "$ROOT/tests/test_ports.py"
 python3 "$ROOT/tests/test_http01.py"
