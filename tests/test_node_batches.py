@@ -80,7 +80,7 @@ apply_existing_install() {
 
 build_config() {
     printf '%s\n' "build:$ENABLE_ANYTLS,$ENABLE_WS_TLS,$ENABLE_WS_ARGO"
-    if [ "${CONFIRM:-}" = REGENERATE ]; then
+    if [ "${CONFIRM:-}" = y ]; then
         printf '%s\n' "$ANYTLS_PORT,$WS_PORT,$ARGO_PORT:$ANYTLS_PASSWORD,$WS_UUID,$ARGO_UUID:$WS_PATH,$ARGO_PATH:$ARGO_TOKEN,$ARGO_HOST"
         if [ "${ALL_PROTOCOLS:-0}" -eq 1 ]; then
             printf '%s\n' "$REALITY_UUID,$REALITY_PRIVATE,$REALITY_PUBLIC,$REALITY_SID" \
@@ -126,18 +126,19 @@ esac
     failed_remove = run("remove", "2,6", data="DELETE\n", FAIL_BUILD="1")
     assert failed_remove.returncode != 0 and "argo-removed" not in failed_remove.stdout
     assert "build:" not in run("regenerate", data="no\n").stdout
-    rotated = run("regenerate", data="REGENERATE\n")
+    assert "build:" not in run("regenerate", data="REGENERATE\n").stdout
+    rotated = run("regenerate", data="y\n")
     assert rotated.returncode == 0 and rotated.stdout.splitlines() == [
         "build:1,1,1",
         "22345,2053,23456:new-random,new-uuid,new-uuid:/ws-new-random,/ws-new-random:old-token,tunnel.example.com",
     ], rotated
-    all_nodes = run("regenerate", data="REGENERATE\n", ALL_PROTOCOLS="1")
+    all_nodes = run("regenerate", data="y\n", ALL_PROTOCOLS="1")
     assert all_nodes.returncode == 0 and all_nodes.stdout.splitlines()[-3:] == [
         "new-uuid,new-private,new-public,aabbccddeeff1122",
         "new-random,new-private,new-public,aabbccddeeff1122",
         "naive-new-random,new-random,new-random,unshaped,64",
     ], all_nodes
-    failed_rotation = run("regenerate", data="REGENERATE\n", FAIL_RANDOM="1")
+    failed_rotation = run("regenerate", data="y\n", FAIL_RANDOM="1")
     assert failed_rotation.returncode != 0 and "build:" not in failed_rotation.stdout
 
 print("PASS: batch selection, last-protocol protection, and one-apply credential rotation")

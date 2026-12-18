@@ -7342,8 +7342,8 @@ regenerate_installed_nodes() (
     load_state
     derive_runtime_needs
     msg '将为所有已安装协议轮换密码、UUID、密钥和各自的 WebSocket 路径。客户端需要刷新订阅或重新导入节点。'
-    ask_value '确认轮换？输入 REGENERATE 继续' ''
-    [ "$REPLY" = REGENERATE ] || { msg '已取消轮换。'; return 0; }
+    ask_value '确认轮换？输入 y 继续' ''
+    [ "$REPLY" = y ] || { msg '已取消轮换。'; return 0; }
     generate_install_credentials rotate
     build_config || return 1
     show_nodes with-subscriptions
