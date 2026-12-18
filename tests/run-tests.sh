@@ -89,3 +89,5 @@ python3 "$ROOT/tests/test_wireproxy_backend.py"
 python3 "$ROOT/tests/test_wireproxy_endpoint_family.py"
 
 python3 "$ROOT/tests/test_cf_diagnostics.py"
+
+python3 "$ROOT/tests/test_network_role_menu.py"

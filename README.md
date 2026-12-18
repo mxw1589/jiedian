@@ -1,4 +1,34 @@
-# Jiedian 管理器 1.5.44
+# Jiedian 管理器 1.5.46
+
+## 1.5.46 更新内容
+
+- **中转 / 落地命令行整合**：`sb-manager network` 菜单新增 Xray WS+TLS 单落地与多落地部署入口。
+- **多落地节点管理**：可增量添加 SS-2022 或 VLESS + REALITY 落地节点，并从菜单查看节点信息、删除单条转发规则或卸载 Xray 中转服务。
+- **安装与更新自动部署工具**：全新安装器和保留式更新器会把 Xray 脚本复制到 `/usr/local/libexec/sb-manager/network/`。
+- **兼容原有部署方式**：WireGuard NAT 通用 TCP/UDP 转发、sing-box 独立落地和 Cloudflare WS TLS 脚本继续保留。默认升级仍只更新管理器与辅助工具，不重建原有 sing-box 节点。
+
+### 1.5.46 升级命令
+
+```sh
+cd /root/Jiedian_Manager_v1.5.46
+sh install_jiedian_1.5.46.sh --check
+sh install_jiedian_1.5.46.sh
+
+# 打开中转 / 落地部署菜单
+sb-manager network
+```
+
+### Xray 命令行入口
+
+```sh
+sb-manager network xray-relay       # 单落地 WS+TLS 中转
+sb-manager network xray-multi       # 增量添加多落地节点
+sb-manager network xray-info        # 查看节点信息
+sb-manager network xray-delete      # 删除一条多落地规则
+sb-manager network xray-uninstall   # 卸载 Xray 中转服务（会再次确认）
+```
+
+## 历史版本 1.5.44
 
 ## 1.5.44 更新内容
 

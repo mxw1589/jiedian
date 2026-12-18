@@ -1,4 +1,4 @@
-# Jiedian Manager 1.5.44：独立公网 IP / NAT 通用部署
+# Jiedian Manager 1.5.45：独立公网 IP / NAT 通用部署
 
 ## 模式说明
 
@@ -14,7 +14,7 @@
 将完整 ZIP 解压到中转机，然后：
 
 ```sh
-cd /root/Jiedian_Manager_v1.5.44
+cd /root/Jiedian_Manager_v1.5.45
 sudo sh deploy_nat_relay.sh --init
 ```
 
@@ -32,7 +32,7 @@ sudo sh deploy_nat_relay.sh --init
 把完整 ZIP 上传并解压到 NAT 落地机：
 
 ```sh
-cd /root/Jiedian_Manager_v1.5.44
+cd /root/Jiedian_Manager_v1.5.45
 sudo sh deploy_nat_landing.sh --init
 ```
 
@@ -41,7 +41,7 @@ sudo sh deploy_nat_landing.sh --init
 ### 3. 回到中转机登记落地机
 
 ```sh
-cd /root/Jiedian_Manager_v1.5.44
+cd /root/Jiedian_Manager_v1.5.45
 sudo sh deploy_nat_relay.sh --add-peer <落地机公钥>
 sudo sh deploy_nat_relay.sh --status
 ```
@@ -54,7 +54,7 @@ sudo sh deploy_nat_landing.sh --status
 
 ### 4. 在 NAT 落地机安装 Jiedian Manager
 
-在 NAT 落地机照常安装 Jiedian Manager 1.5.44。安装向导中的：
+在 NAT 落地机照常安装 Jiedian Manager 1.5.45。安装向导中的：
 
 - 节点 IP 模式选择 **IPv4**。
 - 源站公网 IPv4 填写 **中转机公网 IPv4**（不是 NAT 落地机的内网地址，也不是运营商共享出口地址）。
@@ -98,3 +98,6 @@ systemctl status wg-quick@jiedian0
 ## 原有 Cloudflare 双机脚本
 
 `deploy_relay.sh` / `deploy_landing.sh` 保留原有 Cloudflare WS TLS → VLESS Reality 专用方案；本次新增的 `deploy_nat_relay.sh` / `deploy_nat_landing.sh` 才是通用 TCP+UDP NAT 转发方案。
+
+
+从 1.5.45 起，以上部署脚本已集成到主菜单「中转 / 落地部署中心」（选项 31），也可执行 `sb-manager network`。

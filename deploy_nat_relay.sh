@@ -1,5 +1,5 @@
 #!/bin/sh
-# Jiedian Manager universal NAT/public relay (WireGuard + nftables), v1.5.44
+# Jiedian Manager universal NAT/public relay (WireGuard + nftables), v1.5.45
 set -eu
 umask 077
 WG_IF=jiedian0
@@ -17,7 +17,7 @@ SSH_PORT=22
 msg(){ printf '%s\n' "$*"; }
 fail(){ printf '[错误] %s\n' "$*" >&2; exit 1; }
 usage(){ cat <<'HELP'
-Jiedian 1.5.44 通用 NAT 中转机
+Jiedian 1.5.45 通用 NAT 中转机
   sh deploy_nat_relay.sh --init       初始化公网中转机（WireGuard + TCP/UDP DNAT）
   sh deploy_nat_relay.sh --add-peer <落地机公钥> 绑定 NAT 落地机
   sh deploy_nat_relay.sh --status     查看隧道和转发状态
@@ -88,6 +88,7 @@ UNIT
   systemctl daemon-reload
   systemctl enable "$SERVICE" >/dev/null
   if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then
+    ufw allow "$WG_PORT/udp" >/dev/null
     ufw route allow in on "$iface" out on "$WG_IF" to "$WG_LANDING_IP" port "$start:$end" proto tcp >/dev/null
     ufw route allow in on "$iface" out on "$WG_IF" to "$WG_LANDING_IP" port "$start:$end" proto udp >/dev/null
     msg '已为活动 UFW 添加 TCP/UDP 路由放行规则。'

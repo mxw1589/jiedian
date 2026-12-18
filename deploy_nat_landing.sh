@@ -1,5 +1,5 @@
 #!/bin/sh
-# Jiedian Manager universal NAT landing (WireGuard outbound peer), v1.5.44
+# Jiedian Manager universal NAT landing (WireGuard outbound peer), v1.5.45
 set -eu
 umask 077
 WG_IF=jiedian0
@@ -12,7 +12,7 @@ WG_PORT=51820
 msg(){ printf '%s\n' "$*"; }
 fail(){ printf '[错误] %s\n' "$*" >&2; exit 1; }
 usage(){ cat <<'HELP'
-Jiedian 1.5.44 通用 NAT 落地机
+Jiedian 1.5.45 通用 NAT 落地机
   sh deploy_nat_landing.sh --init      初始化 NAT 落地机主动 WireGuard 隧道
   sh deploy_nat_landing.sh --status    查看隧道状态
   sh deploy_nat_landing.sh --self-test 静态测试，不修改系统

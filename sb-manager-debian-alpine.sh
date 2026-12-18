@@ -1,6 +1,6 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.44
+# PROJECT_VERSION=1.5.46
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + TUIC v5 + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
 # CLI port conflicts may fall back; web Schema 7/8/9/10/11/12 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
@@ -9,7 +9,7 @@
 # WEB_CONFIG_SCHEMA=12; WEB_CONFIG_SCHEMA=11; WEB_CONFIG_SCHEMA=10; WEB_CONFIG_SCHEMA=9; WEB_CONFIG_SCHEMA=8; WEB_CONFIG_SCHEMA=7; WEB_CONFIG_SCHEMA=6; WEB_CONFIG_SCHEMA=5
 # WEB_PROTOCOL_POLICY=1; preserve unselected existing protocols or replace with selected set
 # WEB_NODE_IP_MODE=1; generate dual-stack, IPv4-only, or IPv6-only node endpoints
-# WEB_UNIVERSAL_NAT_RELAY=1; optional WireGuard TCP/UDP relay scripts support public-IP and NAT landing deployments
+# WEB_UNIVERSAL_NAT_RELAY=1; integrated network-role menu: public relay, NAT landing, SS-2022 landing, legacy WS/Reality chain
 # WEB_SNELL_V6=1; requires sing-box >= 1.14.0; emits protected sing-box client JSON
 # WEB_TUIC_V5=1; TLS/QUIC/UDP inbound, tuic:// links and sing-box/Mihomo subscriptions
 # WARP_WIREGUARD_ENDPOINT_OUTBOUND=1; global sing-box egress via WGCF profile and Cloudflare WARP
@@ -9108,6 +9108,78 @@ domain_suffix_menu() {
     esac
 }
 
+NETWORK_TOOLS_DIR=/usr/local/libexec/sb-manager/network
+network_tool_path() {
+    case "$1" in
+        relay) printf '%s\n' "$NETWORK_TOOLS_DIR/deploy_nat_relay.sh" ;;
+        nat-landing) printf '%s\n' "$NETWORK_TOOLS_DIR/deploy_nat_landing.sh" ;;
+        ss2022-landing) printf '%s\n' "$NETWORK_TOOLS_DIR/deploy_ss2022_landing.sh" ;;
+        reality-landing) printf '%s\n' "$NETWORK_TOOLS_DIR/deploy_landing.sh" ;;
+        ws-relay) printf '%s\n' "$NETWORK_TOOLS_DIR/deploy_relay.sh" ;;
+        xray-relay) printf '%s\n' "$NETWORK_TOOLS_DIR/xray-relay.sh" ;;
+        xray-multi) printf '%s\n' "$NETWORK_TOOLS_DIR/xray-relay-multi.sh" ;;
+        *) return 1 ;;
+    esac
+}
+network_run_tool() {
+    network_role=$1; shift
+    network_script=$(network_tool_path "$network_role") || err "未知网络角色：$network_role"
+    [ -x "$network_script" ] || err "网络部署工具缺失：$network_script。请重新安装/升级 Jiedian Manager 1.5.46。"
+    sh "$network_script" "$@"
+}
+network_tools_menu() {
+    while :; do
+        printf '\n========== Jiedian 中转 / 落地部署中心 =========='
+        printf '\n当前版本：1.5.46 | 原有 sing-box 节点配置不会被这些独立部署脚本覆盖。\n'
+        printf '1. 公网中转机初始化（WireGuard + TCP/UDP 转发）\n'
+        printf '2. NAT 落地机接入（主动 WireGuard 隧道）\n'
+        printf '3. 公网中转机状态检查\n'
+        printf '4. NAT 落地机状态检查\n'
+        printf '5. SS-2022 独立落地部署（TCP/UDP）\n'
+        printf '6. VLESS Reality 落地部署（旧式双机链路）\n'
+        printf '7. sing-box Cloudflare WS TLS 中转部署（VLESS Reality 落地）\n'
+        printf '8. Xray Cloudflare WS TLS 中转（单落地：VLESS Reality）\n'
+        printf '9. Xray 多落地中转（SS-2022 / VLESS Reality，可增量添加）\n'
+        printf '10. 查看 Xray 中转节点信息\n'
+        printf '11. 删除 Xray 多落地中的一条规则\n'
+        printf '12. 卸载 Xray 中转服务（危险操作，二次确认）\n'
+        printf '0. 返回主菜单\n请选择：'
+        IFS= read -r network_choice || network_choice=0
+        case "$network_choice" in
+            1) network_run_tool relay --init ;;
+            2) network_run_tool nat-landing --init ;;
+            3) network_run_tool relay --status ;;
+            4) network_run_tool nat-landing --status ;;
+            5) network_run_tool ss2022-landing --init ;;
+            6) network_run_tool reality-landing ;;
+            7) network_run_tool ws-relay ;;
+            8) network_run_tool xray-relay ;;
+            9) network_run_tool xray-multi ;;
+            10) network_run_tool xray-multi --info ;;
+            11) network_run_tool xray-multi --del ;;
+            12) network_run_tool xray-multi --uninstall ;;
+            0|q|Q) return 0 ;;
+            *) warn '无效选项。' ;;
+        esac
+        printf '\n按回车返回网络部署菜单…'; IFS= read -r _network_pause || true
+    done
+}
+network_tools_command() {
+    if [ "$#" -eq 0 ] || [ "${1:-}" = menu ]; then network_tools_menu; return 0; fi
+    role=$1; shift
+    case "$role" in
+        relay|nat-landing|ss2022-landing|reality-landing|ws-relay|xray-relay|xray-multi) network_run_tool "$role" "$@" ;;
+        xray-info) network_run_tool xray-multi --info ;;
+        xray-delete) network_run_tool xray-multi --del ;;
+        xray-uninstall) network_run_tool xray-multi --uninstall ;;
+        status)
+            network_run_tool relay --status
+            network_run_tool nat-landing --status
+            ;;
+        *) err '用法：sb-manager network [menu|relay|nat-landing|ss2022-landing|reality-landing|ws-relay|xray-relay|xray-multi|xray-info|xray-delete|xray-uninstall|status] [脚本参数]' ;;
+    esac
+}
+
 menu() {
     need_root
     load_state
@@ -9171,6 +9243,7 @@ menu() {
         printf '28. 更新管理器、应用现有配置及刷新订阅程序\n'
         printf '29. 卸载 sing-box 和本脚本配置\n'
         printf '30. 退出\n'
+        printf '31. 中转 / 落地部署中心（公网 IP / NAT 通用）\n'
         printf '请选择：'
         IFS= read -r choice || choice=30
         case "$choice" in
@@ -9220,6 +9293,7 @@ menu() {
             28) update_and_apply || true ;;
             29) if confirm_uninstall; then uninstall_manager; exit 0; fi ;;
             30|0) exit 0 ;;
+            31) network_tools_menu ;;
             *) warn '无效选项。' ;;
         esac
     done
@@ -9307,6 +9381,11 @@ main() {
     if [ "${1:-}" = version ] || [ "${1:-}" = --version ]; then
         manager_show_version
         return 0
+    fi
+    if [ "${1:-}" = network ]; then
+        shift
+        network_tools_command "$@"
+        return $?
     fi
     if [ -z "${1:-}" ]; then
         acquire_manager_lock wait
