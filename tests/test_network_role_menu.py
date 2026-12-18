@@ -2,7 +2,7 @@ from pathlib import Path
 import subprocess
 ROOT=Path(__file__).resolve().parents[1]
 manager=(ROOT/'sb-manager-debian-alpine.sh').read_text()
-required=['network_tools_menu()','network_tools_command()','network_run_tool()','network_tools_menu ;;','31. 中转 / 落地部署中心','network_tools_command "$@"','xray-relay.sh','xray-relay-multi.sh','xray-info','xray-delete','xray-uninstall','1.5.46']
+required=['network_tools_menu()','network_tools_command()','network_run_tool()','network_ensure_tools()','JIEDIAN_NETWORK_TOOLS_B64','network_tools_menu ;;','31. 中转 / 落地部署中心','network_tools_command "$@"','xray-relay.sh','xray-relay-multi.sh','xray-info','xray-delete','xray-uninstall','1.5.47']
 for token in required: assert token in manager, token
 scripts=['deploy_nat_relay.sh','deploy_nat_landing.sh','deploy_ss2022_landing.sh','deploy_landing.sh','deploy_relay.sh','xray-relay.sh','xray-relay-multi.sh']
 for name in scripts:
@@ -22,10 +22,10 @@ for name in ('xray-relay.sh','xray-relay-multi.sh'):
  assert "CONFIG_FILE=\"$CONFIG_DIR/config.json\"" in text
 assert 'install -m 0700 "$ROOT/$tool" "$NETWORK_TARGET_DIR/$tool"' in (ROOT/'scripts/update-manager-preserve.sh').read_text()
 assert 'xray-relay.sh xray-relay-multi.sh' in (ROOT/'scripts/update-manager-preserve.sh').read_text()
-installer=(ROOT/'install_jiedian_1.5.46.sh').read_text()
-assert "VERSION='1.5.46'" in installer
+installer=(ROOT/'install_jiedian_1.5.47.sh').read_text()
+assert "VERSION='1.5.47'" in installer
 assert 'network_tools_menu()' in installer
 assert 'xray-relay.sh xray-relay-multi.sh' in installer
-assert (ROOT/'install-config/jiedian-1.5.46-preserve.json').is_file()
-assert (ROOT/'install-config/jiedian-1.5.46-replace.json').is_file()
+assert (ROOT/'install-config/jiedian-1.5.47-preserve.json').is_file()
+assert (ROOT/'install-config/jiedian-1.5.47-replace.json').is_file()
 print('PASS: integrated network-role menu, Xray single/multi relay CLI routes, helper deployment and versioned installer')

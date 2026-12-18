@@ -1,18 +1,22 @@
-# Jiedian 管理器 1.5.46
+# Jiedian 管理器 1.5.47
 
-## 1.5.46 更新内容
+## 1.5.47 更新内容
+
+- 修复网络部署菜单已显示但 `/usr/local/libexec/sb-manager/network/` 下脚本未安装的问题。管理器内置七个部署脚本，缺失时自动恢复并进行 Shell 语法检查。
+- 完整 ZIP 安装与 ZIP 本地保留式升级仍会安装辅助脚本。
+
 
 - **中转 / 落地命令行整合**：`sb-manager network` 菜单新增 Xray WS+TLS 单落地与多落地部署入口。
 - **多落地节点管理**：可增量添加 SS-2022 或 VLESS + REALITY 落地节点，并从菜单查看节点信息、删除单条转发规则或卸载 Xray 中转服务。
 - **安装与更新自动部署工具**：全新安装器和保留式更新器会把 Xray 脚本复制到 `/usr/local/libexec/sb-manager/network/`。
 - **兼容原有部署方式**：WireGuard NAT 通用 TCP/UDP 转发、sing-box 独立落地和 Cloudflare WS TLS 脚本继续保留。默认升级仍只更新管理器与辅助工具，不重建原有 sing-box 节点。
 
-### 1.5.46 升级命令
+### 1.5.47 升级命令
 
 ```sh
-cd /root/Jiedian_Manager_v1.5.46
-sh install_jiedian_1.5.46.sh --check
-sh install_jiedian_1.5.46.sh
+cd /root/Jiedian_Manager_v1.5.47
+sh install_jiedian_1.5.47.sh --check
+sh install_jiedian_1.5.47.sh
 
 # 打开中转 / 落地部署菜单
 sb-manager network
