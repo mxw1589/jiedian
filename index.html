@@ -258,7 +258,7 @@
 "use strict";
 const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.42";
 const EXPECTED_VERSION="1.5.42";
-const EXPECTED_SHA256="027fb4abf44280df49246dcdefafa1c809843b50274ef9c532f9f942ec7a2ddf";
+const EXPECTED_SHA256="33f767eb086a9a476d5a697dc7121a982d414796e61f77813181401fe9bc2286";
 const UNINSTALL_COMMAND="sb-manager uninstall";
 const INVALID_PORT_MESSAGE="已启用协议的手动端口必须是 1024–65535 的整数。";
 const $=id=>document.getElementById(id);
@@ -539,6 +539,7 @@ require_marker 'WEB_NODE_IP_MODE=1'
 require_marker 'WEB_SNELL_V6=1'
 require_marker 'WEB_TUIC_V5=1'
 require_marker 'WEB_HY2=1'
+require_marker 'TCP_TUNE_LOSSY_ADVISE=1'
 require_marker 'WARP_WIREGUARD_ENDPOINT_OUTBOUND=1'
 require_marker 'WEB_WS_PREFERENCES=1'
 require_marker 'WEB_PORT_REUSE=1'

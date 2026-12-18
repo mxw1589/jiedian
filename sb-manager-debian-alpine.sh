@@ -12,6 +12,7 @@
 # WEB_SNELL_V6=1; requires sing-box >= 1.14.0; emits protected sing-box client JSON
 # WEB_TUIC_V5=1; TLS/QUIC/UDP inbound, tuic:// links and sing-box/Mihomo subscriptions
 # WEB_HY2=1; Hysteria2 QUIC/UDP inbound, hysteria2:// links and sing-box/Mihomo subscriptions
+# TCP_TUNE_LOSSY_ADVISE=1; lossy-route TCP/UDP tuning profile and dedicated-IP/NAT speed advisor
 # WARP_WIREGUARD_ENDPOINT_OUTBOUND=1; global sing-box egress via WGCF profile and Cloudflare WARP
 # WEB_WS_PREFERENCES=1
 # CF_DIAGNOSTICS=1; direct IPv4/IPv6, Cloudflare challenge and WARP comparison
@@ -65,7 +66,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='11111f602ec3b41e4bae3ecfa86b92e5b1fd6c71c12e2a4da630298eeb70801e'
+SUBSCRIPTION_SHA256='cef4bab09bac035ef93b235de2322da5a388bd6aa5de2f714ffd8594ffa354fa'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_OUTBOUND_STATE_FILE="$APP_DIR/warp-outbound.json"
 WARP_PROXY_PORT=40000
@@ -589,11 +590,16 @@ tcp_tune_normalize_value() {
 tcp_tune_buffer_for_bandwidth() {
     tune_bw=$1
     tune_region=$2
-    case "$tune_region" in asia|overseas) ;; *) return 1 ;; esac
+    case "$tune_region" in asia|overseas|lossy) ;; *) return 1 ;; esac
     case "$tune_bw" in ''|*[!0-9]*) return 1 ;; esac
     [ "$tune_bw" -ge 1 ] 2>/dev/null && [ "$tune_bw" -le 100000 ] 2>/dev/null || return 1
 
-    if [ "$tune_region" = overseas ]; then
+    if [ "$tune_region" = lossy ]; then
+        if [ "$tune_bw" -lt 200 ]; then tune_buffer=24
+        elif [ "$tune_bw" -lt 500 ]; then tune_buffer=48
+        else tune_buffer=64
+        fi
+    elif [ "$tune_region" = overseas ]; then
         case "$tune_bw" in
             100) tune_buffer=8 ;;
             200) tune_buffer=16 ;;
@@ -678,7 +684,7 @@ tcp_tune_build_desired() {
     tune_region=${3:-asia}
     tune_buffer_mb=$(tcp_tune_buffer_for_bandwidth "$tune_bandwidth" "$tune_region") ||
         err '带宽或地区参数无效。用法：
-sb-manager tcp-tune apply <Mbps> <asia|overseas>'
+sb-manager tcp-tune apply <Mbps> <asia|overseas|lossy>'
     tune_meminfo=${TCP_TUNE_MEMINFO_FILE:-/proc/meminfo}
     tune_mem_kb=$(awk '/^MemTotal:/ {print $2; exit}' "$tune_meminfo" 2>/dev/null || true)
     case "$tune_mem_kb" in ''|*[!0-9]*) err '无法读取物理内存；未修改任何 TCP 参数。' ;; esac
@@ -977,12 +983,63 @@ tcp_tune_status() {
     [ -s "$TCP_TUNE_BACKUP_FILE" ] && printf '原值备份：%s\n' "$TCP_TUNE_BACKUP_FILE" || printf '原值备份：无\n'
 }
 
+tcp_tune_is_nat_host() {
+    nat_local_v4=$(ip -o -4 addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1 || true)
+    case "$nat_local_v4" in
+        10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[0-1].*|100.6[4-9].*|100.[7-9][0-9].*|100.1[0-1][0-9].*|100.12[0-7].*)
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+tcp_tune_advise() {
+    advise_cc=$(tcp_tune_read_value net.ipv4.tcp_congestion_control 2>/dev/null || printf unknown)
+    advise_qdisc=$(tcp_tune_read_value net.core.default_qdisc 2>/dev/null || printf unknown)
+    advise_rmem=$(tcp_tune_read_value net.core.rmem_max 2>/dev/null || printf unknown)
+    printf '\n========== 线路诊断与提速建议 ==========\n'
+    if tcp_tune_is_nat_host; then
+        printf '网络类型：NAT VPS（检测到私网/CGNAT IPv4 地址）\n'
+    else
+        printf '网络类型：独立公网 IP VPS（未检测到私网 IPv4）\n'
+    fi
+    printf '当前内核拥塞控制：%s | qdisc：%s | rmem_max：%s\n' "$advise_cc" "$advise_qdisc" "$advise_rmem"
+    if [ "$advise_cc" != bbr ]; then
+        printf '• [必做] 未启用 BBR，建议在主菜单开启 BBR + fq（垃圾线路提速最明显）。\n'
+    fi
+    if tcp_tune_is_nat_host; then
+        cat <<'EOF'
+• [NAT VPS 垃圾线路提速方案]
+  1. 商家放行 UDP 映射端口时：优先启用 Hysteria2 或 TUIC v5（UDP/QUIC 抗丢包远强于 TCP）；
+     动态公网 IP 可把源站地址填为 DDNS 域名，本脚本已支持自动生成链接。
+  2. 商家禁 UDP 或直连丢包严重时：改用 VLESS WS TLS + Cloudflare 优选 IP（或 Argo 隧道），
+     让流量走 Cloudflare 边缘节点绕开直连垃圾路由。
+  3. 极致稳定方案：用项目内的 deploy_relay.sh + deploy_landing.sh，买一台低价亚太/国内优化
+     中转机做前置入口，把当前 NAT VPS 当作纯落地机。
+  4. 内核缓冲调优：运行 sb-manager tcp-tune apply <带宽Mbps> lossy（自动按内存 1/32 封顶）。
+EOF
+    else
+        cat <<'EOF'
+• [独立 IP VPS 垃圾线路提速方案]
+  1. 内核调优：运行 sb-manager tcp-tune apply <带宽Mbps> lossy（大缓冲 + MTU 探测，适合高丢包/跨洋）。
+  2. 协议首选：优先 Hysteria2（QUIC/UDP 抗丢包最强）或 TUIC v5 (bbr)；记得放行 UDP 端口。
+  3. TCP 备选：VLESS + Reality 或 AnyTLS（依赖 BBR+fq，抗干扰好）。
+  4. 直连晚高峰爆炸时：用 VLESS WS TLS + Cloudflare 优选 IP / Argo 隧道，或用 deploy_relay.sh 做中转。
+EOF
+    fi
+}
+
 tcp_tune_command() {
     tune_action=${1:-status}
     [ "$#" -gt 0 ] && shift || true
     case "$tune_action" in
         status)
             tcp_tune_status
+            ;;
+        advise)
+            tcp_tune_advise
             ;;
         apply)
             tune_bandwidth=${1:-}
@@ -992,9 +1049,9 @@ tcp_tune_command() {
                 IFS= read -r tune_bandwidth || tune_bandwidth=
             fi
             if [ -z "$tune_region" ]; then
-                printf '线路地区：1 亚太（默认）  2 美国/欧洲：'
+                printf '线路地区：1 亚太（默认）  2 美国/欧洲  3 垃圾线路/高丢包(lossy)：'
                 IFS= read -r tune_region_choice || tune_region_choice=1
-                case "$tune_region_choice" in 2) tune_region=overseas ;; *) tune_region=asia ;; esac
+                case "$tune_region_choice" in 2) tune_region=overseas ;; 3) tune_region=lossy ;; *) tune_region=asia ;; esac
             fi
             tcp_tune_apply "$tune_bandwidth" "$tune_region"
             ;;
@@ -1010,12 +1067,14 @@ tcp_tune_command() {
             cat <<'EOF'
 用法：
   sb-manager tcp-tune status
-  sb-manager tcp-tune apply <带宽Mbps> [asia|overseas]
+  sb-manager tcp-tune apply <带宽Mbps> [asia|overseas|lossy]
+  sb-manager tcp-tune advise
   sb-manager tcp-tune restore
 
 示例：
   sb-manager tcp-tune apply 1000 asia
   sb-manager tcp-tune apply 500 overseas
+  sb-manager tcp-tune apply 500 lossy
 EOF
             ;;
         *)
@@ -1027,12 +1086,13 @@ sb-manager tcp-tune help'
 
 tcp_tune_menu() {
     tcp_tune_status
-    printf '\nTCP 调优：1应用/更新 2查看状态 3恢复原参数 0返回：'
+    printf '\nTCP 调优：1应用/更新 2查看状态 3恢复原参数 4线路诊断与提速建议 0返回：'
     IFS= read -r tune_choice || tune_choice=0
     case "$tune_choice" in
         1) tcp_tune_command apply ;;
         2) tcp_tune_status ;;
         3) tcp_tune_command restore ;;
+        4) tcp_tune_advise ;;
         0) return 0 ;;
         *) warn '无效选项。' ;;
     esac
@@ -1409,7 +1469,7 @@ assign_ports() {
     used_ports=""
     reserved_ports=""
     if [ "${web_schema:-}" = 7 ] || [ "${web_schema:-}" = 8 ] || [ "${web_schema:-}" = 9 ] || [ "${web_schema:-}" = 10 ] || [ "${web_schema:-}" = 11 ] || [ "$PORT_HISTORY" != '{}' ]; then
-        reserved_ports="$TROJAN_PORT $ANYTLS_PORT $WS_PORT $ARGO_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT $HY2_PORT"
+        reserved_ports="$TROJAN_PORT $ANYTLS_PORT $WS_PORT $ARGO_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT ${HY2_PORT:-}"
     fi
     if [ "$PORT_HISTORY" != '{}' ] && [ "${web_replace_config:-0}" = 0 ]; then
         reserve_history_port "$ENABLE_ANYTLS" "$ANYTLS_PORT" anytls 0; ANYTLS_PORT=${history_choice:-$ANYTLS_PORT}
@@ -1537,7 +1597,7 @@ ask_ports() {
         TUIC_PORT=$REPLY
     else TUIC_PORT=""; fi
     if [ "${ENABLE_HY2:-0}" = 1 ]; then
-        ask_value 'Hysteria2 UDP 端口（留空自动分配）' "$HY2_PORT"
+        ask_value 'Hysteria2 UDP 端口（留空自动分配）' "${HY2_PORT:-}"
         HY2_PORT=$REPLY
     else HY2_PORT=""; fi
 }
@@ -2784,18 +2844,10 @@ issue_http_cert() {
     fi
     acme_issue_status=$(cat "$acme_issue_status_file" 2>/dev/null || printf 1)
     rm -f "$acme_issue_status_file"
-    if [ "$acme_issue_status" -ne 0 ] && [ "$acme_issue_status" -ne 2 ] &&
-       [ -r "$acme_issue_log" ] &&
-       grep -q 'Domain key exists, do you want to overwrite it' "$acme_issue_log"; then
-        warn '检测到残留或未完成的域名私钥；正在使用 --force 重新申请 HTTP-01 证书。'
-        set -- "$@" --force
-        if ! run_http01_issue_logged "$acme_issue_log" "$acme_issue_status_file" \
-            run_with_timeout 300 "$acme_bin" "$@"; then
-            warn '无法记录 HTTP-01 ACME 执行状态；请检查系统 tee、临时目录和权限。'
-            rm -f "$acme_issue_status_file"
-            warn "诊断输出保留在：$acme_issue_log"
-            return 1
-        fi
+    if [ "$acme_issue_status" != 0 ] && [ "$acme_issue_status" != 2 ] && grep -qi 'Domain key exists' "$acme_issue_log" 2>/dev/null; then
+        warn '检测到旧的 ACME 域名私钥残留；正在添加 --force 自动重试签发……'
+        run_http01_issue_logged "$acme_issue_log" "$acme_issue_status_file" \
+            run_with_timeout 300 "$acme_bin" "$@" --force || true
         acme_issue_status=$(cat "$acme_issue_status_file" 2>/dev/null || printf 1)
         rm -f "$acme_issue_status_file"
     fi
@@ -3197,8 +3249,6 @@ start_cloudflared_service() {
     if [ "$ARGO_MODE" != quick ]; then
         [ -s "$ARGO_TOKEN_FILE" ] || return 1
         rm -f "$CLOUDFLARED_RUNTIME/fixed.log" || return 1
-    else
-        rm -f "$CLOUDFLARED_RUNTIME/quick.log" "$CLOUDFLARED_RUNTIME/quick.pid" || return 1
     fi
     if [ "$SERVICE_KIND" = systemd ]; then
         systemctl restart "$CLOUDFLARED_SERVICE" || return 1
@@ -3208,7 +3258,7 @@ start_cloudflared_service() {
 
     tunnel_wait=0
     if [ "$ARGO_MODE" = quick ]; then
-        until quick_registered_host=$(argo_quick_hostname); do
+        until argo_quick_hostname >/dev/null; do
             [ "$tunnel_wait" -lt 60 ] || {
                 warn "临时 Tunnel 60 秒内未完成注册，请检查 $CLOUDFLARED_RUNTIME/quick.log、VPS 出站网络和 TCP 7844。"
                 tail -n 40 "$CLOUDFLARED_RUNTIME/quick.log" 2>/dev/null || true
@@ -3217,15 +3267,7 @@ start_cloudflared_service() {
             sleep 1
             tunnel_wait=$((tunnel_wait + 1))
         done
-        dns_wait=0
-        if command -v getent >/dev/null 2>&1; then
-            until getent ahosts "$quick_registered_host" >/dev/null 2>&1; do
-                [ "$dns_wait" -lt 20 ] || break
-                sleep 1
-                dns_wait=$((dns_wait + 1))
-            done
-        fi
-        msg "Cloudflare Quick Tunnel 已注册：$quick_registered_host"
+        msg "Cloudflare Quick Tunnel 已注册：$(argo_quick_hostname)"
         return 0
     fi
 
@@ -3486,7 +3528,7 @@ save_state() {
       --arg enable_snell_v6 "$ENABLE_SNELL_V6" \
       --arg tuic_port "$TUIC_PORT" --arg tuic_uuid "$TUIC_UUID" --arg tuic_password "$TUIC_PASSWORD" \
       --arg tuic_congestion_control "$TUIC_CONGESTION_CONTROL" --arg enable_tuic "$ENABLE_TUIC" \
-      --arg hy2_port "$HY2_PORT" --arg hy2_password "$HY2_PASSWORD" --arg enable_hy2 "${ENABLE_HY2:-0}" \
+      --arg hy2_port "${HY2_PORT:-}" --arg hy2_password "${HY2_PASSWORD:-}" --arg enable_hy2 "${ENABLE_HY2:-0}" \
       --arg enable_ws_argo "$ENABLE_WS_ARGO" \
       --arg argo_mode "${ARGO_MODE:-fixed}" \
       --arg argo_port "$ARGO_PORT" \
@@ -4589,23 +4631,19 @@ origins = [state.get("origin_addr")] if mode == "ipv4" else ([state.get("origin_
 prefix = state.get("node_prefix") or state.get("node_label") or ""
 seen = set()
 for origin in origins:
-    if not isinstance(origin, str) or not origin.strip():
-        continue
-    origin = origin.strip()
     try:
         address = ipaddress.ip_address(origin)
         if mode == "ipv4" and address.version != 4: continue
         if mode == "ipv6" and address.version != 6: continue
         server = f"[{address}]" if address.version == 6 else str(address)
-        family_label = f"ipv{address.version}"
-        addr_label = str(address)
-    except ValueError:
-        if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", origin):
+        tag = "-".join(part for part in (prefix, f"ipv{address.version}", str(address), "tuic") if part)
+    except (ValueError, TypeError):
+        if isinstance(origin, str) and origin.strip() and mode != "ipv6":
+            host_ddns = origin.strip()
+            server = host_ddns
+            tag = "-".join(part for part in (prefix, "domain", host_ddns, "tuic") if part)
+        else:
             continue
-        server = origin
-        family_label = "domain"
-        addr_label = origin
-    tag = "-".join(part for part in (prefix, family_label, addr_label, "tuic") if part)
     query = urlencode({"congestion_control": cc, "udp_relay_mode": "native", "alpn": "h3", "sni": host, "allow_insecure": "0"}, quote_via=quote)
     link = f"tuic://{quote(uid, safe='')}:{quote(password, safe='')}@{server}:{port}?{query}#{quote(tag, safe='')}"
     if link not in seen:
@@ -4615,6 +4653,88 @@ if not seen:
     print("没有可用的源站地址；拒绝生成无效 TUIC 节点。", file=sys.stderr)
     raise SystemExit(1)
 PY_TUIC_URI
+}
+
+copy_hy2_nodes_fallback() {
+    command -v python3 >/dev/null 2>&1 || { warn '缺少 Python 3，无法生成 Hysteria2 分享链接。'; return 1; }
+    python3 - "$STATE_FILE" <<'PY_HY2_URI'
+import ipaddress
+import json
+import sys
+from urllib.parse import quote, urlencode
+
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as fh:
+        state = json.load(fh)
+except Exception as exc:
+    print(f"无法读取 Hysteria2 节点状态：{exc}", file=sys.stderr)
+    raise SystemExit(1)
+if state.get("enabled_hy2") is not True:
+    print("当前未启用 Hysteria2。", file=sys.stderr)
+    raise SystemExit(1)
+raw_port = state.get("hy2_port")
+try:
+    port = int(raw_port)
+    if port < 1 or port > 65535:
+        raise ValueError
+except Exception:
+    print("Hysteria2 UDP 端口无效。", file=sys.stderr)
+    raise SystemExit(1)
+password, host = state.get("hy2_password"), state.get("tls_domain")
+if not isinstance(password, str) or not password:
+    print("Hysteria2 密码为空。", file=sys.stderr)
+    raise SystemExit(1)
+if not isinstance(host, str) or not host.strip():
+    print("Hysteria2 TLS 域名无效。", file=sys.stderr)
+    raise SystemExit(1)
+host = host.strip()
+prefix = str(state.get("node_prefix") or "node").strip() or "node"
+mode = str(state.get("node_ip_mode") or "dual").strip().lower()
+origins = [state.get("origin_addr")] if mode == "ipv4" else ([state.get("origin_ipv6")] if mode == "ipv6" else [state.get("origin_addr"), state.get("origin_ipv6")])
+query = urlencode({"sni": host, "alpn": "h3", "insecure": "0"}, quote_via=quote)
+seen = set()
+for origin in origins:
+    if not isinstance(origin, str) or not origin.strip():
+        continue
+    origin = origin.strip()
+    try:
+        address = ipaddress.ip_address(origin)
+        if mode == "ipv4" and address.version != 4: continue
+        if mode == "ipv6" and address.version != 6: continue
+        server = f"[{address}]" if address.version == 6 else str(address)
+        tag = "-".join(part for part in (prefix, f"ipv{address.version}", str(address), "hy2") if part)
+    except ValueError:
+        if mode == "ipv6":
+            continue
+        server = origin
+        tag = "-".join(part for part in (prefix, "domain", origin, "hy2") if part)
+    link = f"hysteria2://{quote(password, safe='')}@{server}:{port}?{query}#{quote(tag, safe='')}"
+    if link not in seen:
+        seen.add(link)
+        print(link)
+if not seen:
+    print("没有可用的源站地址；拒绝生成无效 Hysteria2 节点。", file=sys.stderr)
+    raise SystemExit(1)
+PY_HY2_URI
+}
+
+copy_hy2_nodes() {
+    [ -f "$STATE_FILE" ] || err '未找到状态文件。'
+    load_state
+    [ "${ENABLE_HY2:-0}" = 1 ] || { warn '当前未启用 Hysteria2。'; return 1; }
+    copy_helper=$(subscription_helper_path) || copy_helper=""
+    if [ -n "$copy_helper" ] && command -v python3 >/dev/null 2>&1; then
+        helper_output=""
+        helper_output=$(python3 "$copy_helper" export --state "$STATE_FILE" --format hy2.txt) || helper_output=""
+        if [ -n "$helper_output" ]; then
+            printf '%s\n' "$helper_output"
+            return 0
+        fi
+        warn '订阅导出程序未返回 Hysteria2 节点；使用管理器内置 Hysteria2 URI 导出器。'
+    else
+        warn '订阅导出程序缺失或版本不匹配；使用管理器内置 Hysteria2 URI 导出器。'
+    fi
+    copy_hy2_nodes_fallback
 }
 
 copy_naive_nodes() {
@@ -4659,106 +4779,12 @@ copy_tuic_nodes() {
     copy_tuic_nodes_fallback
 }
 
-copy_hy2_nodes_fallback() {
-    command -v python3 >/dev/null 2>&1 || { warn '缺少 Python 3，无法生成 Hysteria2 分享链接。'; return 1; }
-    python3 - "$STATE_FILE" <<'PY_HY2_URI'
-import ipaddress
-import json
-import sys
-from urllib.parse import quote, urlencode
-
-try:
-    with open(sys.argv[1], "r", encoding="utf-8") as fh:
-        state = json.load(fh)
-except Exception as exc:
-    print(f"无法读取 Hysteria2 节点状态：{exc}", file=sys.stderr)
-    sys.exit(1)
-if state.get("enabled_hy2") is not True:
-    print("当前未启用 Hysteria2。", file=sys.stderr)
-    sys.exit(1)
-raw_port = state.get("hy2_port")
-try:
-    port = int(raw_port)
-    if port < 1 or port > 65535:
-        raise ValueError
-except Exception:
-    print("Hysteria2 UDP 端口无效。", file=sys.stderr)
-    sys.exit(1)
-password, host = state.get("hy2_password"), state.get("tls_domain")
-if not isinstance(password, str) or not password:
-    print("Hysteria2 密码为空。", file=sys.stderr)
-    sys.exit(1)
-if not isinstance(host, str) or not host.strip():
-    print("Hysteria2 TLS 域名无效。", file=sys.stderr)
-    sys.exit(1)
-host = host.strip()
-prefix = str(state.get("node_prefix") or "node").strip() or "node"
-mode = str(state.get("node_ip_mode") or "auto").strip().lower()
-origin_v4 = str(state.get("origin_addr") or "").strip()
-origin_v6 = str(state.get("origin_ipv6") or "").strip()
-
-def valid_addr(value, family):
-    if not value:
-        return False
-    try:
-        return ipaddress.ip_address(value).version == family
-    except Exception:
-        return family == 4
-
-targets = []
-if mode == "ipv4":
-    if valid_addr(origin_v4, 4):
-        targets.append(("IPv4", "origin", origin_v4, False))
-elif mode == "ipv6":
-    if valid_addr(origin_v6, 6):
-        targets.append(("IPv6", "origin", origin_v6, True))
-else:
-    if valid_addr(origin_v4, 4):
-        targets.append(("IPv4", "origin", origin_v4, False))
-    if valid_addr(origin_v6, 6):
-        targets.append(("IPv6", "origin", origin_v6, True))
-
-query = urlencode({"sni": host, "alpn": "h3", "insecure": "0"})
-lines = []
-for family_label, addr_label, addr, is_v6 in targets:
-    server = f"[{addr}]" if is_v6 else addr
-    tag = "-".join(part for part in (prefix, family_label, addr_label, "hy2") if part)
-    link = f"hysteria2://{quote(password, safe='')}@{server}:{port}?{query}#{quote(tag, safe='')}"
-    lines.append(link)
-
-if not lines:
-    print("没有可用的源站地址；拒绝生成无效 Hysteria2 节点。", file=sys.stderr)
-    sys.exit(1)
-print("\n".join(lines))
-PY_HY2_URI
-}
-
-copy_hy2_nodes() {
-    [ -f "$STATE_FILE" ] || err '未找到状态文件。'
-    load_state
-    [ "${ENABLE_HY2:-0}" = 1 ] || { warn '当前未启用 Hysteria2。'; return 1; }
-    copy_helper=$(subscription_helper_path) || copy_helper=""
-    if [ -n "$copy_helper" ] && command -v python3 >/dev/null 2>&1; then
-        helper_output=""
-        helper_output=$(python3 "$copy_helper" export --state "$STATE_FILE" --format hy2.txt) || helper_output=""
-        if [ -n "$helper_output" ]; then
-            printf '%s
-' "$helper_output"
-            return 0
-        fi
-        warn '订阅导出程序未返回 Hysteria2 节点；使用管理器内置 Hysteria2 URI 导出器。'
-    else
-        warn '订阅导出程序缺失或版本不匹配；使用管理器内置 Hysteria2 URI 导出器。'
-    fi
-    copy_hy2_nodes_fallback
-}
-
 show_nodes() {
     argo_node_host=${ARGO_HOST:-}
     argo_node_server=${ARGO_SERVER:-$argo_node_host}
     if [ "$ENABLE_WS_ARGO" = 1 ] && [ "${ARGO_MODE:-fixed}" = quick ]; then
         argo_node_host=$(argo_quick_hostname) || argo_node_host=""
-        argo_node_server=$argo_node_host
+        argo_node_server=${ARGO_SERVER:-$argo_node_host}
     fi
     NAIVE_CLIENT_READY=0
     NAIVE_CLIENT_SERVER=""
@@ -4902,7 +4928,7 @@ sb-manager nodes\n\n'
             fi
         fi
         if [ "${ENABLE_HY2:-0}" = 1 ]; then
-            printf 'Hysteria2 | UDP：%s | ALPN：h3\n' "$HY2_PORT"
+            printf 'Hysteria2 | UDP：%s | ALPN：h3\n' "${HY2_PORT:-}"
             if [ -n "$hy2_share_links" ]; then
                 printf 'Hysteria2 分享链接（hysteria2://）：\n%s\n' "$hy2_share_links"
                 printf '单独复制 Hysteria2 节点：sb-manager nodes hy2-copy\n\n'
@@ -5054,7 +5080,7 @@ check_installed_nodes() (
     fi
     [ "$ENABLE_SNELL_V6" = 0 ] || check_protocol_listener tcp_listener_present 'Snell v6' "$SNELL_V6_PORT" || check_failed=1
     [ "$ENABLE_TUIC" = 0 ] || check_protocol_listener udp_listener_present 'TUIC v5' "$TUIC_PORT" || check_failed=1
-    [ "${ENABLE_HY2:-0}" = 0 ] || check_protocol_listener udp_listener_present 'Hysteria2' "$HY2_PORT" || check_failed=1
+    [ "${ENABLE_HY2:-0}" = 0 ] || check_protocol_listener udp_listener_present 'Hysteria2' "${HY2_PORT:-}" || check_failed=1
 
     printf '\n'
     if [ "$check_failed" -eq 0 ]; then
@@ -5805,35 +5831,11 @@ detect_nat64_public_ipv4() {
     return 1
 }
 
-detect_public_ipv4_egress() {
-    command -v curl >/dev/null 2>&1 || return 1
-    for ipv4_probe_url in \
-        'https://api.ipify.org' \
-        'https://ipv4.icanhazip.com/' \
-        'https://v4.ident.me/'; do
-        probe_ipv4=$(curl -4 --noproxy '*' -fsS --connect-timeout 5 --max-time 8 "$ipv4_probe_url" 2>/dev/null |
-            tr -d ' \r\n\t') || probe_ipv4=""
-        if valid_ipv4_address "$probe_ipv4"; then
-            printf '%s\n' "$probe_ipv4"
-            return 0
-        fi
-    done
-    return 1
-}
-
 resolve_install_addresses() {
     native_v4=$(native_route_source 4)
     native_v6=$(native_route_source 6)
     if [ "$NEED_ORIGIN" = 1 ] || [ "$ENABLE_WS_TLS" = 1 ]; then
-        if [ -z "$ORIGIN_ADDR" ] && [ -n "$native_v4" ]; then
-            ORIGIN_ADDR=$(detect_origin_ip 4 "$native_v4")
-            if [ -z "$ORIGIN_ADDR" ] && { [ "$NODE_IP_MODE" = ipv4 ] || [ -z "$native_v6" ]; }; then
-                ORIGIN_ADDR=$(detect_public_ipv4_egress 2>/dev/null || true)
-                if [ -n "$ORIGIN_ADDR" ]; then
-                    warn "本地网卡未绑定公网 IPv4（路由源地址：$native_v4），已通过公网出站探测到 IPv4：$ORIGIN_ADDR；若为共享 NAT VPS，请确认服务商端口映射一致。"
-                fi
-            fi
-        fi
+        if [ -z "$ORIGIN_ADDR" ] && [ -n "$native_v4" ]; then ORIGIN_ADDR=$(detect_origin_ip 4 "$native_v4"); fi
         if [ -z "$ORIGIN_IPV6" ] && [ -n "$native_v6" ]; then ORIGIN_IPV6=$(detect_origin_ip 6 "$native_v6"); fi
     else
         ORIGIN_ADDR=""
@@ -6214,7 +6216,7 @@ capture_web_state() {
     [ "$ENABLE_SS2022" = 0 ] || PREVIOUS_SS2022_PORT=$SS2022_PORT
     [ "$ENABLE_SNELL_V6" = 0 ] || PREVIOUS_SNELL_V6_PORT=$SNELL_V6_PORT
     [ "$ENABLE_TUIC" = 0 ] || PREVIOUS_TUIC_PORT=$TUIC_PORT
-    [ "${ENABLE_HY2:-0}" = 0 ] || PREVIOUS_HY2_PORT=$HY2_PORT
+    [ "${ENABLE_HY2:-0}" = 0 ] || PREVIOUS_HY2_PORT=${HY2_PORT:-}
     web_previous_argo=$ENABLE_WS_ARGO
     web_previous_tls_domain=$TLS_DOMAIN
     web_previous_cert_mode=$CERT_MODE
@@ -6295,7 +6297,7 @@ apply_web_protocol_policy() {
     if [ "${web_old_enable_hy2:-0}" = 1 ]; then
         [ "$web_requested_hy2" = 1 ] || web_preserve_old_tls=1
         ENABLE_HY2=1
-        HY2_PORT=${HY2_PORT:-$PREVIOUS_HY2_PORT}
+        HY2_PORT=${HY2_PORT:-${PREVIOUS_HY2_PORT:-}}
     fi
 
     # TLS domain and certificate mode are shared by AnyTLS, NaiveProxy and
@@ -6846,18 +6848,34 @@ change_preferred_ip() {
 }
 
 change_argo_address() {
-    [ "$ARGO_MODE" = fixed ] || { warn '临时隧道使用当前分配的域名。执行
-sb-manager nodes'; return 0; }
-    ask_value '新的 Argo 连接地址（IPv4 / IPv6 / 域名；输入 - 恢复 Public Hostname）' "$ARGO_SERVER"
+    [ "$ENABLE_WS_ARGO" = 1 ] || { warn '当前未启用 VLESS + WS Argo 隧道。'; return 0; }
+    if [ "${ARGO_MODE:-fixed}" = quick ]; then
+        ask_value '新的 Argo 临时隧道 CF 优选 IP / 域名（输入 - 恢复临时隧道域名）' "${ARGO_SERVER:-}"
+    else
+        ask_value '新的 Argo 连接地址（IPv4 / IPv6 / 域名；输入 - 恢复 Public Hostname）' "$ARGO_SERVER"
+    fi
     new_argo_server=$(trim_value "$REPLY")
-    [ "$new_argo_server" != '-' ] || new_argo_server=$ARGO_HOST
-    case "$new_argo_server" in
-        *:*) valid_ipv6_literal "$new_argo_server" || { warn 'IPv6 地址格式无效。'; return 0; } ;;
-        *) valid_main_address "$new_argo_server" || { warn 'IPv4 地址 / 域名格式无效。'; return 0; } ;;
-    esac
+    if [ "$new_argo_server" = '-' ] || { [ "${ARGO_MODE:-fixed}" = quick ] && [ -z "$new_argo_server" ]; }; then
+        if [ "${ARGO_MODE:-fixed}" = quick ]; then
+            new_argo_server=""
+        else
+            new_argo_server=$ARGO_HOST
+        fi
+    fi
+    if [ -n "$new_argo_server" ]; then
+        case "$new_argo_server" in
+            *:*) valid_ipv6_literal "$new_argo_server" || { warn 'IPv6 地址格式无效。'; return 0; } ;;
+            *) valid_main_address "$new_argo_server" || { warn 'IPv4 地址 / 域名格式无效。'; return 0; } ;;
+        esac
+    fi
     old_argo_server=$ARGO_SERVER
     ARGO_SERVER=$new_argo_server
     if ! save_state; then ARGO_SERVER=$old_argo_server; return 0; fi
+    if [ "${ARGO_MODE:-fixed}" = quick ] && [ -z "$ARGO_SERVER" ]; then
+        msg '已恢复临时隧道默认域名直连 Cloudflare 边缘。'
+    else
+        msg "已更新 Argo 客户端连接地址：$ARGO_SERVER（Host/SNI 保持隧道域名不变）"
+    fi
     show_nodes
 }
 
@@ -7017,7 +7035,7 @@ change_single_port() {
         printf '7. Shadowsocks 2022     %s/tcp + udp\n' "$SS2022_PORT"
         printf '8. Snell v6             %s/tcp\n' "$SNELL_V6_PORT"
         printf '10. TUIC v5             %s/udp\n' "$TUIC_PORT"
-        printf '11. Hysteria2           %s/udp\n' "$HY2_PORT"
+        printf '11. Hysteria2           %s/udp\n' "${HY2_PORT:-}"
         printf '0. 返回\n'
         printf '请选择要修改端口的单个节点：'
         IFS= read -r selected_choice || selected_choice=0
@@ -7028,7 +7046,7 @@ change_single_port() {
             [ "${ENABLE_TROJAN:-0}" = 1 ] || { warn '当前未安装 Trojan。'; return 0; }
             selected_name=Trojan
             selected_current=$TROJAN_PORT
-            other_ports="$ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $ARGO_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT $HY2_PORT"
+            other_ports="$ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $ARGO_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT ${HY2_PORT:-}"
             selected_kind=range
             ;;
         1)
@@ -7084,7 +7102,7 @@ change_single_port() {
             [ "$ENABLE_SNELL_V6" = 1 ] || { warn '当前未安装 Snell v6。'; return 0; }
             selected_name='Snell v6'
             selected_current=$SNELL_V6_PORT
-            other_ports="$ARGO_PORT $ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $TUIC_PORT $HY2_PORT"
+            other_ports="$ARGO_PORT $ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $TUIC_PORT ${HY2_PORT:-}"
             selected_kind=range
             ;;
         10)
@@ -7097,7 +7115,7 @@ change_single_port() {
         11)
             [ "${ENABLE_HY2:-0}" = 1 ] || { warn '当前未安装 Hysteria2。'; return 0; }
             selected_name='Hysteria2'
-            selected_current=$HY2_PORT
+            selected_current=${HY2_PORT:-}
             other_ports="$ARGO_PORT $ANYTLS_PORT $WS_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT"
             selected_kind=hy2
             ;;
@@ -7219,7 +7237,7 @@ change_single_port() {
 change_ports() {
     [ "$ENABLE_WS_ARGO" = 0 ] || printf 'Argo 本机端口：%s/tcp\n' "$ARGO_PORT"
     [ "$ENABLE_SS2022" = 0 ] || printf 'Shadowsocks 2022 端口：%s/tcp + udp\n' "$SS2022_PORT"
-    printf '当前端口：AnyTLS=%s, WS+TLS=%s, VLESS Reality=%s, NaiveProxy=%s, AnyTLS Reality=%s, Snell v6=%s, TUIC UDP=%s, Hysteria2 UDP=%s\n' "$ANYTLS_PORT" "$WS_PORT" "$REALITY_PORT" "$NAIVE_PORT" "$ANYREALITY_PORT" "$SNELL_V6_PORT" "$TUIC_PORT" "$HY2_PORT"
+    printf '当前端口：AnyTLS=%s, WS+TLS=%s, VLESS Reality=%s, NaiveProxy=%s, AnyTLS Reality=%s, Snell v6=%s, TUIC UDP=%s, Hysteria2 UDP=%s\n' "$ANYTLS_PORT" "$WS_PORT" "$REALITY_PORT" "$NAIVE_PORT" "$ANYREALITY_PORT" "$SNELL_V6_PORT" "$TUIC_PORT" "${HY2_PORT:-}"
     old_trojan=${TROJAN_PORT:-}
     PREVIOUS_TROJAN_PORT=$old_trojan
     old_anytls=$ANYTLS_PORT
@@ -7228,7 +7246,7 @@ change_ports() {
     old_ss2022=$SS2022_PORT
     old_snell_v6=$SNELL_V6_PORT
     old_tuic=$TUIC_PORT
-    old_hy2=$HY2_PORT
+    old_hy2=${HY2_PORT:-}
     old_reality=$REALITY_PORT
     old_naive=$NAIVE_PORT
     old_anyreality=$ANYREALITY_PORT
@@ -7280,11 +7298,7 @@ change_origin_addresses() {
     if [ "$new_ipv4" = '-' ]; then new_ipv4=""; fi
     if [ "$new_ipv6" = '-' ]; then new_ipv6=""; fi
     if [ "$new_ipv4" = 'auto' ]; then
-        auto_route_v4=$(native_route_source 4)
-        new_ipv4=$(detect_origin_ip 4 "$auto_route_v4")
-        if [ -z "$new_ipv4" ] && [ -n "$auto_route_v4" ]; then
-            new_ipv4=$(detect_public_ipv4_egress 2>/dev/null || true)
-        fi
+        new_ipv4=$(detect_origin_ip 4 "$(native_route_source 4)")
         valid_ipv4_address "$new_ipv4" || new_ipv4=""
     fi
     if [ "$new_ipv6" = 'auto' ]; then
@@ -7339,7 +7353,7 @@ print_protocol_field_guide() {
         7) msg 'Shadowsocks 2022 不需要证书或 SNI；使用源站地址与 TCP/UDP 端口，密钥可在专属参数中轮换。' ;;
         8) msg 'Snell v6 不需要 TLS 证书或 SNI；需要 sing-box 1.14.0+、源站 IPv4/IPv6、TCP 端口和 12–255 字节 PSK。PSK 自动生成，可在专属参数中轮换；默认 mode=default。' ;;
         10) msg 'TUIC v5 使用 UDP/QUIC，需要 TLS 证书域名、源站公网 IP、UDP 端口、UUID 和密码；默认关闭 0-RTT，并使用 BBR 拥塞控制。请在 VPS 防火墙和云安全组放行 UDP 端口。' ;;
-        11) msg 'Hysteria2 使用 UDP/QUIC，需要 TLS 证书域名、源站公网 IP、UDP 端口和密码（ALPN=h3）。请在 VPS 防火墙和云安全组放行 UDP 端口。' ;;
+        11) msg 'Hysteria2 使用 UDP/QUIC，需要 TLS 证书域名、源站公网 IP/DDNS、UDP 端口和密码（ALPN=h3）。请在 VPS 防火墙和云安全组放行 UDP 端口。' ;;
         3)
             msg 'VLESS + Reality 参数说明：'
             printf '  必填：Reality SNI / 握手目标域名；默认 www.bing.com。\n'

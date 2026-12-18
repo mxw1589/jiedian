@@ -176,7 +176,8 @@ def installed_nodes(state):
                state.get("ws_uuid"), state.get("ws_path"), tls_domain, state.get("ws_host") or tls_domain)
     if state.get("enabled_ws_argo"):
         if state.get("argo_mode") == "quick":
-            host = server = quick_hostname(state.get("argo_port"))
+            host = quick_hostname(state.get("argo_port"))
+            server = state.get("argo_server") or host
         else:
             host = state.get("argo_host")
             server = state.get("argo_server")
@@ -256,7 +257,9 @@ def mihomo_proxy(node, *, snell_v6=False):
         if not snell_v6:
             return None
         proxy.update(password=node["password"], sni=tls["server_name"],
-                     alpn=tls.get("alpn", ["h3"]), **{"skip-cert-verify": False})
+                     alpn=tls.get("alpn", ["h3"]), **{
+                         "skip-cert-verify": False,
+                     })
     elif protocol == "vless":
         proxy.update(uuid=node["uuid"], tls=True, servername=tls["server_name"])
         if reality:
@@ -422,7 +425,7 @@ FORMATS = {
     "hy2.txt": ("Hysteria2（hysteria2:// 分享链接）", "text/plain; charset=utf-8", hy2_subscription),
     "hy2.json": ("sing-box（仅 Hysteria2）", "application/json", hy2_json),
     "clash.yaml": ("Clash/Mihomo（兼容旧内核）", "application/yaml; charset=utf-8", clash_yaml),
-    "mihomo.yaml": ("Mihomo（含 TUIC v5 / Snell v6）", "application/yaml; charset=utf-8", mihomo_yaml),
+    "mihomo.yaml": ("Mihomo（含 TUIC v5 / Hysteria2 / Snell v6）", "application/yaml; charset=utf-8", mihomo_yaml),
 }
 
 

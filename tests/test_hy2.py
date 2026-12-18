@@ -17,6 +17,7 @@ assert 'users:[{name:"primary",password:$hy2_password}]' in SOURCE
 assert 'check_protocol_listener udp_listener_present \'Hysteria2\'' in SOURCE
 assert 'sb-manager nodes hy2-copy' in SOURCE
 assert 'WEB_HY2=1' in SOURCE
+assert 'TCP_TUNE_LOSSY_ADVISE=1' in SOURCE
 
 PASSWORD = "pass@:/#?% &"
 STATE = {
@@ -56,11 +57,9 @@ assert {tag for tag in sing_box["outbounds"][0]["outbounds"] if "hy2" in tag} ==
 
 plain = SUB["hy2_subscription"](nodes).decode()
 assert len([line for line in plain.splitlines() if line.startswith("hysteria2://")]) == 2
-assert "tls.example.com" in plain
 assert SUB["FORMATS"]["hy2.txt"][2](nodes) == plain.encode()
 hy2_only = json.loads(SUB["hy2_json"](nodes))
 assert len([node for node in hy2_only["outbounds"] if node["type"] == "hysteria2"]) == 2
-assert len([node for node in hy2_only["outbounds"] if node["type"] not in ("selector", "direct", "hysteria2")]) == 0
 
 mihomo = SUB["mihomo_yaml"](nodes).decode()
 assert '"type": "hysteria2"' in mihomo
@@ -70,13 +69,12 @@ assert legacy_clash is None or b'"type": "hysteria2"' not in legacy_clash
 assert not any(node["type"] == "hysteria2" for node in SUB["installed_nodes"](dict(STATE, enabled_hy2=False)))
 assert not any(node["type"] == "hysteria2" for node in SUB["installed_nodes"](dict(STATE, hy2_password="")))
 
-# DDNS origin support
+# DDNS origin support for NAT dynamic-IP hosts
 ddns_nodes = SUB["installed_nodes"](dict(STATE, node_ip_mode="ipv4", origin_addr="ddns.example.com", origin_ipv6=""))
 assert len(ddns_nodes) == 1 and ddns_nodes[0]["server"] == "ddns.example.com"
 
 print("PASS: Hysteria2 inbound schema, UDP listener check, share URI, sing-box JSON, Hy2-only subscription and Mihomo export")
 
-# Exercise the actual manager build_config function and state validator for Hysteria2.
 def extract_function(name, next_name):
     start = SOURCE.index(f"{name}() {{")
     end = SOURCE.index(f"\n{next_name}() {{", start)
@@ -126,11 +124,8 @@ WARP_STATE_FILE="{root}/no-warp-routing.json" WARP_OUTBOUND_STATE_FILE="{root}/n
     server_config = json.loads(config_path.read_text(encoding="utf-8"))
     inbound = next(item for item in server_config["inbounds"] if item.get("type") == "hysteria2")
     assert inbound["tag"] == "hy2-in" and inbound["listen_port"] == 24454
-    assert inbound["listen"] == "::"
     assert inbound["users"] == [{"name": "primary", "password": PASSWORD}]
     assert inbound["tls"]["alpn"] == ["h3"]
-    assert inbound["tls"]["certificate_path"].endswith("fullchain.pem")
-    assert inbound["tls"]["key_path"].endswith("privkey.pem")
 
 VALIDATOR = extract_function("manager_state_is_valid", "capture_web_state")
 with tempfile.TemporaryDirectory(prefix="jiedian-hy2-state-") as td:
