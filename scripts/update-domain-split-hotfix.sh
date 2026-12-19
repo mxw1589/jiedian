@@ -4,8 +4,8 @@
 set -eu
 umask 077
 
-EXPECTED_SHA256='ef229e0edb0bc76c96368fa9971df724352ae50766b345cb97b91d67bca100a3'
-RAW_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.49'
+EXPECTED_SHA256='18992cb1ce1729cff17ecec198cbb817240ed99280f4ff254f9adcfa58dfbc97'
+RAW_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.50'
 MANAGER_PATH=/usr/local/sbin/sb-manager
 STATE_FILE=/etc/sing-box/warp-routing.json
 

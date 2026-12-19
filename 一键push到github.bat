@@ -54,7 +54,7 @@ echo No changes to commit.
 goto sync_remote
 
 :commit_changes
-git commit -m "Jiedian Manager 1.5.49: all protocol relay forwarding"
+git commit -m "Jiedian Manager 1.5.50: relay health failover and client links"
 if errorlevel 1 goto failed_pop
 
 :sync_remote

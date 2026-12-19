@@ -1,4 +1,4 @@
-# Jiedian Manager 1.5.49 发布说明
+# Jiedian Manager 1.5.50 发布说明
 
 ## 客户端 → 中转机：全协议入口转发
 

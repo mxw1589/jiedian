@@ -1,4 +1,4 @@
-# Jiedian Manager 1.5.49 测试报告
+# Jiedian Manager 1.5.50 测试报告
 
 ## 本版新增验证
 
@@ -7,7 +7,7 @@
 - 本项目全部公网 sing-box 入站协议映射：Trojan、AnyTLS、VLESS WS TLS、Shadowsocks 2022、Snell v6、TUIC v5、VLESS Reality、NaiveProxy、AnyTLS Reality。
 - VLESS WS Argo 绑定 loopback，确认继续使用 Cloudflare Tunnel，不错误加入公网 L4 转发。
 - 1.5.48 旧 Peer 缺少 `transports` 字段时兼容按 TCP+UDP 处理。
-- 管理器发现已安装的旧版多中转助手时自动恢复 1.5.49 助手。
+- 管理器发现已安装的旧版多中转助手时自动恢复 1.5.50 助手。
 - 内置网络工具包内容、恢复幂等性及安装器版本/哈希检查。
 
 ## 测试结果

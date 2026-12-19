@@ -2,7 +2,7 @@ from pathlib import Path
 import subprocess
 ROOT=Path(__file__).resolve().parents[1]
 manager=(ROOT/'sb-manager-debian-alpine.sh').read_text()
-required=['network_tools_menu()','network_tools_command()','network_run_tool()','network_ensure_tools()','JIEDIAN_NETWORK_TOOLS_B64','network_tools_menu ;;','31. 中转 / 落地部署中心','network_tools_command "$@"','xray-relay.sh','xray-relay-multi.sh','xray-info','xray-delete','xray-uninstall','multi-network','WEB_MULTI_RELAY_PROFILES=1','13. 多中转 / 多落地管理','1.5.49']
+required=['network_tools_menu()','network_tools_command()','network_run_tool()','network_ensure_tools()','JIEDIAN_NETWORK_TOOLS_B64','network_tools_menu ;;','31. 中转 / 落地部署中心','network_tools_command "$@"','xray-relay.sh','xray-relay-multi.sh','xray-info','xray-delete','xray-uninstall','multi-network','WEB_MULTI_RELAY_PROFILES=1','13. 多中转 / 多落地管理','1.5.50']
 for token in required: assert token in manager, token
 scripts=['deploy_nat_relay.sh','deploy_nat_landing.sh','deploy_ss2022_landing.sh','deploy_landing.sh','deploy_relay.sh','xray-relay.sh','xray-relay-multi.sh','jiedian-multi-network.sh']
 for name in scripts:
@@ -25,10 +25,10 @@ assert 'xray-relay.sh xray-relay-multi.sh jiedian-multi-network.sh' in (ROOT/'sc
 assert (ROOT/'jiedian-multi-network.py').is_file()
 subprocess.run(['python3','-m','py_compile',str(ROOT/'jiedian-multi-network.py')],check=True)
 subprocess.run(['sh',str(ROOT/'jiedian-multi-network.sh'),'self-test'],check=True,stdout=subprocess.DEVNULL)
-installer=(ROOT/'install_jiedian_1.5.49.sh').read_text()
-assert "VERSION='1.5.49'" in installer
+installer=(ROOT/'install_jiedian_1.5.50.sh').read_text()
+assert "VERSION='1.5.50'" in installer
 assert 'network_tools_menu()' in installer
 assert 'xray-relay.sh xray-relay-multi.sh jiedian-multi-network.sh' in installer
-assert (ROOT/'install-config/jiedian-1.5.49-preserve.json').is_file()
-assert (ROOT/'install-config/jiedian-1.5.49-replace.json').is_file()
+assert (ROOT/'install-config/jiedian-1.5.50-preserve.json').is_file()
+assert (ROOT/'install-config/jiedian-1.5.50-replace.json').is_file()
 print('PASS: integrated network-role menu, Xray single/multi relay CLI routes, helper deployment and versioned installer')
