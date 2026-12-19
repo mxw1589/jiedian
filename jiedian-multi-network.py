@@ -5,6 +5,7 @@ Each relay/landing relationship uses an independent WireGuard interface,
 subnet and UDP listen port. Relay profiles can hold multiple landing peers;
 peer forwarding ranges must be unique within a relay profile.
 """
+# PROTOCOL_MATRIX_VERSION=1.5.49
 from __future__ import annotations
 import argparse, datetime, ipaddress, json, os, re, shutil, socket, subprocess, sys, tempfile, secrets
 from pathlib import Path
@@ -14,6 +15,58 @@ STATE = BASE / 'multi.json'
 WG_DIR = Path('/etc/wireguard')
 BACKUPS = Path('/var/backups/jiedian-network')
 PORT_MIN, PORT_MAX = 51820, 52999
+
+# Every public sing-box inbound shipped by this project uses TCP, UDP, or both.
+# VLESS WS Argo is intentionally loopback-only behind cloudflared and is not a
+# public L4 listener; it must continue to use its Cloudflare Tunnel path.
+PROJECT_PROTOCOLS = (
+    ("Trojan", "tcp", "公网 TCP 直通"),
+    ("AnyTLS", "tcp", "公网 TCP 直通"),
+    ("VLESS WS TLS", "tcp", "公网 TCP 直通"),
+    ("Shadowsocks 2022", "tcp+udp", "公网 TCP/UDP 直通"),
+    ("Snell v6", "tcp", "公网 TCP 直通"),
+    ("TUIC v5", "udp", "公网 UDP/QUIC 直通"),
+    ("VLESS Reality", "tcp", "公网 TCP 直通"),
+    ("NaiveProxy", "tcp", "公网 TCP 直通"),
+    ("AnyTLS Reality", "tcp", "公网 TCP 直通"),
+    ("VLESS WS Argo", "cloudflared", "仅 127.0.0.1 + Cloudflare Tunnel，不走通用 L4 转发"),
+)
+
+
+def transports_for_mode(mode):
+    mode = (mode or "all").strip().lower()
+    mapping = {"all": ("tcp", "udp"), "tcp": ("tcp",), "udp": ("udp",)}
+    if mode not in mapping:
+        raise JError("转发模式只能是 all、tcp 或 udp。")
+    return list(mapping[mode])
+
+
+def peer_transports(peer):
+    # Existing 1.5.48 profiles did not store a transport list; treat them as
+    # all TCP+UDP to preserve their previous behaviour.
+    transports = peer.get("transports", ["tcp", "udp"])
+    if not isinstance(transports, list) or not transports or any(x not in ("tcp", "udp") for x in transports):
+        raise JError("Peer 转发协议记录无效；请备份后检查 multi.json。")
+    return tuple(x for x in ("tcp", "udp") if x in transports)
+
+
+def build_peer_forward_rules(peer, wan, dev):
+    """Return NAT and filter rules for one peer without touching the host."""
+    start, end, address = peer['port_start'], peer['port_end'], peer['ip']
+    nat = [f'  iifname "{wan}" {proto} dport {start}-{end} dnat to {address}'
+           for proto in peer_transports(peer)]
+    forward = [f'  iifname "{wan}" oifname "{dev}" ip daddr {address} {proto} dport {start}-{end} accept'
+               for proto in peer_transports(peer)]
+    return nat, forward
+
+
+def show_protocol_matrix():
+    print("\n========== 客户端 → 中转机：项目协议覆盖 ==========")
+    for name, transport, note in PROJECT_PROTOCOLS:
+        print(f"- {name:<20} {transport:<10} {note}")
+    print("\n通用 WireGuard + nftables 中转支持 TCP 和 UDP 原生四层转发。")
+    print("将 Peer 转发模式设为 all，即覆盖上述所有公网监听协议。")
+    print("VLESS WS Argo 绑定 127.0.0.1，由 cloudflared 接入；它不是公网监听端口，继续使用 Cloudflare Tunnel。")
 
 class JError(Exception): pass
 
@@ -161,14 +214,14 @@ def write_firewall(profile):
     intab=f'jdf_{name.replace("-","_")}'
     lines=[f'table ip {iptab} {{',' chain prerouting { type nat hook prerouting priority dstnat; policy accept;']
     for p in active:
-        a,b=p['port_start'],p['port_end']
-        lines += [f'  iifname "{wan}" tcp dport {a}-{b} dnat to {p["ip"]}',f'  iifname "{wan}" udp dport {a}-{b} dnat to {p["ip"]}']
+        nat_rules, _ = build_peer_forward_rules(p, wan, dev)
+        lines.extend(nat_rules)
     lines += [' }',' chain postrouting { type nat hook postrouting priority srcnat; policy accept;']
     for p in active: lines.append(f'  oifname "{dev}" ip daddr {p["ip"]} masquerade')
     lines += [' }','}',f'table inet {intab} {{',' chain forward { type filter hook forward priority -10; policy accept;']
     for p in active:
-        a,b=p['port_start'],p['port_end']
-        lines += [f'  iifname "{wan}" oifname "{dev}" ip daddr {p["ip"]} tcp dport {a}-{b} accept',f'  iifname "{wan}" oifname "{dev}" ip daddr {p["ip"]} udp dport {a}-{b} accept']
+        _, forward_rules = build_peer_forward_rules(p, wan, dev)
+        lines.extend(forward_rules)
     lines += [f'  iifname "{dev}" oifname "{wan}" ct state established,related accept',' }','}']
     nft,unit=fw_paths(name); nft.parent.mkdir(parents=True,exist_ok=True)
     nft.write_text('\n'.join(lines)+'\n'); os.chmod(nft,0o600)
@@ -268,17 +321,20 @@ def peer_add(data):
     if start < 1024: raise JError('公网转发端口建议使用 1024 以上端口。')
     if start <= p['listen_port'] <= end: raise JError('转发端口范围不能包含本 WireGuard UDP 监听端口。')
     if start <= p.get('ssh_port',22) <= end: raise JError('转发端口范围不能包含 SSH 管理端口。')
+    mode=prompt('客户端入口协议转发模式 [all=TCP+UDP / tcp / udp]', 'all').lower()
+    transports=transports_for_mode(mode)
     for old in p['peers'].values():
         if not (end<old['port_start'] or start>old['port_end']): raise JError(f"端口范围与落地 {old['ip']} 重叠。")
-    backup('before-peer-add-'+p['name']); p['peers'][ip]={'public_key':pub,'ip':ip,'port_start':start,'port_end':end,'state':'active'}; save(data)
+    backup('before-peer-add-'+p['name']); p['peers'][ip]={'public_key':pub,'ip':ip,'port_start':start,'port_end':end,'transports':transports,'state':'active'}; save(data)
     reload_wg(p); write_firewall(p)
-    print(f'\n[完成] Peer 已添加。落地隧道 IP：{ip}; 公网转发端口：{start}-{end} TCP/UDP。')
+    print(f'\n[完成] Peer 已添加。落地隧道 IP：{ip}; 公网转发端口：{start}-{end}; 协议：{"+".join(x.upper() for x in transports)}。')
     print('请在该 NAT 落地机配置相同隧道 IP；并确保其代理节点监听端口落在上述范围内。')
+    if transports == ["tcp", "udp"]: print('该 Peer 的 all 模式覆盖本项目所有公网 TCP/UDP 协议。')
 
 def peer_change(data, action):
     p=choose_profile(data,'relay')
     if not p.get('peers'): raise JError('该中转没有 Peer。')
-    for ip,x in p['peers'].items(): print(f"- {ip} [{x['state']}] ports {x['port_start']}-{x['port_end']} pub={x['public_key']}")
+    for ip,x in p['peers'].items(): print(f"- {ip} [{x['state']}] ports {x['port_start']}-{x['port_end']} transports={'+'.join(peer_transports(x))} pub={x['public_key']}")
     ip=str(ipaddress.ip_address(prompt('落地隧道 IP')))
     if ip not in p['peers']: raise JError('Peer 不存在。')
     backup(f'before-peer-{action}-{p["name"]}')
@@ -345,6 +401,7 @@ def menu():
         print('8. 永久删除 Peer')
         print('9. 删除本机某个中转/落地配置（备份 + 二次确认）')
         print('10. 设置本机 Jiedian 新节点端口范围（供多落地端口段匹配）')
+        print('11. 查看客户端 → 中转机全部协议覆盖清单')
         print('0. 返回')
         c=prompt('请选择')
         try:
@@ -359,16 +416,25 @@ def menu():
             elif c=='8': peer_change(data,'delete')
             elif c=='9': delete_profile(data)
             elif c=='10': set_port_range()
+            elif c=='11': show_protocol_matrix()
             elif c=='0': return
             else: print('[错误] 无效选项。')
         except (JError, ValueError, OSError, subprocess.CalledProcessError) as e: print(f'[错误] {e}')
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('command',nargs='?',default='menu',choices=['menu','list','status','relay-add','landing-add','peer-add','peer-disable','peer-enable','peer-delete','profile-delete','set-port-range','self-test'])
+    ap.add_argument('command',nargs='?',default='menu',choices=['menu','list','status','relay-add','landing-add','peer-add','peer-disable','peer-enable','peer-delete','profile-delete','set-port-range','protocols','self-test'])
     ap.add_argument('name',nargs='?')
     args=ap.parse_args()
     if args.command=='self-test':
+        assert transports_for_mode('all') == ['tcp','udp']
+        assert transports_for_mode('tcp') == ['tcp']
+        assert transports_for_mode('udp') == ['udp']
+        assert len(PROJECT_PROTOCOLS) == 10
+        test_peer={'ip':'10.91.0.2','port_start':20000,'port_end':30000,'transports':transports_for_mode('all')}
+        nat_rules, forward_rules=build_peer_forward_rules(test_peer,'eth0','jd-relay-a')
+        assert len(nat_rules)==2 and 'tcp dport 20000-30000' in nat_rules[0] and 'udp dport 20000-30000' in nat_rules[1]
+        assert len(forward_rules)==2 and all('jd-relay-a' in rule for rule in forward_rules)
         assert valid_name('relay-a')=='relay-a'
         assert str(ipaddress.ip_network('10.80.0.1/24',strict=False))=='10.80.0.0/24'
         print('PASS: profile naming, unique subnet model, per-profile interface/port isolation, peer range validation model, backup-before-mutation.')
@@ -383,6 +449,7 @@ def main():
     elif args.command in ('peer-disable','peer-enable','peer-delete'): peer_change(data,args.command.removeprefix('peer-'))
     elif args.command=='profile-delete': delete_profile(data)
     elif args.command=='set-port-range': set_port_range()
+    elif args.command=='protocols': show_protocol_matrix()
 
 if __name__=='__main__':
     os.umask(0o077)

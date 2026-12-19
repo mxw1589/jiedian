@@ -1,8 +1,8 @@
-# Jiedian Manager 1.5.48
+# Jiedian Manager 1.5.49
 
-## 1.5.48：多中转 / 多 NAT 落地管理
+## 1.5.49：多中转 / 多 NAT 落地管理
 
-本版保留 1.5.47 的节点管理与协议能力，新增独立的多中转网络配置管理器：
+本版保留 1.5.48 的节点管理与协议能力，新增独立的多中转网络配置管理器：
 
 - 一台机器可维护多个独立 WireGuard profile；每个 profile 使用独立接口、密钥、UDP 监听端口和隧道网段。
 - 每个中转 profile 可添加多个 NAT 落地 Peer。
@@ -17,10 +17,10 @@
 
 ```bash
 cd /root
-unzip -o Jiedian_Manager_v1.5.48.zip
-cd /root/Jiedian_Manager_v1.5.48
-sh install_jiedian_1.5.48.sh --check
-sh install_jiedian_1.5.48.sh
+unzip -o Jiedian_Manager_v1.5.49.zip
+cd /root/Jiedian_Manager_v1.5.49
+sh install_jiedian_1.5.49.sh --check
+sh install_jiedian_1.5.49.sh
 ```
 
 默认采用保留式升级，不重建现有节点配置。
@@ -82,3 +82,12 @@ ZIP 不包含 `.git` 目录。请先安装 Git for Windows，并确认拥有 `mx
 ## 测试边界
 
 本包执行 Shell/Dash 语法检查、Python 编译、配置模型自测、安装器 `--check`、内置工具恢复测试及项目回归测试。未连接用户真实的多台 VPS；真实 WireGuard 握手、云防火墙、运营商 UDP 质量、吞吐与端到端代理连接必须部署后验证。不要将静态测试视为真实公网验收。
+
+
+## 1.5.49：客户端入口全协议 TCP/UDP 直通
+
+- 多中转 Peer 新增 `all / tcp / udp` 转发模式，默认 `all`。
+- `all` 同时转发 TCP 与 UDP，覆盖本项目所有公网 sing-box 入站：Trojan、AnyTLS、VLESS WS TLS、Shadowsocks 2022、Snell v6、TUIC v5、VLESS Reality、NaiveProxy、AnyTLS Reality。
+- VLESS WS Argo 继续由 Cloudflare Tunnel 接入，因为该入站绑定 `127.0.0.1`，不属于公网 L4 端口转发。
+- 多中转菜单新增协议覆盖清单；旧 1.5.48 Peer 未记录传输类型时按 TCP+UDP 兼容处理。
+- 这是 IPv4 WireGuard 隧道上的透明 TCP/UDP 四层转发，不终止代理协议 TLS/QUIC；客户端节点连接地址应填写中转机公网 IP/域名，落地机服务监听端口必须落在该 Peer 分配范围内。

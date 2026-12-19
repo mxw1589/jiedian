@@ -54,7 +54,7 @@ echo No changes to commit.
 goto sync_remote
 
 :commit_changes
-git commit -m "Jiedian Manager: project update"
+git commit -m "Jiedian Manager 1.5.49: all protocol relay forwarding"
 if errorlevel 1 goto failed_pop
 
 :sync_remote
@@ -84,6 +84,6 @@ goto failed
 :failed_pop
 popd
 :failed
-echo [FAILED] Nothing was force-pushed. Check the Git error above, authentication, and merge conflicts.
+echo [FAILED] Nothing was force-pushed. No force-push was used. Check the Git error above, authentication, and merge conflicts.
 pause
 exit /b 1

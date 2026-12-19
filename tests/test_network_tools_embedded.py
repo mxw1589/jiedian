@@ -4,7 +4,7 @@ import base64, io, re, tarfile, subprocess, tempfile, os
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 manager=(ROOT/'sb-manager-debian-alpine.sh').read_text(encoding='utf-8')
-assert '# PROJECT_VERSION=1.5.48' in manager
+assert '# PROJECT_VERSION=1.5.49' in manager
 assert 'network_ensure_tools() {' in manager
 assert '    network_ensure_tools\n    network_script=' in manager
 m=re.search(r"network_tool_payload\(\) \{\n    base64 -d <<'JIEDIAN_NETWORK_TOOLS_B64'\n(.*?)\nJIEDIAN_NETWORK_TOOLS_B64", manager, re.S)
@@ -31,5 +31,10 @@ with tempfile.TemporaryDirectory(prefix='jiedian-net-tools-test-') as td:
         assert f.is_file() and os.access(f, os.X_OK), name
     # A second invocation must be idempotent and leave the installed helpers intact.
     subprocess.run(['sh', str(harness)], check=True)
+    # A stale helper from 1.5.48 must trigger refresh even when every file exists.
+    stale=target/'jiedian-multi-network.py'
+    stale.write_text('# PROTOCOL_MATRIX_VERSION=1.5.48\n', encoding='utf-8')
+    subprocess.run(['sh', str(harness)], check=True)
+    assert 'PROTOCOL_MATRIX_VERSION=1.5.49' in stale.read_text(encoding='utf-8')
 subprocess.run(['sh','-n',str(ROOT/'sb-manager-debian-alpine.sh')],check=True)
 print('PASS: manager embeds all network helpers and restores missing scripts at runtime')

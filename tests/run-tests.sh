@@ -93,3 +93,5 @@ python3 "$ROOT/tests/test_cf_diagnostics.py"
 python3 "$ROOT/tests/test_network_role_menu.py"
 
 python3 "$ROOT/tests/test_network_tools_embedded.py"
+
+python3 "$ROOT/tests/test_relay_protocol_coverage.py"
