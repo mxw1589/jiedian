@@ -73,6 +73,7 @@ python3 "$ROOT/tests/test_argo_tunnel.py"
 python3 "$ROOT/tests/test_cli_nodes_and_argo_recovery.py"
 python3 "$ROOT/tests/test_ws_tls_argo_connectivity.py"
 python3 "$ROOT/tests/test_ip_subscription.py"
+python3 "$ROOT/tests/test_tsubasa_subscription.py"
 python3 "$ROOT/tests/test_subscription_update.py"
 
 python3 "$ROOT/tests/test_warp_routing.py"

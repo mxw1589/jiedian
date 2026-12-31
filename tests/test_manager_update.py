@@ -127,10 +127,18 @@ main "$@"
         manifest.write_bytes(json.dumps({
             'version': '9.0.1',
             'sha256': hashlib.sha256(new_manager).hexdigest(),
-            'manager_url': release['manager_url'],
+            'manager_url': release['manager_url'] + '?v=9.0.1-hotfix4',
         }).encode('utf-8'))
         result = run('update', '--check')
         assert result.returncode == 0 and '发现可用更新' in result.stdout, result.stderr
+        # A cache-buster is allowed only on the exact pinned raw URL; extra
+        # query parameters and alternate hosts remain rejected.
+        trusted_manifest = json.loads(manifest.read_text(encoding='utf-8'))
+        manifest.write_text(json.dumps({**trusted_manifest, 'manager_url': release['manager_url'] + '?v=ok&redirect=https://evil.invalid'}), encoding='utf-8')
+        rejected = run('update', '--check')
+        assert rejected.returncode != 0 and ('查询参数无效' in rejected.stderr or '缓存参数无效' in rejected.stderr), (rejected.returncode, rejected.stdout, rejected.stderr)
+        assert installed.read_bytes() == old_manager
+        manifest.write_text(json.dumps(trusted_manifest), encoding='utf-8')
         assert installed.read_bytes() == old_manager and not list(work.glob('sb-manager.backup.*'))
         candidate.write_bytes(new_manager + b'# storage corruption\n')
         result = run('update')

@@ -20,6 +20,7 @@ helper = ROOT / "scripts/tsubasa_peers.py"
 helper_text = helper.read_text(encoding="utf-8")
 
 assert "# WEB_TSUBASA_VPN=1" in manager
+assert "# WEB_TSUBASA_IP_SUBSCRIPTIONS=1" in manager
 assert "TSUBASA_VERSION=314.03" in manager
 assert 'tsubasa_ensure_binary' in manager and 'tsubasa_version_at_least_pinned' in manager
 version_fn_match = re.search(r"tsubasa_version_at_least_pinned\(\) \{.*?\n\}", manager, re.S)
@@ -51,6 +52,10 @@ assert 'AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE' in m
 assert 'command_args="-config /etc/tsubasa/exit.toml"' in manager
 assert 'systemctl reload tsubasa-tun' in manager
 assert 'start-stop-daemon --signal HUP --pidfile "$pidfile"' in manager
+assert 'sb-manager tsubasa links' in manager
+assert 'sb-manager tsubasa subscription' in manager
+assert '[ -s "$STATE_FILE" ] || [ -s "$TSUBASA_CONFIG" ]' in manager
+assert 'SB_SUBSCRIPTION_IP=$3' in manager
 assert 'sb-manager tsubasa add <设备名>' in manager
 assert 'sb-manager tsubasa remove <设备名>' in manager
 assert 'sb-manager tsubasa profile <设备名> [udp|faketcp-auto]' in manager

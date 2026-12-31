@@ -589,8 +589,25 @@ setup_ip_subscriptions
     (work / "helper.py").write_bytes(b"bad helper")
     tampered = auto_setup()
     assert tampered.returncode == 1 and "SHA-256" in tampered.stderr and not tampered.stdout
+    # Tsubasa-only mode defaults to IPv4, but the HTTPS subscription endpoint
+    # can still use IPv6 on a mixed/IPv6-only host; the feed resolves its node
+    # address separately from /etc/tsubasa/manager.json.
+    (work / "helper.py").write_bytes(payload)
+    (work / "subscription.json").unlink(missing_ok=True)
+    tsubasa_config = work / "tsubasa-exit.toml"
+    tsubasa_config.write_text('mode = "server"\n', encoding="utf-8")
+    tsubasa = auto_setup(TSUBASA_CONFIG=str(tsubasa_config), NODE_IP_MODE="ipv4")
+    assert tsubasa.returncode == 0, tsubasa.stderr
+    assert tsubasa.stdout.splitlines()[0] == "cert 1.1.1.1" and tsubasa.stdout.splitlines()[1:5] == ["install", "--quiet", "--ip", "1.1.1.1"], tsubasa.stdout
+    (work / "subscription.json").unlink(missing_ok=True)
+    tsubasa_override = auto_setup(TSUBASA_CONFIG=str(tsubasa_config), NODE_IP_MODE="ipv4", SB_TSUBASA_LINK_HOST="vpn.example.com")
+    assert tsubasa_override.returncode == 0 and "--tsubasa-host\nvpn.example.com" in tsubasa_override.stdout, tsubasa_override.stdout
+    (work / "subscription.json").unlink(missing_ok=True)
+    tsubasa_ipv6 = auto_setup(TSUBASA_CONFIG=str(tsubasa_config), NODE_IP_MODE="ipv6")
+    assert tsubasa_ipv6.returncode == 0, tsubasa_ipv6.stderr
+    assert tsubasa_ipv6.stdout.splitlines()[0] == "cert 2606:4700:4700::1111"
 
-print("PASS: automatic subscription installation, IPv6 and NAT port selection, saved configuration, and failure handling")
+print("PASS: automatic subscription installation, IPv4/IPv6 IP feeds, Tsubasa-only setup, saved configuration, and failure handling")
 
 with TemporaryDirectory(prefix="jiedian-subscription-renewal-") as work:
     work = Path(work)

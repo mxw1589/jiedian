@@ -39,6 +39,7 @@ sb-manager subscription rotate
 
 ```bash
 sb-manager tsubasa links
+sb-manager tsubasa subscription
 sb-manager tsubasa profile laptop udp
 sb-manager tsubasa profile laptop faketcp-auto
 sb-manager tsubasa diagnose
@@ -51,6 +52,7 @@ sb-manager tsubasa uninstall
 ```
 
 客户端可继续导入官方 `tsubasa://` 链接；该链接不是 sing-box / Clash 节点，也不会自动修改 Yamabiko 路由。推荐使用 `sb-manager tsubasa profile device1 udp` 生成完整客户端 TOML；若客户端网络限制 UDP，再试 `sb-manager tsubasa profile device1 faketcp-auto`（Windows 需 WinDivert）。运行 `sb-manager tsubasa diagnose` 检查 VPS 端出站、DNS 和服务状态。当前仅配置 IPv4 隧道；Yamabiko 默认阻止未配置进隧道的全局 IPv6 流量，避免旁路。更多说明见 `docs/TSUBASA_INTEGRATION_CN.md` 和 `docs/TSUBASA_CONNECTIVITY_TROUBLESHOOTING_CN.md`。
+Tsubasa IP 订阅可在 Tsubasa-only 或混合安装中启用：`sb-manager subscription setup [公网IP]`。随后 `sb-manager tsubasa links` 会同时显示官方单设备链接和 `https://<IP>:8443/sub/<token>/tsubasa.txt` 订阅 URL；Yamabiko 的 Subscriptions 可导入该 URL，peer 增删后刷新即可同步。订阅 URL 含 bearer token，应按密码保管。订阅 URL 可使用公网 IPv4 或 IPv6；feed 内 Tsubasa 节点地址默认沿用安装时配置的域名 / IPv4，可用 `SB_TSUBASA_LINK_HOST` 覆盖。Tsubasa 隧道 peer 地址仍为 IPv4。详见 `docs/TSUBASA_INTEGRATION_CN.md`。
 
 ## Cloudflare WARP / WireProxy
 

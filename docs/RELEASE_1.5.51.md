@@ -38,3 +38,13 @@ Tsubasa / Yamabiko 使用 PolyForm Noncommercial 1.0.0；商业使用需单独�
 - 更新网页提示和客户端排障文档；明确分享链接本身不会修改 Yamabiko 客户端路由与 DNS。
 
 该诊断只检查 VPS 本机出站，不能替代客户端真实隧道测试；实际 Google / YouTube 可用性仍需在用户客户端验证。
+
+
+## 1.5.51 Hotfix 4（2026-12-31）
+
+- 新增 Yamabiko / Tsubasa IP 订阅 feed：`/sub/<token>/tsubasa.txt`，返回官方 `tsubasa://` 链接列表，使用上游 `tsubasa-tun -link <入口地址>` 生成，避免自行拼接分享 URI；HTTPS 订阅 URL 支持 IPv4 / IPv6，节点入口从 Tsubasa 元数据读取或通过 `SB_TSUBASA_LINK_HOST` 覆盖。
+- 现有 HTTPS IP 订阅服务可同时服务 sing-box 节点和 Tsubasa；Tsubasa-only 安装也可启用订阅，无需创建虚假的 sing-box `manager.json`。
+- 新增 `sb-manager subscription setup [公网IPv4]` 的 Tsubasa-only 工作流，以及 `sb-manager tsubasa subscription` / Tsubasa 菜单第 14 项显示链接。
+- 新增服务端健康检查：Tsubasa 已安装时，订阅安装 / 更新 / 轮换必须验证 `tsubasa.txt` 返回有效 feed；设备增删后 feed 动态刷新。
+- 修复管理器更新器对 `release.json` 中可信固定路径的查询参数误拒绝：只接受精确仓库脚本路径和可选安全 `v=` 缓存参数，下载时统一规范化到固定 URL；拒绝额外查询参数、其他主机或路径。
+- 将 `release.json` 的 `manager_url` 规范化为不带查询参数的固定 raw GitHub 路径。

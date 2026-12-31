@@ -76,3 +76,38 @@ Tsubasa 上游明确说明，其握手协议是项目自行设计，尚未经过
 ## 许可
 
 Tsubasa 和 Yamabiko 的许可证为 PolyForm Noncommercial 1.0.0，不是 MIT / GPL / AGPL。非商业用途按许可证条款使用；商业用途须向作者取得单独授权。Jiedian Manager 只集成其官方发行包，不重新授权上游软件。
+
+## Tsubasa IP 订阅链接（Hotfix 4）
+
+Tsubasa / Yamabiko 支持从一个 HTTP(S) URL 读取多条 `tsubasa://` 分享链接；Yamabiko 会将该 URL 的内容作为节点订阅导入。Jiedian Manager 现在把该 feed 接入现有的 HTTPS IP 订阅服务，内容由官方 `tsubasa-tun -config ... -link <入口地址>` 实时生成，不自行拼接上游分享 URI。
+
+首次启用（Tsubasa-only 安装也可以，不要求先安装 sing-box）：
+
+```bash
+# 如果 VPS 公网 IP 能自动检测到，可省略参数
+sb-manager subscription setup
+
+# 如果 VPS 使用 NAT 或自动检测失败，明确指定客户端可访问的公网 IP
+sb-manager subscription setup 203.0.113.10
+```
+
+请将示例地址替换为客户端可访问的公网 IP（IPv4 或 IPv6）。Tsubasa-only 首次设置默认优先使用 IPv4；若需指定 IPv6，可显式传入。IP 证书签发需要公网 TCP 443（优先 ACME TLS-ALPN）或 TCP 80（回退 HTTP-01）可从互联网访问；订阅服务默认监听 TCP 8443，客户端也必须能访问该端口。若端口映射不同，可使用原有 `SB_SUBSCRIPTION_PORT` / `SB_SUBSCRIPTION_PUBLIC_PORT` 环境变量配置。Tsubasa 数据端口（默认 15300）的 TCP + UDP 放行要求保持不变。
+
+启用后：
+
+```bash
+sb-manager tsubasa links         # 官方单设备链接 + IP 订阅 URL
+sb-manager tsubasa subscription  # 只显示 Tsubasa IP 订阅 URL
+sb-manager subscription update   # 更新 HTTPS 订阅服务程序
+sb-manager subscription rotate   # 轮换订阅令牌，旧 URL 立即失效
+```
+
+订阅 URL 形如：
+
+```text
+https://<公网IP>:8443/sub/<随机令牌>/tsubasa.txt
+```
+
+在 Yamabiko 面板的 **Subscriptions** 中添加该 HTTPS URL。Feed 使用纯文本，每行一条官方 `tsubasa://` 链接；设备新增或撤销后，下一次刷新会自动反映最新 peer 列表。订阅 URL 本身可使用 IPv4 或 IPv6；feed 内的 Tsubasa 节点入口默认读取 `/etc/tsubasa/manager.json` 中配置的域名或公网 IPv4。若需强制 feed 内的节点入口改用某个公网 IPv4，可在首次启用或重新执行 `sb-manager subscription setup` 时设置 `SB_TSUBASA_LINK_HOST=203.0.113.10`。当前 Tsubasa peer 隧道地址仍为 IPv4，尚未集成 IPv6 peer 分配。
+
+该 URL 是 bearer credential：任何拿到完整 URL 的人都能读取其中全部设备分享链接。请像密码一样保管；如果泄露，执行 `sb-manager subscription rotate` 使旧 URL 失效，并按需 `sb-manager tsubasa remove <设备名>` 撤销已经泄露的设备凭据。

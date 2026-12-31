@@ -16,6 +16,7 @@
 # WEB_TUIC_V5=1; TLS/QUIC/UDP inbound, tuic:// links and sing-box/Mihomo subscriptions
 # WEB_TSUBASA_VPN=1; independent tsubasa-tun full-IP VPN with per-device Yamabiko links
 # WEB_TSUBASA_YAMABIKO_PROFILE=1; complete per-device client profiles and VPS egress diagnostics
+# WEB_TSUBASA_IP_SUBSCRIPTIONS=1; HTTPS IP feed for official Yamabiko tsubasa:// links, including Tsubasa-only hosts
 # WARP_WIREGUARD_ENDPOINT_OUTBOUND=1; global sing-box egress via WGCF profile and Cloudflare WARP
 # WEB_WS_PREFERENCES=1
 # CF_DIAGNOSTICS=1; direct IPv4/IPv6, Cloudflare challenge and WARP comparison
@@ -84,7 +85,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='a780525e17a6c5235819c34b127f4cbdfaeeb22ca00905b2e6b0e784a4c83ad3'
+SUBSCRIPTION_SHA256='f57bf2fae4c84213f8820d547506b18a145b1e241c83acaed860aa5dd80cbf3e'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_OUTBOUND_STATE_FILE="$APP_DIR/warp-outbound.json"
 WARP_PROXY_PORT=40000
@@ -1120,7 +1121,22 @@ sb-manager update [--check]'
     expected_hash=$(jq -r '.sha256' "$manifest")
     manager_url=$(jq -r '.manager_url' "$manifest")
     case "$remote_version" in *[!0-9.]*|'') err 'release.json 中的版本号无效。' ;; esac
-    [ "$manager_url" = "$MANAGER_RAW_BASE/sb-manager-debian-alpine.sh" ] || err 'release.json 中的管理器 URL 不在可信仓库固定路径。'
+    expected_manager_url="$MANAGER_RAW_BASE/sb-manager-debian-alpine.sh"
+    manager_url_base=${manager_url%%\?*}
+    if [ "$manager_url" != "$manager_url_base" ]; then
+        manager_url_query=${manager_url#*\?}
+        case "$manager_url_query" in
+            v=*) manager_url_cache_buster=${manager_url_query#v=} ;;
+            *) err 'release.json 中的管理器 URL 查询参数无效。' ;;
+        esac
+        case "$manager_url_cache_buster" in
+            ''|*[!A-Za-z0-9._-]*) err 'release.json 中的管理器 URL 缓存参数无效。' ;;
+        esac
+    fi
+    [ "$manager_url_base" = "$expected_manager_url" ] || err 'release.json 中的管理器 URL 不在可信仓库固定路径。'
+    # Ignore only the validated cache-buster. The downloader appends its own
+    # version query so a manifest cannot redirect or smuggle another URL.
+    manager_url=$expected_manager_url
     current_version=$(sed -n 's/^# PROJECT_VERSION=//p' "$manager_path" | head -n 1)
 
     printf '当前版本：%s\n远端版本：%s\n' "${current_version:-unknown}" "$remote_version"
@@ -4247,6 +4263,7 @@ issue_subscription_certificate() (
 )
 
 setup_ip_subscriptions() (
+    install -d -m 0700 "$APP_DIR" || { warn "无法创建订阅状态目录：$APP_DIR"; return 1; }
     if ! command -v python3 >/dev/null 2>&1; then
         if [ "$OS_FAMILY" = alpine ]; then apk add --no-cache python3 || return 1
         else debian_install_packages --no-install-recommends python3 || return 1; fi
@@ -4278,11 +4295,15 @@ setup_ip_subscriptions() (
 
     subscription_config="$APP_DIR/subscription.json"
     if [ -f "$subscription_config" ]; then
-        if python3 "$helper" install --quiet; then return 0; fi
+        set -- install --quiet
+        if [ -n "${SB_TSUBASA_LINK_HOST:-}" ] && [ -s "${TSUBASA_CONFIG:-}" ]; then
+            set -- "$@" --tsubasa-host "$SB_TSUBASA_LINK_HOST"
+        fi
+        if python3 "$helper" "$@"; then return 0; fi
         subscription_ip=$(first_public_subscription_ip "$(jq -er '.ip' "$subscription_config")") || return 1
         [ "$(jq -er '.cert' "$subscription_config")" = "$APP_DIR/subscription-cert/$subscription_ip/fullchain.pem" ] || return 1
         issue_subscription_certificate "$subscription_ip" || return 1
-        python3 "$helper" install --quiet
+        python3 "$helper" "$@"
         return $?
     fi
 
@@ -4314,6 +4335,9 @@ setup_ip_subscriptions() (
     cert_dir="$APP_DIR/subscription-cert/$subscription_ip"
     set -- install --quiet --ip "$subscription_ip" --port "$subscription_port" \
         --cert "$cert_dir/fullchain.pem" --key "$cert_dir/privkey.pem"
+    if [ -n "${SB_TSUBASA_LINK_HOST:-}" ] && [ -s "${TSUBASA_CONFIG:-}" ]; then
+        set -- "$@" --tsubasa-host "$SB_TSUBASA_LINK_HOST"
+    fi
     if [ -n "${SB_SUBSCRIPTION_PUBLIC_PORT:-}" ]; then
         valid_port "$SB_SUBSCRIPTION_PUBLIC_PORT" || { warn '订阅公网映射端口必须为 1024–65535。'; return 1; }
         set -- "$@" --public-port "$SB_SUBSCRIPTION_PUBLIC_PORT"
@@ -10790,6 +10814,24 @@ PY_TSUBASA_HTTP
     printf '\n说明：以上仅检查 VPS 本机出站与服务状态，不能替代客户端隧道内测试。若 VPS 可访问 Google / YouTube 而客户端不行，请检查 Yamabiko 的 Names / Connections 页面、客户端 DNS 和路由。\n'
 }
 
+tsubasa_show_ip_subscription_link() {
+    [ -s "$TSUBASA_CONFIG" ] || return 0
+    if [ ! -s "$APP_DIR/subscription.json" ] || [ ! -x "$SUBSCRIPTION_BIN" ]; then
+        msg 'Tsubasa IP 订阅尚未启用。执行：sb-manager subscription setup [公网IPv4]'
+        return 0
+    fi
+    tsubasa_subscription_output=$("$SUBSCRIPTION_BIN" urls 2>/dev/null || true)
+    tsubasa_subscription_url=$(printf '%s\n' "$tsubasa_subscription_output" | awk '
+        /Yamabiko \/ Tsubasa/ { if (getline > 0) { print; found=1; exit } }
+        END { if (!found) exit 1 }
+    ' 2>/dev/null || true)
+    if [ -n "$tsubasa_subscription_url" ]; then
+        printf '\nYamabiko / Tsubasa IP 订阅链接：\n%s\n' "$tsubasa_subscription_url"
+    else
+        warn '订阅服务尚未包含 Tsubasa feed。请运行 sb-manager subscription update；若尚未配置，则运行 sb-manager subscription setup [公网IPv4]。'
+    fi
+}
+
 tsubasa_command() {
     tsubasa_action=${1:-help}; [ "$#" -eq 0 ] || shift
     case "$tsubasa_action" in
@@ -10808,6 +10850,11 @@ tsubasa_command() {
             tsubasa_network=$(sed -n 's/.*"network":"\([^"]*\)".*/\1/p' "$TSUBASA_META")
             [ -x "$TSUBASA_BIN" ] || err 'Tsubasa 官方服务端程序不存在。'
             "$TSUBASA_BIN" -config "$TSUBASA_CONFIG" -link "$tsubasa_host"
+            tsubasa_show_ip_subscription_link
+            ;;
+        subscription)
+            [ -s "$TSUBASA_CONFIG" ] || err 'Tsubasa 尚未安装。'
+            tsubasa_show_ip_subscription_link
             ;;
         profile)
             [ "$#" -ge 1 ] && [ "$#" -le 2 ] || err '用法：sb-manager tsubasa profile <设备名> [udp|faketcp-auto]'
@@ -10933,6 +10980,7 @@ tsubasa_command() {
 Tsubasa VPN 管理命令：
   sb-manager tsubasa install [域名或IPv4] [端口] [私有IPv4网段]
   sb-manager tsubasa links
+  sb-manager tsubasa subscription
   sb-manager tsubasa profile <设备名> [udp|faketcp-auto]
   sb-manager tsubasa diagnose
   sb-manager tsubasa add <设备名>
@@ -10968,6 +11016,7 @@ tsubasa_menu() {
         printf '\n11. 卸载 Tsubasa（不影响 sing-box）'
         printf '\n12. VPS 连通性诊断（Google / YouTube）'
         printf '\n13. 生成 Yamabiko 完整客户端配置'
+        printf '\n14. 显示 Tsubasa IP 订阅链接'
         printf '\n0. 返回主菜单\n请选择：'
         IFS= read -r tsubasa_choice || tsubasa_choice=0
         case "$tsubasa_choice" in
@@ -10999,6 +11048,7 @@ tsubasa_menu() {
                 [ -n "$tsubasa_transport" ] || tsubasa_transport=udp
                 [ -n "$tsubasa_device" ] && tsubasa_command profile "$tsubasa_device" "$tsubasa_transport" || true
                 ;;
+            14) tsubasa_command subscription || true ;;
             0) return 0 ;;
             *) warn '无效选项。' ;;
         esac
@@ -11185,22 +11235,35 @@ sb-manager install-web-config /path/to/config.json'
         return 0
     fi
     if [ "${1:-}" = subscription ]; then
-        [ "$#" -eq 2 ] || err '用法：
-sb-manager subscription {setup|update|rotate}'
+        [ "$#" -ge 2 ] && [ "$#" -le 3 ] || err '用法：
+sb-manager subscription {setup|update|rotate}
+sb-manager subscription setup [公网IPv4]'
         case "$2" in setup|update|rotate) ;; *) err '用法：
-sb-manager subscription {setup|update|rotate}' ;; esac
-        [ -s "$STATE_FILE" ] || err '请先安装节点，再启用订阅。'
-        load_state
+sb-manager subscription {setup|update|rotate}
+sb-manager subscription setup [公网IPv4]' ;; esac
+        [ "$2" = setup ] || [ "$#" -eq 2 ] || err 'update / rotate 不接受额外参数。'
+        [ -s "$STATE_FILE" ] || [ -s "$TSUBASA_CONFIG" ] || err '请先安装 sing-box 节点或 Tsubasa VPN，再启用订阅。'
+        if [ -s "$STATE_FILE" ]; then
+            load_state
+        else
+            NODE_IP_MODE=ipv4
+            ORIGIN_ADDR=$(jq -r '.host // ""' "$TSUBASA_META" 2>/dev/null || true)
+            ORIGIN_IPV6=
+        fi
         if [ -f /etc/alpine-release ]; then OS_FAMILY=alpine
         elif [ -f /etc/debian_version ]; then OS_FAMILY=debian
         else err '仅支持 Debian 和 Alpine Linux。'; fi
         detect_service_manager || err '订阅需要运行中的 systemd 或 OpenRC。'
         case "$2" in
-            setup) setup_ip_subscriptions || err '订阅未能启用，请检查上方原因及公网证书验证端口后重试。' ;;
+            setup)
+                if [ "$#" -eq 3 ]; then SB_SUBSCRIPTION_IP=$3; export SB_SUBSCRIPTION_IP; fi
+                setup_ip_subscriptions || err '订阅未能启用。请检查公网 IP、证书验证端口和服务日志；Tsubasa-only 可指定：sb-manager subscription setup <公网IPv4>。'
+                ;;
             update) subscription_update ;;
             rotate) rotate_subscription_address confirmed; return $? ;;
         esac
-        show_nodes with-subscriptions
+        if [ -s "$STATE_FILE" ]; then show_nodes with-subscriptions
+        else tsubasa_show_ip_subscription_link; fi
         return 0
     fi
     if [ "${1:-}" = warp ] || [ "${1:-}" = domain ] || [ "${1:-}" = cf ]; then
