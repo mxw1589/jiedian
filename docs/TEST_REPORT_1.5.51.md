@@ -36,3 +36,12 @@
 - Tsubasa 314.03 release：<https://github.com/AFK-in-RL/tsubasa/releases/tag/v314.03>
 - Yamabiko：<https://github.com/AFK-in-RL/yamabiko>
 - 上游许可证和安全模型见 `THIRD_PARTY_NOTICES.md` 与 `docs/TSUBASA_INTEGRATION_CN.md`。
+
+
+## Hotfix 1 回归测试（2026-12-31）
+
+- 修复 schema 13 中 Tsubasa 相关字段的 jq 校验作用域。
+- 新增回归测试：网页生成的普通协议配置，以及勾选 Tsubasa 的配置，均须通过与 VPS 安装阶段相同的 jq 校验。
+- `tests/test_web_installer_integrity.py`、`tests/test_install_preset.py`、`tests/test_domain_split_updater.py`、`tests/test_tsubasa_integration.py`、`tests/test_project.py`：通过。
+- `sh -n`、`dash -n` 和 `sh install_jiedian_1.5.51.sh --check`：通过。
+- 未在真实 VPS 上执行安装或外网 VPN 握手；仍需在目标 VPS 上完成运行时验证。

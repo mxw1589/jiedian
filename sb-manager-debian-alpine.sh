@@ -6283,9 +6283,9 @@ install_web_config() {
         (.tuic_congestion_control == "bbr" or .tuic_congestion_control == "cubic" or .tuic_congestion_control == "new_reno") and
         (.protocol_policy == "preserve" or .protocol_policy == "replace") and
         (.node_ip_mode == "dual" or .node_ip_mode == "ipv4" or .node_ip_mode == "ipv6") and
-        (.ports.tsubasa == null or text)
+        (.ports.tsubasa == null or (.ports.tsubasa | text))
        else true end) and
-      (if .schema == 13 then (.protocols.tsubasa | type == "boolean") and (.tsubasa_host == null or text) and (.tsubasa_network == null or text) and (.tsubasa_license_accepted == null or (.tsubasa_license_accepted | type == "boolean")) else true end) and
+      (if .schema == 13 then (.protocols.tsubasa | type == "boolean") and (.tsubasa_host == null or (.tsubasa_host | text)) and (.tsubasa_network == null or (.tsubasa_network | text)) and (.tsubasa_license_accepted == null or (.tsubasa_license_accepted | type == "boolean")) else true end) and
       (.argo_mode == null or .argo_mode == "fixed" or (.schema >= 11 and .argo_mode == "quick")) and
       ([.origin_ipv4,.origin_ipv6,.ws_server,.argo_server,.ws_mode,.argo_host,.argo_tunnel_name,.argo_token,.tls_domain,.ws_host,.reality_sni,.node_label,.node_prefix,.snell_v6_mode,.tuic_congestion_control,.node_ip_mode,.cert_mode,.cf_zone_name,.cf_token,.cf_email,.cf_zone_id,.manual_cert_path,.manual_key_path]
         | all(. == null or text)) and

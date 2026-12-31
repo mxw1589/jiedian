@@ -19,8 +19,8 @@ expected_version = re.search(r'const EXPECTED_VERSION="(\d+\.\d+\.\d+)";', html)
 assert expected_version, "expected version pin missing or malformed"
 assert (
     'const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh'
-    f'?v={expected_version.group(1)}";'
-) in html, "installer must download from the fixed repository with the expected version as a cache key"
+    f'?v={expected_version.group(1)}-hotfix1";'
+) in html, "installer must use the hotfix cache key for the pinned manager artifact"
 expected = re.search(r'const EXPECTED_SHA256="([0-9a-f]{64})";', html)
 assert expected, "expected SHA-256 pin missing or malformed"
 actual = hashlib.sha256(shell).hexdigest()
@@ -108,6 +108,18 @@ process.stdout.write(JSON.stringify({http,dns,manual,relativePathRejected,tsubas
     configs = json.loads(subprocess.check_output(
         ["node", "-e", browser_script, str(ROOT / "index.html")], encoding="utf-8"
     ))
+    if shutil.which("jq"):
+        web_install = manager[manager.index("install_web_config()"):]
+        validator = re.search(r"jq -e '\n(.*?)\n    ' \"\$web_cfg\"", web_install, re.S)
+        assert validator, "manager web-config jq validator missing"
+        with tempfile.TemporaryDirectory(prefix="jiedian-jq-schema13-") as td:
+            for label in ("http", "tsubasa"):
+                config_file = Path(td) / f"{label}.json"
+                config_file.write_text(json.dumps(configs[label]), encoding="utf-8")
+                subprocess.run(
+                    ["jq", "-e", validator.group(1), str(config_file)],
+                    check=True, stdout=subprocess.DEVNULL
+                )
     assert configs["http"]["cert_mode"] == "http01"
     assert configs["http"]["protocol_policy"] == "preserve" and configs["http"]["node_ip_mode"] == "dual"
     assert len(configs["http"]["protocols"]) == 11 and all(configs["http"]["protocols"][key] for key in configs["http"]["protocols"] if key != "tsubasa") and configs["http"]["protocols"]["tsubasa"] is False

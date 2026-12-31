@@ -15,3 +15,8 @@
 ## 许可证
 
 Tsubasa / Yamabiko 使用 PolyForm Noncommercial 1.0.0；商业使用需单独授权。请阅读 `docs/TSUBASA_INTEGRATION_CN.md`。
+
+
+## 1.5.51 Hotfix 1（2026-12-31）
+
+修复网页安装器在 schema 13 配置校验中的 jq 字段作用域错误。此前校验 Tsubasa 端口、连接地址和隧道网段时，`text` 检查作用在整个 JSON 对象上，导致网页生成的配置被误判为格式错误；现在改为分别校验对应字段。未改变协议选择、旧协议保留策略或服务运行逻辑。
