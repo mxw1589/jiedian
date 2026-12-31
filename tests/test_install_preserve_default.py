@@ -7,21 +7,21 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-installer_path = ROOT / "install_jiedian_1.5.50.sh"
+installer_path = ROOT / "install_jiedian_1.5.51.sh"
 installer = installer_path.read_text(encoding="utf-8")
 manager = (ROOT / "sb-manager-debian-alpine.sh").read_bytes()
 release = json.loads((ROOT / "release.json").read_text(encoding="utf-8"))
-preserve = json.loads((ROOT / "install-config/jiedian-1.5.50-preserve.json").read_text(encoding="utf-8"))
-replace = json.loads((ROOT / "install-config/jiedian-1.5.50-replace.json").read_text(encoding="utf-8"))
+preserve = json.loads((ROOT / "install-config/jiedian-1.5.51-preserve.json").read_text(encoding="utf-8"))
+replace = json.loads((ROOT / "install-config/jiedian-1.5.51-replace.json").read_text(encoding="utf-8"))
 updater = (ROOT / "scripts/update-manager-preserve.sh").read_text(encoding="utf-8")
 
-assert release["version"] == "1.5.50"
+assert release["version"] == "1.5.51"
 manager_sha = hashlib.sha256(manager).hexdigest()
 assert release["sha256"] == manager_sha
 assert f"EXPECTED_SHA256='{manager_sha}'" in installer
-assert "VERSION='1.5.50'" in installer
-assert "# PROJECT_VERSION=1.5.50" in manager.decode("utf-8")
-assert preserve["schema"] == replace["schema"] == 12
+assert "VERSION='1.5.51'" in installer
+assert "# PROJECT_VERSION=1.5.51" in manager.decode("utf-8")
+assert preserve["schema"] == replace["schema"] == 13
 assert preserve["protocol_policy"] == "preserve"
 assert replace["protocol_policy"] == "replace"
 assert 'CONFIG_SOURCE="$CONFIG_PRESERVE"' in installer

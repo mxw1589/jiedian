@@ -4,7 +4,7 @@ import base64, io, re, tarfile, subprocess, tempfile, os
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 manager=(ROOT/'sb-manager-debian-alpine.sh').read_text(encoding='utf-8')
-assert '# PROJECT_VERSION=1.5.50' in manager
+assert '# PROJECT_VERSION=1.5.51' in manager
 assert 'network_ensure_tools() {' in manager
 assert 'HEALTH_FAILOVER_VERSION=1.5.50' in manager
 assert '    network_ensure_tools\n    network_script=' in manager

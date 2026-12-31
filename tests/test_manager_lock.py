@@ -97,6 +97,7 @@ err() {{ echo "$*" >&2; exit 1; }}
         state.write_text("previous\n", encoding="utf-8")
         cli.write_text(setup + MAIN + f'''
 STATE_FILE={str(state)!r}
+TSUBASA_CONFIG={str(base / 'no-tsubasa-config')!r}
 need_root() {{ :; }}
 guard_existing_manager_install() {{ :; }}
 manager_state_is_valid() {{ [ -s "$STATE_FILE" ]; }}

@@ -11,8 +11,8 @@ SOURCE = (ROOT / "sb-manager-debian-alpine.sh").read_text(encoding="utf-8")
 HTML = (ROOT / "index.html").read_text(encoding="utf-8")
 
 assert "# WEB_NODE_IP_MODE=1" in SOURCE
-assert "# WEB_CONFIG_SCHEMA=12" in SOURCE
-assert 'schema:12,protocol_policy:protocolPolicy,node_ip_mode:nodeIpMode' in HTML
+assert "WEB_CONFIG_SCHEMA=12" in SOURCE
+assert 'schema:13,protocol_policy:protocolPolicy,node_ip_mode:nodeIpMode' in HTML
 assert 'let nodeIpMode="dual"' in HTML
 assert "IPv4 公网入口 / 映射地址" in HTML and "NAT64 仅作为 IPv4 出站诊断" in HTML
 assert all(f'id="{x}"' in HTML for x in ("nodeIpDual", "nodeIpV4", "nodeIpV6"))

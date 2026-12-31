@@ -1,0 +1,17 @@
+# Jiedian Manager 1.5.51 发布说明
+
+## 新增
+
+- Tsubasa 作为独立 IPv4 全 IP VPN 服务接入，服务端采用官方 `tsubasa-tun`，客户端使用 Yamabiko。
+- 安装 Tsubasa 314.03 Linux amd64 / arm64 发行包，校验上游公布的 SHA-256。
+- systemd / OpenRC 服务管理，启动、停止、重启、状态、日志、签名更新和卸载。
+- 每台客户端独立密码与隧道 IPv4，设备添加 / 撤销 / 链接导出，最多 64 台。
+- Tsubasa 与 sing-box 生命周期分离；更新网页配置或覆盖 sing-box 协议时不删除 Tsubasa。
+
+## 兼容性
+
+原有 sing-box 协议、多中转、WARP、订阅和节点导出逻辑保持原有功能。1.5.51 当前仅配置 IPv4；双栈 IPv6 暂未集成。Tsubasa 需要 `/dev/net/tun`、NET_ADMIN / NET_RAW 和 nftables / iptables，不支持未开放 TUN 的受限容器。
+
+## 许可证
+
+Tsubasa / Yamabiko 使用 PolyForm Noncommercial 1.0.0；商业使用需单独授权。请阅读 `docs/TSUBASA_INTEGRATION_CN.md`。

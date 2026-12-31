@@ -1,12 +1,12 @@
 #!/bin/sh
 # sing-box single-VPS multi-protocol manager for Debian + Alpine
-# PROJECT_VERSION=1.5.50
+# PROJECT_VERSION=1.5.51
 # AnyTLS + AnyTLS/Reality + VLESS/WS/TLS + VLESS/Reality + NaiveProxy + TUIC v5 + Snell v6
 # IPv4 + IPv6 dual-stack listeners and separate address-family node links
-# CLI port conflicts may fall back; web Schema 7/8/9/10/11/12 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
+# CLI port conflicts may fall back; web Schema 7/8/9/10/11/12/13 conflicts fail closed; Cloudflare DNS-01 or HTTP-01
 # WEB_CONFIG_MODE=1; web single-server configuration; overlay install preserves existing settings
 # WEB_NAIVE_IP_SNI_PROFILE=1; WEB_NAIVE_H2_ALPN=1; WEB_NAIVE_UOT_CLIENT=1; WEB_NAIVE_DIAGNOSTICS=1
-# WEB_CONFIG_SCHEMA=12; WEB_CONFIG_SCHEMA=11; WEB_CONFIG_SCHEMA=10; WEB_CONFIG_SCHEMA=9; WEB_CONFIG_SCHEMA=8; WEB_CONFIG_SCHEMA=7; WEB_CONFIG_SCHEMA=6; WEB_CONFIG_SCHEMA=5
+# WEB_CONFIG_SCHEMA=13; WEB_CONFIG_SCHEMA=12; WEB_CONFIG_SCHEMA=11; WEB_CONFIG_SCHEMA=10; WEB_CONFIG_SCHEMA=9; WEB_CONFIG_SCHEMA=8; WEB_CONFIG_SCHEMA=7; WEB_CONFIG_SCHEMA=6; WEB_CONFIG_SCHEMA=5
 # WEB_PROTOCOL_POLICY=1; preserve unselected existing protocols or replace with selected set
 # WEB_NODE_IP_MODE=1; generate dual-stack, IPv4-only, or IPv6-only node endpoints
 # WEB_UNIVERSAL_NAT_RELAY=1; integrated network-role menu: public relay, NAT landing, SS-2022 landing, legacy WS/Reality chain
@@ -14,6 +14,7 @@
 # WEB_RELAY_PROTOCOL_MATRIX=1; generic TCP/UDP L4 forwarding covers all public sing-box inbounds; Argo remains Cloudflare Tunnel
 # WEB_SNELL_V6=1; requires sing-box >= 1.14.0; emits protected sing-box client JSON
 # WEB_TUIC_V5=1; TLS/QUIC/UDP inbound, tuic:// links and sing-box/Mihomo subscriptions
+# WEB_TSUBASA_VPN=1; independent tsubasa-tun full-IP VPN with per-device Yamabiko links
 # WARP_WIREGUARD_ENDPOINT_OUTBOUND=1; global sing-box egress via WGCF profile and Cloudflare WARP
 # WEB_WS_PREFERENCES=1
 # CF_DIAGNOSTICS=1; direct IPv4/IPv6, Cloudflare challenge and WARP comparison
@@ -1426,10 +1427,10 @@ assign_ports() {
     [ "$ENABLE_SNELL_V6" = 1 ] || SNELL_V6_PORT=""
     [ "$ENABLE_TUIC" = 1 ] || TUIC_PORT=""
 
-    used_ports=""
-    reserved_ports=""
+    used_ports="${TSUBASA_PORT:-}"
+    reserved_ports="${TSUBASA_PORT:-}"
     if [ "${web_schema:-}" = 7 ] || [ "${web_schema:-}" = 8 ] || [ "${web_schema:-}" = 9 ] || [ "${web_schema:-}" = 10 ] || [ "${web_schema:-}" = 11 ] || [ "$PORT_HISTORY" != '{}' ]; then
-        reserved_ports="$TROJAN_PORT $ANYTLS_PORT $WS_PORT $ARGO_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT"
+        reserved_ports="$TROJAN_PORT $ANYTLS_PORT $WS_PORT $ARGO_PORT $REALITY_PORT $NAIVE_PORT $ANYREALITY_PORT $SS2022_PORT $SNELL_V6_PORT $TUIC_PORT ${TSUBASA_PORT:-}"
     fi
     if [ "$PORT_HISTORY" != '{}' ] && [ "${web_replace_config:-0}" = 0 ]; then
         reserve_history_port "$ENABLE_ANYTLS" "$ANYTLS_PORT" anytls 0; ANYTLS_PORT=${history_choice:-$ANYTLS_PORT}
@@ -1462,7 +1463,7 @@ assign_ports() {
         if [ -n "$item_port" ]; then
             case " $used_ports " in
                 *" $item_port "*)
-                    [ "${web_schema:-}" != 7 ] && [ "${web_schema:-}" != 8 ] && [ "${web_schema:-}" != 9 ] && [ "${web_schema:-}" != 10 ] && [ "${web_schema:-}" != 11 ] && [ "${web_schema:-}" != 12 ] || err "$protocol_name 的端口 $item_port 与其他所选协议重复。请修改网页端口后重试。"
+                    [ "${web_schema:-}" != 7 ] && [ "${web_schema:-}" != 8 ] && [ "${web_schema:-}" != 9 ] && [ "${web_schema:-}" != 10 ] && [ "${web_schema:-}" != 11 ] && [ "${web_schema:-}" != 12 ] && [ "${web_schema:-}" != 13 ] || err "$protocol_name 的端口 $item_port 与其他所选协议重复。请修改网页端口后重试。"
                     warn "$protocol_name 指定端口 $item_port 与已选择协议重复；将自动随机分配。"
                     item_port=""
                     PORT_FALLBACK_USED=1
@@ -1470,8 +1471,8 @@ assign_ports() {
                 *)
                     if ! check_udp_port="$([ "$protocol_name" = 'Shadowsocks 2022' ] || [ "$protocol_name" = 'TUIC v5' ] && printf 1 || printf 0)" manual_port_available "$item_port" \
                         "$PREVIOUS_ANYTLS_PORT" "$PREVIOUS_WS_PORT" "$PREVIOUS_REALITY_PORT" \
-                        "$PREVIOUS_NAIVE_PORT" "$PREVIOUS_ANYREALITY_PORT" "${PREVIOUS_ARGO_PORT:-}" "${PREVIOUS_SS2022_PORT:-}" "${PREVIOUS_SNELL_V6_PORT:-}" "${PREVIOUS_TROJAN_PORT:-}" "${PREVIOUS_TUIC_PORT:-}"; then
-                        [ "${web_schema:-}" != 7 ] && [ "${web_schema:-}" != 8 ] && [ "${web_schema:-}" != 9 ] && [ "${web_schema:-}" != 10 ] && [ "${web_schema:-}" != 11 ] && [ "${web_schema:-}" != 12 ] || err "$protocol_name 的端口 $item_port 已被占用。请修改网页端口后重试。"
+                        "$PREVIOUS_NAIVE_PORT" "$PREVIOUS_ANYREALITY_PORT" "${PREVIOUS_ARGO_PORT:-}" "${PREVIOUS_SS2022_PORT:-}" "${PREVIOUS_SNELL_V6_PORT:-}" "${PREVIOUS_TROJAN_PORT:-}" "${PREVIOUS_TUIC_PORT:-}" "${TSUBASA_PORT:-}"; then
+                        [ "${web_schema:-}" != 7 ] && [ "${web_schema:-}" != 8 ] && [ "${web_schema:-}" != 9 ] && [ "${web_schema:-}" != 10 ] && [ "${web_schema:-}" != 11 ] && [ "${web_schema:-}" != 12 ] && [ "${web_schema:-}" != 13 ] || err "$protocol_name 的端口 $item_port 已被占用。请修改网页端口后重试。"
                         warn "$protocol_name 指定 TCP 端口 $item_port 已被其他程序占用；将自动随机分配。"
                         item_port=""
                         PORT_FALLBACK_USED=1
@@ -6267,7 +6268,7 @@ install_web_config() {
     fi
     jq -e '
       def text: type == "string" and (explode | all(. != 0 and . != 10 and . != 13));
-      type == "object" and (.schema == 5 or .schema == 6 or .schema == 7 or .schema == 8 or .schema == 9 or .schema == 10 or .schema == 11 or .schema == 12) and
+      type == "object" and (.schema == 5 or .schema == 6 or .schema == 7 or .schema == 8 or .schema == 9 or .schema == 10 or .schema == 11 or .schema == 12 or .schema == 13) and
       (.protocols | type == "object") and
       (if (.schema == 7 or .schema == 8) then
         .protocols | [.anytls,.ws_tls,.ws_argo,.vless_reality,.naive,.anytls_reality,.ss2022] | all(type == "boolean")
@@ -6276,13 +6277,15 @@ install_web_config() {
         (.snell_v6_mode == null or .snell_v6_mode == "default" or .snell_v6_mode == "unshaped") and
         (if (.schema == 10 or .schema == 11) then (.protocol_policy == "preserve" or .protocol_policy == "replace") else true end) and
         (if .schema == 11 then (.node_ip_mode == "dual" or .node_ip_mode == "ipv4" or .node_ip_mode == "ipv6") else true end)
-       elif .schema == 12 then
+       elif (.schema == 12 or .schema == 13) then
         (.protocols | [.anytls,.ws_tls,.ws_argo,.vless_reality,.naive,.anytls_reality,.ss2022,.snell_v6,.tuic] | all(type == "boolean")) and
         (.snell_v6_mode == null or .snell_v6_mode == "default" or .snell_v6_mode == "unshaped") and
         (.tuic_congestion_control == "bbr" or .tuic_congestion_control == "cubic" or .tuic_congestion_control == "new_reno") and
         (.protocol_policy == "preserve" or .protocol_policy == "replace") and
-        (.node_ip_mode == "dual" or .node_ip_mode == "ipv4" or .node_ip_mode == "ipv6")
+        (.node_ip_mode == "dual" or .node_ip_mode == "ipv4" or .node_ip_mode == "ipv6") and
+        (.ports.tsubasa == null or text)
        else true end) and
+      (if .schema == 13 then (.protocols.tsubasa | type == "boolean") and (.tsubasa_host == null or text) and (.tsubasa_network == null or text) and (.tsubasa_license_accepted == null or (.tsubasa_license_accepted | type == "boolean")) else true end) and
       (.argo_mode == null or .argo_mode == "fixed" or (.schema >= 11 and .argo_mode == "quick")) and
       ([.origin_ipv4,.origin_ipv6,.ws_server,.argo_server,.ws_mode,.argo_host,.argo_tunnel_name,.argo_token,.tls_domain,.ws_host,.reality_sni,.node_label,.node_prefix,.snell_v6_mode,.tuic_congestion_control,.node_ip_mode,.cert_mode,.cf_zone_name,.cf_token,.cf_email,.cf_zone_id,.manual_cert_path,.manual_key_path]
         | all(. == null or text)) and
@@ -6290,18 +6293,29 @@ install_web_config() {
     ' "$web_cfg" >/dev/null 2>&1 || err '网页配置 JSON 格式不正确或版本不匹配，请刷新最新版 HTML 后重新生成命令。'
 
     web_schema=$(jq -r '.schema' "$web_cfg")
+    web_tsubasa_enabled=$(jq -r 'if .schema >= 13 and .protocols.tsubasa == true then 1 else 0 end' "$web_cfg")
+    web_tsubasa_host=$(jq -r '.tsubasa_host // ""' "$web_cfg")
+    web_tsubasa_network=$(jq -r '.tsubasa_network // "10.9.0.0/24"' "$web_cfg")
+    web_tsubasa_license=$(jq -r 'if .tsubasa_license_accepted == true then 1 else 0 end' "$web_cfg")
+    TSUBASA_PORT=$(sed -n 's/^listen = ":\([0-9][0-9]*\)".*/\1/p' "$TSUBASA_CONFIG" 2>/dev/null | head -n 1)
+    if [ "$web_tsubasa_enabled" = 1 ]; then TSUBASA_PORT=$(web_port tsubasa "$TSUBASA_PORT"); fi
+    if [ "$web_tsubasa_enabled" = 1 ]; then
+        [ "$web_tsubasa_license" = 1 ] || err '请确认 Tsubasa / Yamabiko PolyForm Noncommercial 许可；商业用途必须先取得作者授权。'
+        case "$TSUBASA_PORT" in *[!0-9]*|'') err 'Tsubasa 端口必须为 1024–65535 的整数。' ;; esac
+        [ "$TSUBASA_PORT" -ge 1024 ] && [ "$TSUBASA_PORT" -le 65535 ] || err 'Tsubasa 端口必须为 1024–65535。'
+    fi
     web_protocol_policy=$(jq -r '.protocol_policy // "replace"' "$web_cfg")
     case "$web_protocol_policy" in preserve|replace) ;; *) err '旧协议处理方式无效。' ;; esac
     web_replace_config=0
     case "$web_schema:$web_protocol_policy" in
-        10:replace|11:replace|12:replace) web_replace_config=1 ;;
+        10:replace|11:replace|12:replace|13:replace) web_replace_config=1 ;;
     esac
     web_protocol_sync=0
     if [ -e "$STATE_FILE" ] || [ -L "$STATE_FILE" ]; then
         if ! manager_state_is_valid; then backup_existing_install; err '现有 manager.json 无效；已备份原目录，停止覆盖。'; fi
         load_state
         derive_runtime_needs
-        if [ "$web_schema" != 7 ] && [ "$web_schema" != 8 ] && [ "$web_schema" != 9 ] && [ "$web_schema" != 10 ] && [ "$web_schema" != 11 ] && [ "$web_schema" != 12 ]; then
+        if [ "$web_schema" != 7 ] && [ "$web_schema" != 8 ] && [ "$web_schema" != 9 ] && [ "$web_schema" != 10 ] && [ "$web_schema" != 11 ] && [ "$web_schema" != 12 ] && [ "$web_schema" != 13 ]; then
             legacy_web_selection_matches || err '旧版网页命令的协议勾选与现有节点不同，未修改 VPS 配置。请刷新配置页，重新勾选需要保留的协议并复制新版命令。'
             warn '旧版网页命令只执行覆盖升级，不会同步协议勾选；请刷新页面重新生成命令。'
             overlay_install
@@ -6385,7 +6399,18 @@ install_web_config() {
     case "$cert_mode" in cloudflare) CERT_MODE=cloudflare ;; http01) CERT_MODE=standalone ;; manual) CERT_MODE=manual ;; none|'') CERT_MODE=none ;; *) err '不支持的证书方式。' ;; esac
 
     selected_count=$((ENABLE_ANYTLS + ENABLE_WS_TLS + ENABLE_WS_ARGO + ENABLE_VLESS_REALITY + ENABLE_NAIVE + ENABLE_ANYTLS_REALITY + ENABLE_SS2022 + ENABLE_SNELL_V6 + ENABLE_TUIC + ${ENABLE_TROJAN:-0}))
-    [ "$selected_count" -gt 0 ] || err '请至少选择一种协议。'
+    if [ "$selected_count" -eq 0 ]; then
+        if [ "$web_tsubasa_enabled" = 1 ]; then
+            if [ "$web_protocol_sync" = 1 ] && [ "$web_protocol_policy" = replace ] && { [ -s "$STATE_FILE" ] || [ -s /etc/sing-box/config.json ]; }; then
+                err 'Tsubasa 独立于 sing-box。已有 sing-box 安装时，若只新增 Tsubasa，请选择“保留以前的协议”；覆盖模式必须至少选择一种 sing-box 协议。'
+            fi
+            tsubasa_install "$web_tsubasa_host" "$TSUBASA_PORT" "$web_tsubasa_network" || err 'Tsubasa 安装失败；请运行 sb-manager tsubasa logs 查看原因。'
+            msg 'Tsubasa 独立安装不会修改现有 sing-box 节点。'
+            tsubasa_command links
+            return 0
+        fi
+        err '请至少选择一种 sing-box 协议或 Tsubasa VPN。'
+    fi
     derive_runtime_needs
     if [ "$NEED_CERT" = 1 ] && [ "$CERT_MODE" = manual ] && [ -n "$web_manual_cert_path$web_manual_key_path" ]; then
         case "$web_manual_cert_path" in /*) ;; *) err '手动证书链必须使用 VPS 上的绝对路径。' ;; esac
@@ -6398,11 +6423,18 @@ install_web_config() {
         ask_secret 'Cloudflare DNS API Token（网页未提供；输入时不会显示）'
         cf_token=$(trim_value "$REPLY")
     fi
+    if [ "$web_tsubasa_enabled" = 1 ]; then
+        tsubasa_preflight "$web_tsubasa_host" "$TSUBASA_PORT" "$web_tsubasa_network"
+    fi
     if [ "$web_protocol_sync" = 1 ]; then
         apply_web_selection
     else
         msg '正在使用网页选择的协议和参数启动 sing-box 安装流程……'
         install_from_config
+    fi
+    if [ "$web_tsubasa_enabled" = 1 ]; then
+        tsubasa_install "$web_tsubasa_host" "$TSUBASA_PORT" "$web_tsubasa_network" || err 'Tsubasa 安装失败；请运行 sb-manager tsubasa logs 查看原因。'
+        tsubasa_command links
     fi
 }
 
@@ -9940,6 +9972,7 @@ menu() {
         load_state
         derive_runtime_needs
         printf '\n========== sing-box 节点管理 =========='
+        if [ -s "$TSUBASA_CONFIG" ]; then printf '\nTsubasa VPN：已安装（IPv4）| 管理菜单：32'; fi
         printf '\n源站 IPv4/域名：%s | 源站 IPv6：%s' "${ORIGIN_ADDR:-未设置}" "${ORIGIN_IPV6:-未设置}"
         printf '\n直连 WS 优选入口：%s' "${WS_SERVER:-未设置}"
         printf '\nTLS 证书域名 / TLS SNI（证书协议）：%s' "${TLS_DOMAIN:-未配置}"
@@ -9995,6 +10028,7 @@ menu() {
         printf '29. 卸载 sing-box 和本脚本配置\n'
         printf '30. 退出\n'
         printf '31. 中转 / 落地部署中心（公网 IP / NAT 通用）\n'
+        printf '32. Tsubasa VPN / Yamabiko 设备管理\n'
         printf '请选择：'
         IFS= read -r choice || choice=30
         case "$choice" in
@@ -10045,6 +10079,728 @@ menu() {
             29) if confirm_uninstall; then uninstall_manager; exit 0; fi ;;
             30|0) exit 0 ;;
             31) network_tools_menu ;;
+            32) tsubasa_menu ;;
+            *) warn '无效选项。' ;;
+        esac
+    done
+}
+
+# ------------------------------ Tsubasa VPN ------------------------------
+# WEB_TSUBASA_VPN=1; separate tsubasa-tun VPN service, per-device Yamabiko links
+TSUBASA_VERSION=314.03
+TSUBASA_BIN=/usr/local/bin/tsubasa-tun
+TSUBASA_DIR=/etc/tsubasa
+TSUBASA_CONFIG="$TSUBASA_DIR/exit.toml"
+TSUBASA_PEERS="$TSUBASA_DIR/peers.toml"
+TSUBASA_META="$TSUBASA_DIR/manager.json"
+TSUBASA_HELPER=/usr/local/libexec/sb-manager/tsubasa_peers.py
+TSUBASA_SYSTEMD_UNIT=/etc/systemd/system/tsubasa-tun.service
+TSUBASA_OPENRC_UNIT=/etc/init.d/tsubasa-tun
+TSUBASA_ENV="$TSUBASA_DIR/tun.env"
+
+install_tsubasa_peers_helper() {
+    install -d -m 0750 /usr/local/libexec/sb-manager || err '无法创建 Tsubasa 管理目录。'
+    cat > "$TSUBASA_HELPER" <<'PY_TSUBASA_HELPER'
+#!/usr/bin/env python3
+"""Manage per-device Tsubasa peer credentials and Yamabiko share links.
+
+Only the small TOML subset written by this tool is accepted. This keeps the
+manager independent of third-party TOML packages on Debian and Alpine.
+"""
+from __future__ import annotations
+import argparse
+import ipaddress
+import os
+from pathlib import Path
+import re
+import secrets
+import sys
+import tempfile
+
+NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+DOMAIN_RE = re.compile(r"^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$")
+SECTION_RE = re.compile(r"^\[([A-Za-z0-9_-]{1,32})\]$")
+PASSWORD_RE = re.compile(r'^password\s*=\s*"([0-9a-f]{32,128})"\s*$')
+IPS_RE = re.compile(r'^ips\s*=\s*\[\s*"((?:\d{1,3}\.){3}\d{1,3})"\s*\]\s*$')
+
+
+def network_value(value: str) -> ipaddress.IPv4Network:
+    try:
+        net = ipaddress.ip_network(value, strict=True)
+    except ValueError as exc:
+        raise ValueError(f"invalid network: {exc}") from exc
+    rfc1918 = (ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("172.16.0.0/12"), ipaddress.ip_network("192.168.0.0/16"))
+    if not isinstance(net, ipaddress.IPv4Network) or not any(net.subnet_of(block) for block in rfc1918) or not 16 <= net.prefixlen <= 30:
+        raise ValueError("network must be an RFC1918 private IPv4 CIDR between /16 and /30")
+    return net
+
+
+def validate_host(host: str) -> str:
+    host = host.strip()
+    try:
+        ip = ipaddress.ip_address(host)
+        if not isinstance(ip, ipaddress.IPv4Address) or not ip.is_global:
+            raise ValueError("Tsubasa share links require a public IPv4 address or DNS hostname")
+        return str(ip)
+    except ValueError as exc:
+        if "require an IPv4" in str(exc):
+            raise
+    if not DOMAIN_RE.fullmatch(host):
+        raise ValueError("host must be a public IPv4 address or DNS hostname")
+    return host.lower()
+
+
+def read_peers(path: Path):
+    peers = []
+    current = None
+    if not path.exists():
+        return peers
+    for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = SECTION_RE.fullmatch(line)
+        if match:
+            if current is not None:
+                if not current.get("password") or not current.get("ip"):
+                    raise ValueError(f"incomplete peer section before line {lineno}")
+                peers.append(current)
+            current = {"name": match.group(1)}
+            continue
+        if current is None:
+            raise ValueError(f"unexpected content at line {lineno}")
+        pm = PASSWORD_RE.fullmatch(line)
+        im = IPS_RE.fullmatch(line)
+        if pm:
+            current["password"] = pm.group(1)
+        elif im:
+            ip = ipaddress.ip_address(im.group(1))
+            if not isinstance(ip, ipaddress.IPv4Address):
+                raise ValueError(f"invalid peer IPv4 at line {lineno}")
+            current["ip"] = str(ip)
+        else:
+            raise ValueError(f"unsupported TOML entry at line {lineno}: {line}")
+    if current is not None:
+        if not current.get("password") or not current.get("ip"):
+            raise ValueError("incomplete final peer section")
+        peers.append(current)
+    names = [p["name"] for p in peers]
+    ips = [p["ip"] for p in peers]
+    if len(names) != len(set(names)) or len(ips) != len(set(ips)):
+        raise ValueError("duplicate peer name or IP in peers file")
+    return peers
+
+
+def write_peers(path: Path, peers):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["# Managed by Jiedian Manager. Keep this file root-only (0600).", ""]
+    for peer in peers:
+        lines.extend((f'[{peer["name"]}]', f'password = "{peer["password"]}"', f'ips = ["{peer["ip"]}"]', ""))
+    fd, temp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write("\n".join(lines))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp_name, path)
+        os.chmod(path, 0o600)
+    except Exception:
+        try:
+            os.unlink(temp_name)
+        except OSError:
+            pass
+        raise
+
+
+def check_peers_network(peers, net):
+    for peer in peers:
+        ip = ipaddress.ip_address(peer["ip"])
+        if ip not in net or ip in (net.network_address, net.network_address + 1, net.broadcast_address):
+            raise ValueError(f"peer {peer['name']} address {ip} is outside the usable client range of {net}; remove devices before changing the subnet")
+
+
+def server_address(net):
+    return f"{net.network_address + 1}/{net.prefixlen}"
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=("add", "remove", "list", "server-address", "validate"))
+    parser.add_argument("--file", required=True)
+    parser.add_argument("--network", required=True)
+    parser.add_argument("--host", default="")
+    parser.add_argument("--port", type=int, default=15300)
+    parser.add_argument("--name", default="")
+    args = parser.parse_args()
+    path = Path(args.file)
+    net = network_value(args.network)
+    peers = read_peers(path)
+    check_peers_network(peers, net)
+    if args.action == "server-address":
+        print(server_address(net))
+        return 0
+    if args.action == "validate":
+        if args.host:
+            validate_host(args.host)
+        if not 1024 <= args.port <= 65535:
+            raise ValueError("port must be 1024-65535")
+        print(f"OK: {len(peers)} peer(s), server address {server_address(net)}")
+        return 0
+    host = validate_host(args.host)
+    if not 1024 <= args.port <= 65535:
+        raise ValueError("port must be 1024-65535")
+    if args.action == "add":
+        if not NAME_RE.fullmatch(args.name):
+            raise ValueError("device name must be 1-32 ASCII letters, digits, _ or -")
+        if any(p["name"] == args.name for p in peers):
+            raise ValueError(f"device already exists: {args.name}")
+        if len(peers) >= 64:
+            raise ValueError("Tsubasa peers file supports at most 64 devices")
+        used = {ipaddress.ip_address(p["ip"]) for p in peers}
+        client_ip = next((ipaddress.IPv4Address(int(net.network_address) + offset)
+                          for offset in range(2, net.num_addresses - 1)
+                          if ipaddress.IPv4Address(int(net.network_address) + offset) not in used), None)
+        if client_ip is None:
+            raise ValueError("no free client address remains in the Tsubasa subnet")
+        peer = {"name": args.name, "password": secrets.token_hex(32), "ip": str(client_ip)}
+        peers.append(peer)
+        write_peers(path, peers)
+        print(f"Added device {peer['name']} with tunnel IP {peer['ip']}")
+        return 0
+    if args.action == "remove":
+        if not NAME_RE.fullmatch(args.name):
+            raise ValueError("invalid device name")
+        kept = [p for p in peers if p["name"] != args.name]
+        if len(kept) == len(peers):
+            raise ValueError(f"device not found: {args.name}")
+        write_peers(path, kept)
+        print(f"Removed device {args.name}; its credential is no longer accepted after server reload.")
+        return 0
+    for peer in peers:
+        print(f"{peer['name']}\t{peer['ip']}")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (ValueError, OSError) as exc:
+        print(f"tsubasa peers: {exc}", file=sys.stderr)
+        raise SystemExit(2)
+PY_TSUBASA_HELPER
+    chmod 0700 "$TSUBASA_HELPER" || err '无法设置 Tsubasa 管理工具权限。'
+    python3 -c 'import pathlib,sys; compile(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"), sys.argv[1], "exec")' "$TSUBASA_HELPER" || err 'Tsubasa 设备管理工具语法检查失败。'
+}
+
+tsubasa_detect_service_kind() {
+    if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+        TSUBASA_SERVICE_KIND=systemd
+    elif command -v rc-service >/dev/null 2>&1 && [ -x /sbin/openrc-run ]; then
+        TSUBASA_SERVICE_KIND=openrc
+    else
+        err 'Tsubasa 需要 systemd 或 OpenRC；当前系统未检测到受支持的服务管理器。'
+    fi
+}
+
+tsubasa_install_dependencies() {
+    if [ -f /etc/alpine-release ]; then
+        tsubasa_pkgs=""
+        command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || tsubasa_pkgs="$tsubasa_pkgs curl"
+        [ -f /etc/ssl/cert.pem ] || [ -f /etc/ssl/certs/ca-certificates.crt ] || tsubasa_pkgs="$tsubasa_pkgs ca-certificates"
+        command -v python3 >/dev/null 2>&1 || tsubasa_pkgs="$tsubasa_pkgs python3"
+        command -v nft >/dev/null 2>&1 || command -v iptables >/dev/null 2>&1 || tsubasa_pkgs="$tsubasa_pkgs nftables"
+        command -v ss >/dev/null 2>&1 || tsubasa_pkgs="$tsubasa_pkgs iproute2"
+        command -v tar >/dev/null 2>&1 || tsubasa_pkgs="$tsubasa_pkgs tar"
+        [ -z "$tsubasa_pkgs" ] || apk add --no-cache $tsubasa_pkgs || err '无法安装 Tsubasa 所需依赖。'
+    elif [ -f /etc/debian_version ]; then
+        tsubasa_pkgs=""
+        command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1 || tsubasa_pkgs="$tsubasa_pkgs curl"
+        command -v python3 >/dev/null 2>&1 || tsubasa_pkgs="$tsubasa_pkgs python3"
+        command -v nft >/dev/null 2>&1 || command -v iptables >/dev/null 2>&1 || tsubasa_pkgs="$tsubasa_pkgs nftables"
+        command -v ss >/dev/null 2>&1 || tsubasa_pkgs="$tsubasa_pkgs iproute2"
+        command -v tar >/dev/null 2>&1 || tsubasa_pkgs="$tsubasa_pkgs tar"
+        [ -f /etc/ssl/certs/ca-certificates.crt ] || tsubasa_pkgs="$tsubasa_pkgs ca-certificates"
+        [ -z "$tsubasa_pkgs" ] || debian_install_packages --refresh $tsubasa_pkgs || err '无法安装 Tsubasa 所需依赖。'
+    else
+        err 'Tsubasa 仅支持 Debian / Ubuntu 或 Alpine Linux。'
+    fi
+    command -v tar >/dev/null 2>&1 || err '缺少 tar，无法解压 Tsubasa 官方程序。'
+    command -v python3 >/dev/null 2>&1 || err 'Tsubasa 设备管理需要 Python 3。'
+    command -v ss >/dev/null 2>&1 || err '缺少 ss，无法可靠检查 Tsubasa TCP/UDP 端口冲突。'
+}
+
+tsubasa_version_from_output() {
+    printf '%s\n' "$1" | grep -oE '[0-9]{3}\.[0-9]+' | head -n 1
+}
+
+tsubasa_version_at_least_pinned() {
+    awk -v version="$1" -v required="$TSUBASA_VERSION" 'BEGIN {
+        split(version, a, /[.]/); split(required, b, /[.]/);
+        if (a[1] + 0 > b[1] + 0 || (a[1] + 0 == b[1] + 0 && a[2] + 0 >= b[2] + 0)) exit 0;
+        exit 1;
+    }'
+}
+
+tsubasa_get_installed_version() {
+    [ -x "$TSUBASA_BIN" ] || return 1
+    tsubasa_version_output=$("$TSUBASA_BIN" -version 2>&1) || return 1
+    tsubasa_version_from_output "$tsubasa_version_output"
+}
+
+tsubasa_ensure_binary() {
+    tsubasa_installed_version=$(tsubasa_get_installed_version 2>/dev/null || true)
+    if [ -z "$tsubasa_installed_version" ] || ! tsubasa_version_at_least_pinned "$tsubasa_installed_version"; then
+        tsubasa_download_binary
+        tsubasa_installed_version=$(tsubasa_get_installed_version 2>/dev/null || true)
+    fi
+    [ -n "$tsubasa_installed_version" ] && tsubasa_version_at_least_pinned "$tsubasa_installed_version" || err 'Tsubasa 程序版本低于安全基线，或无法识别版本号。'
+}
+
+tsubasa_download_binary() {
+    tsubasa_arch=$(uname -m)
+    case "$tsubasa_arch" in
+        x86_64|amd64) tsubasa_asset="tsubasa-314.03-linux-amd64.tar.gz"; tsubasa_sha='231b2512a50da41e0e3c6f26368c56453a38921fe8f68f9568b92ade9218e4a0' ;;
+        aarch64|arm64) tsubasa_asset="tsubasa-314.03-linux-arm64.tar.gz"; tsubasa_sha='5d8a8c819e7cb91ed290dddc67f0c2467b49c99c3f8c47595374fd7d4e92a57' ;;
+        *) err "Tsubasa 官方 Linux 构建暂不支持 CPU 架构：$tsubasa_arch（仅 amd64 / arm64）。" ;;
+    esac
+    tsubasa_tmp=$(mktemp -d "${TMPDIR:-/tmp}/sb-manager-tsubasa.XXXXXX") || err '无法创建 Tsubasa 下载目录。'
+    tsubasa_archive="$tsubasa_tmp/$tsubasa_asset"
+    tsubasa_url="https://github.com/AFK-in-RL/tsubasa/releases/download/v$TSUBASA_VERSION/$tsubasa_asset"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fL --retry 2 --retry-delay 2 --connect-timeout 10 --max-time 300 "$tsubasa_url" -o "$tsubasa_archive" || { rm -rf "$tsubasa_tmp"; err '下载 Tsubasa 官方发行包失败。'; }
+    else
+        wget -q -T 300 -O "$tsubasa_archive" "$tsubasa_url" || { rm -rf "$tsubasa_tmp"; err '下载 Tsubasa 官方发行包失败。'; }
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then tsubasa_actual=$(sha256sum "$tsubasa_archive" | awk '{print $1}')
+    elif command -v busybox >/dev/null 2>&1; then tsubasa_actual=$(busybox sha256sum "$tsubasa_archive" | awk '{print $1}')
+    else rm -rf "$tsubasa_tmp"; err '系统缺少 SHA-256 校验工具，拒绝安装 Tsubasa。'; fi
+    [ "$tsubasa_actual" = "$tsubasa_sha" ] || { rm -rf "$tsubasa_tmp"; err "Tsubasa 官方发行包 SHA-256 校验失败：$tsubasa_actual"; }
+    tar -xzf "$tsubasa_archive" -C "$tsubasa_tmp" || { rm -rf "$tsubasa_tmp"; err '无法解压 Tsubasa 官方发行包。'; }
+    tsubasa_extracted=$(find "$tsubasa_tmp" -type f -name tsubasa-tun -print -quit)
+    [ -n "$tsubasa_extracted" ] && [ -s "$tsubasa_extracted" ] || { rm -rf "$tsubasa_tmp"; err '官方发行包中缺少 tsubasa-tun。'; }
+    chmod 0755 "$tsubasa_extracted" || { rm -rf "$tsubasa_tmp"; err '无法设置 tsubasa-tun 执行权限。'; }
+    tsubasa_license_file=$(find "$tsubasa_tmp" -type f -name LICENSE -print -quit)
+    tsubasa_notice_file=$(find "$tsubasa_tmp" -type f -name NOTICE -print -quit)
+    [ -n "$tsubasa_license_file" ] && [ -n "$tsubasa_notice_file" ] || { rm -rf "$tsubasa_tmp"; err '官方 Tsubasa 发行包缺少 LICENSE 或 NOTICE，拒绝安装。'; }
+    install -d -m 0755 /usr/share/doc/tsubasa || { rm -rf "$tsubasa_tmp"; err '无法创建 Tsubasa 第三方许可目录。'; }
+    install -m 0644 "$tsubasa_license_file" /usr/share/doc/tsubasa/LICENSE || { rm -rf "$tsubasa_tmp"; err '无法保存 Tsubasa LICENSE。'; }
+    install -m 0644 "$tsubasa_notice_file" /usr/share/doc/tsubasa/NOTICE || { rm -rf "$tsubasa_tmp"; err '无法保存 Tsubasa NOTICE。'; }
+    for tsubasa_doc_name in README.md CHANGELOG.md THREAT-MODEL.md PROTOCOL.md THIRD-PARTY-LICENSES.txt; do
+        tsubasa_doc_file=$(find "$tsubasa_tmp" -type f -name "$tsubasa_doc_name" -print -quit)
+        [ -z "$tsubasa_doc_file" ] || install -m 0644 "$tsubasa_doc_file" "/usr/share/doc/tsubasa/$tsubasa_doc_name" || { rm -rf "$tsubasa_tmp"; err "无法保存 Tsubasa 文档：$tsubasa_doc_name"; }
+    done
+    tsubasa_version_output=$("$tsubasa_extracted" -version 2>&1 || true)
+    tsubasa_downloaded_version=$(tsubasa_version_from_output "$tsubasa_version_output" || true)
+    [ -n "$tsubasa_downloaded_version" ] && tsubasa_version_at_least_pinned "$tsubasa_downloaded_version" || { rm -rf "$tsubasa_tmp"; err "Tsubasa 版本自检失败：$tsubasa_version_output"; }
+    install -d -m 0755 /usr/local/bin || { rm -rf "$tsubasa_tmp"; err '无法创建 /usr/local/bin。'; }
+    install -m 0755 "$tsubasa_extracted" "$TSUBASA_BIN.new" || { rm -rf "$tsubasa_tmp"; err '无法安装 Tsubasa 二进制。'; }
+    mv -f "$TSUBASA_BIN.new" "$TSUBASA_BIN" || { rm -rf "$tsubasa_tmp"; err '无法原子替换 Tsubasa 二进制。'; }
+    rm -rf "$tsubasa_tmp"
+    msg "Tsubasa $TSUBASA_VERSION 已安装（$tsubasa_arch，SHA-256 已验证）。"
+}
+
+tsubasa_check_capabilities() {
+    python3 - <<'PY_TSUBASA_CAPS' || err '当前 VPS / 容器缺少 Tsubasa 所需的 NET_ADMIN 或 NET_RAW 能力。'
+from pathlib import Path
+status = Path("/proc/self/status").read_text(encoding="ascii")
+values = {}
+for line in status.splitlines():
+    if line.startswith("CapBnd:"):
+        values["CapBnd"] = int(line.split()[1], 16)
+required = (1 << 12) | (1 << 13)  # CAP_NET_ADMIN | CAP_NET_RAW
+if values.get("CapBnd", 0) & required != required:
+    raise SystemExit(1)
+PY_TSUBASA_CAPS
+}
+
+tsubasa_port_available() {
+    tsubasa_test_port=$1
+    command -v ss >/dev/null 2>&1 || err '缺少 ss，无法检查 Tsubasa 端口冲突。'
+    tsubasa_socket_output=$(ss -H -lntu 2>/dev/null) || err 'ss 端口检查失败；拒绝在无法确认端口空闲时安装 Tsubasa。'
+    if printf '%s\n' "$tsubasa_socket_output" | awk -v suffix=":$tsubasa_test_port" '$5 ~ (suffix "$") { found=1 } END { exit found ? 0 : 1 }'; then return 1; fi
+    return 0
+}
+
+tsubasa_check_singbox_port() {
+    tsubasa_check_port=$1
+    [ -f /etc/sing-box/config.json ] || return 0
+    jq -e . /etc/sing-box/config.json >/dev/null 2>&1 || err '现有 sing-box config.json 不是有效 JSON，无法检查 Tsubasa 端口冲突。'
+    jq -e '(.inbounds == null) or (.inbounds | type == "array")' /etc/sing-box/config.json >/dev/null 2>&1 || err '现有 sing-box config.json 的 inbounds 结构异常，无法安全检查 Tsubasa 端口冲突。'
+    if jq -e --argjson port "$tsubasa_check_port" '[.inbounds[]? | select((.listen_port? == $port) or ((.listen_port? | tonumber?) == $port))] | length > 0' /etc/sing-box/config.json >/dev/null 2>&1; then
+        err "Tsubasa TCP+UDP 端口 $tsubasa_check_port 与现有 sing-box 入站端口冲突；请选择其他端口。"
+    fi
+}
+
+tsubasa_write_service() {
+    if [ "$TSUBASA_SERVICE_KIND" = systemd ]; then
+        cat > "$TSUBASA_ENV" <<'TSUBASA_ENV_EOF'
+TSUBASA_FLAGS=-config /etc/tsubasa/exit.toml
+TSUBASA_ENV_EOF
+        chmod 0600 "$TSUBASA_ENV"
+        cat > "$TSUBASA_SYSTEMD_UNIT" <<'TSUBASA_UNIT_EOF'
+[Unit]
+Description=Tsubasa TUN VPN (full-IP over resilient transport)
+Documentation=https://github.com/AFK-in-RL/tsubasa
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+EnvironmentFile=/etc/tsubasa/tun.env
+ExecStartPre=/usr/local/bin/tsubasa-tun -config /etc/tsubasa/exit.toml -check
+ExecStart=/usr/local/bin/tsubasa-tun $TSUBASA_FLAGS
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5s
+KillSignal=SIGTERM
+TimeoutStopSec=20s
+LimitNOFILE=1048576
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_CHOWN
+DeviceAllow=/dev/net/tun rw
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
+TSUBASA_UNIT_EOF
+        chmod 0644 "$TSUBASA_SYSTEMD_UNIT"
+        systemctl daemon-reload || err 'systemd daemon-reload 失败。'
+        systemctl enable tsubasa-tun >/dev/null || err '无法启用 Tsubasa 开机启动。'
+    else
+        cat > "$TSUBASA_OPENRC_UNIT" <<'TSUBASA_OPENRC_EOF'
+#!/sbin/openrc-run
+name="Tsubasa TUN VPN"
+description="Full-IP VPN over the Tsubasa transport"
+command="/usr/local/bin/tsubasa-tun"
+command_args="-config /etc/tsubasa/exit.toml"
+command_background=true
+pidfile="/run/tsubasa-tun.pid"
+output_log="/var/log/tsubasa-tun.log"
+error_log="/var/log/tsubasa-tun.log"
+depend() { need net; }
+start_pre() {
+    ebegin "Checking Tsubasa configuration"
+    "$command" -config /etc/tsubasa/exit.toml -check
+    eend $?
+}
+reload() {
+    ebegin "Reloading Tsubasa peer list"
+    start-stop-daemon --signal HUP --pidfile "$pidfile"
+    eend $?
+}
+TSUBASA_OPENRC_EOF
+        chmod 0755 "$TSUBASA_OPENRC_UNIT"
+        rc-update add tsubasa-tun default >/dev/null 2>&1 || err '无法将 Tsubasa 加入 OpenRC 默认启动级别。'
+    fi
+}
+
+tsubasa_service_start() {
+    if [ "$TSUBASA_SERVICE_KIND" = systemd ]; then
+        systemctl restart tsubasa-tun || return 1
+        systemctl is-active --quiet tsubasa-tun
+    else
+        if rc-service tsubasa-tun status >/dev/null 2>&1; then rc-service tsubasa-tun restart || return 1
+        else rc-service tsubasa-tun start || return 1; fi
+        rc-service tsubasa-tun status >/dev/null 2>&1
+    fi
+}
+
+tsubasa_service_is_active() {
+    if [ "$TSUBASA_SERVICE_KIND" = systemd ]; then systemctl is-active --quiet tsubasa-tun 2>/dev/null
+    else rc-service tsubasa-tun status >/dev/null 2>&1; fi
+}
+
+tsubasa_service_reload() {
+    if [ "$TSUBASA_SERVICE_KIND" = systemd ]; then systemctl reload tsubasa-tun
+    else rc-service tsubasa-tun reload; fi
+}
+
+tsubasa_service_status() {
+    if [ "$TSUBASA_SERVICE_KIND" = systemd ]; then systemctl --no-pager --full status tsubasa-tun
+    else rc-service tsubasa-tun status; fi
+}
+
+tsubasa_preflight() {
+    tsubasa_host=${1:-}; tsubasa_port=${2:-15300}; tsubasa_network=${3:-10.9.0.0/24}
+    case "$tsubasa_host" in *[!A-Za-z0-9.-]*|'') err 'Tsubasa 连接地址只能是域名或 IPv4。' ;; esac
+    case "$tsubasa_port" in *[!0-9]*|'') err 'Tsubasa 端口必须为数字。' ;; 0[0-9]*) err 'Tsubasa 端口不能包含前导零。' ;; esac
+    [ "$tsubasa_port" -ge 1024 ] && [ "$tsubasa_port" -le 65535 ] || err 'Tsubasa 端口范围为 1024–65535。'
+    [ -c /dev/net/tun ] || err '当前 VPS 没有可用的 /dev/net/tun；请在服务商面板启用 TUN/TAP 或 NET_ADMIN 后重试。'
+    tsubasa_detect_service_kind
+    tsubasa_install_dependencies
+    tsubasa_check_capabilities
+    install_tsubasa_peers_helper
+    [ ! -L "$TSUBASA_PEERS" ] || err 'Tsubasa peers.toml 不允许是符号链接。'
+    [ -f "$TSUBASA_PEERS" ] || err 'Tsubasa peers.toml 必须是普通文件。'
+    chown root:root "$TSUBASA_PEERS" && chmod 0600 "$TSUBASA_PEERS" || err '无法将 Tsubasa 设备凭据文件保护为 root:root / 0600。'
+    python3 "$TSUBASA_HELPER" list --file "$TSUBASA_PEERS" --network "$tsubasa_network" --host "$tsubasa_host" --port "$tsubasa_port" >/dev/null || err 'Tsubasa 域名、端口或设备网段校验失败。'
+    tsubasa_old_port=$(sed -n 's/^listen = ":\([0-9][0-9]*\)".*/\1/p' "$TSUBASA_CONFIG" 2>/dev/null | head -n 1)
+    tsubasa_same_service_active=0
+    if [ "$tsubasa_old_port" = "$tsubasa_port" ]; then
+        if [ "$TSUBASA_SERVICE_KIND" = systemd ] && systemctl is-active --quiet tsubasa-tun 2>/dev/null; then tsubasa_same_service_active=1
+        elif [ "$TSUBASA_SERVICE_KIND" = openrc ] && rc-service tsubasa-tun status >/dev/null 2>&1; then tsubasa_same_service_active=1; fi
+    fi
+    if [ "$tsubasa_same_service_active" = 0 ]; then
+        tsubasa_port_available "$tsubasa_port" || err "Tsubasa TCP/UDP 端口 $tsubasa_port 已被占用。"
+    fi
+    tsubasa_check_singbox_port "$tsubasa_port"
+    tsubasa_ensure_binary
+}
+
+tsubasa_install() {
+    tsubasa_host=${1:-}; tsubasa_port=${2:-15300}; tsubasa_network=${3:-10.9.0.0/24}
+    [ -n "$tsubasa_host" ] || { ask_value 'Tsubasa 客户端连接域名或 IPv4' ''; tsubasa_host=$REPLY; }
+    case "$tsubasa_host" in *[!A-Za-z0-9.-]*|'') err 'Tsubasa 连接地址只能是域名或 IPv4。' ;; esac
+    case "$tsubasa_port" in *[!0-9]*|'') err 'Tsubasa 端口必须为数字。' ;; 0[0-9]*) err 'Tsubasa 端口不能包含前导零。' ;; esac
+    [ "$tsubasa_port" -ge 1024 ] && [ "$tsubasa_port" -le 65535 ] || err 'Tsubasa 端口范围为 1024–65535。'
+    [ -c /dev/net/tun ] || err '当前 VPS 没有可用的 /dev/net/tun；请在服务商面板启用 TUN/TAP 或 NET_ADMIN 后重试。'
+    tsubasa_detect_service_kind
+    tsubasa_install_dependencies
+    tsubasa_check_capabilities
+    tsubasa_server_cidr=$(python3 - "$tsubasa_network" <<'PY_TSUBASA_NET'
+import ipaddress,sys
+try:
+ n=ipaddress.ip_network(sys.argv[1], strict=True)
+ rfc1918=(ipaddress.ip_network("10.0.0.0/8"),ipaddress.ip_network("172.16.0.0/12"),ipaddress.ip_network("192.168.0.0/16"))
+ if not isinstance(n, ipaddress.IPv4Network) or not any(n.subnet_of(x) for x in rfc1918) or not 16 <= n.prefixlen <= 30: raise ValueError()
+ print(f"{n.network_address+1}/{n.prefixlen}")
+except Exception:
+ raise SystemExit("Tsubasa 网络必须是 RFC1918 私有 IPv4 CIDR（/16 至 /30），例如 10.9.0.0/24")
+PY_TSUBASA_NET
+    ) || err 'Tsubasa 隧道网段无效。'
+    tsubasa_ensure_binary
+    install_tsubasa_peers_helper
+    install -d -m 0700 "$TSUBASA_DIR" || err '无法创建 /etc/tsubasa。'
+    tsubasa_backup_root=/var/backups/sb-manager
+    tsubasa_backup_stamp=$(date -u +%Y%m%dT%H%M%SZ 2>/dev/null || printf unknown)
+    tsubasa_backup="$tsubasa_backup_root/tsubasa-preconfigure-$tsubasa_backup_stamp-$$"
+    if [ -s "$TSUBASA_CONFIG" ] || [ -s "$TSUBASA_PEERS" ]; then
+        install -d -m 0700 "$tsubasa_backup_root" || err '无法创建 Tsubasa 备份目录。'
+        install -d -m 0700 "$tsubasa_backup" || err '无法创建 Tsubasa 备份。'
+        cp -a "$TSUBASA_DIR" "$tsubasa_backup/tsubasa" || err '无法备份原 Tsubasa 配置。'
+        [ ! -f "$TSUBASA_SYSTEMD_UNIT" ] || cp -p "$TSUBASA_SYSTEMD_UNIT" "$tsubasa_backup/tsubasa-tun.service"
+        [ ! -f "$TSUBASA_OPENRC_UNIT" ] || cp -p "$TSUBASA_OPENRC_UNIT" "$tsubasa_backup/openrc-tsubasa-tun"
+        msg "已备份原 Tsubasa 配置：$tsubasa_backup"
+    fi
+    if [ -s "$TSUBASA_PEERS" ]; then
+        python3 "$TSUBASA_HELPER" validate --file "$TSUBASA_PEERS" --network "$tsubasa_network" >/dev/null || err '现有 Tsubasa 设备地址与新网段不兼容；请先移除设备或恢复原网段。'
+    else
+        : > "$TSUBASA_PEERS"; chmod 0600 "$TSUBASA_PEERS"
+    fi
+    if ! grep -q '^\[device1\]$' "$TSUBASA_PEERS"; then
+        if ! grep -q '^\[' "$TSUBASA_PEERS"; then
+            python3 "$TSUBASA_HELPER" add --file "$TSUBASA_PEERS" --network "$tsubasa_network" --host "$tsubasa_host" --port "$tsubasa_port" --name device1 >/dev/null || err '无法创建首个 Tsubasa 设备。'
+        fi
+    fi
+    python3 "$TSUBASA_HELPER" list --file "$TSUBASA_PEERS" --network "$tsubasa_network" --host "$tsubasa_host" --port "$tsubasa_port" >/dev/null || err 'Tsubasa 域名、端口或设备网段校验失败。'
+    tsubasa_old_port=$(sed -n 's/^listen = ":\([0-9][0-9]*\)".*/\1/p' "$TSUBASA_CONFIG" 2>/dev/null | head -n 1)
+    tsubasa_same_service_active=0
+    if [ "$tsubasa_old_port" = "$tsubasa_port" ]; then
+        if [ "$TSUBASA_SERVICE_KIND" = systemd ] && systemctl is-active --quiet tsubasa-tun 2>/dev/null; then tsubasa_same_service_active=1
+        elif [ "$TSUBASA_SERVICE_KIND" = openrc ] && rc-service tsubasa-tun status >/dev/null 2>&1; then tsubasa_same_service_active=1; fi
+    fi
+    if [ "$tsubasa_same_service_active" = 0 ]; then
+        tsubasa_port_available "$tsubasa_port" || err "Tsubasa TCP/UDP 端口 $tsubasa_port 已被占用。"
+    fi
+    tsubasa_check_singbox_port "$tsubasa_port"
+    tsubasa_helper_count=$(python3 "$TSUBASA_HELPER" validate --file "$TSUBASA_PEERS" --network "$tsubasa_network" | awk '{print $2}')
+    [ "${tsubasa_helper_count:-0}" -gt 0 ] || err '至少需要一个有效的 Tsubasa 设备。'
+    tsubasa_config_tmp="$TSUBASA_CONFIG.tmp.$$"
+    cat > "$tsubasa_config_tmp" <<TSUBASA_CONFIG_EOF
+# Managed by Jiedian Manager. See https://github.com/AFK-in-RL/tsubasa
+mode = "server"
+listen = ":$tsubasa_port"
+tun-addr = "$tsubasa_server_cidr"
+gateway = true
+streams = true
+fec = true
+multi = true
+transport = "auto"
+firewall = true
+peers = "$TSUBASA_PEERS"
+TSUBASA_CONFIG_EOF
+    chmod 0600 "$tsubasa_config_tmp" && mv -f "$tsubasa_config_tmp" "$TSUBASA_CONFIG" || err '无法安全写入 Tsubasa 服务配置。'
+    if ! "$TSUBASA_BIN" -config "$TSUBASA_CONFIG" -check; then
+        warn "Tsubasa 配置预检失败；请检查 $TSUBASA_CONFIG。原配置备份：${tsubasa_backup:-无}"
+        return 1
+    fi
+    tsubasa_installed_version=$(tsubasa_get_installed_version 2>/dev/null || printf '%s' "$TSUBASA_VERSION")
+    printf '{"host":"%s","port":%s,"network":"%s","version":"%s","license_accepted":true}\n' "$tsubasa_host" "$tsubasa_port" "$tsubasa_network" "$tsubasa_installed_version" > "$TSUBASA_META.tmp"
+    chmod 0600 "$TSUBASA_META.tmp" && mv -f "$TSUBASA_META.tmp" "$TSUBASA_META" || err '无法保存 Tsubasa 管理元数据。'
+    tsubasa_write_service
+    if ! tsubasa_service_start; then
+        warn "Tsubasa 服务启动失败。配置和日志已保留；如需恢复旧配置，请查看备份 ${tsubasa_backup:-无}。运行 sb-manager tsubasa logs 检查。"
+        return 1
+    fi
+    msg "Tsubasa VPN 已启动：$tsubasa_host:$tsubasa_port（TCP + UDP），隧道网段 $tsubasa_network。"
+    msg '客户端链接：运行 sb-manager tsubasa links。每台设备使用独立密码和固定隧道 IP。'
+    msg '请同时在 VPS 服务商的云防火墙 / 安全组中放行该端口的 TCP 和 UDP。'
+}
+
+tsubasa_command() {
+    tsubasa_action=${1:-help}; [ "$#" -eq 0 ] || shift
+    case "$tsubasa_action" in
+        install)
+            [ "$#" -le 3 ] || err '用法：sb-manager tsubasa install [域名或IPv4] [端口] [私有IPv4网段]'
+            printf 'Tsubasa / Yamabiko 使用 PolyForm Noncommercial 1.0.0；商业用途需单独授权。输入 yes 确认已阅读并符合许可：'
+            IFS= read -r tsubasa_license_confirm || tsubasa_license_confirm=
+            [ "$tsubasa_license_confirm" = yes ] || { msg '未确认许可，已取消安装。'; return 0; }
+            tsubasa_install "${1:-}" "${2:-15300}" "${3:-10.9.0.0/24}"
+            tsubasa_command links
+            ;;
+        links|list)
+            [ -s "$TSUBASA_META" ] && [ -s "$TSUBASA_PEERS" ] || err 'Tsubasa 尚未安装。'
+            tsubasa_host=$(sed -n 's/.*"host":"\([^"]*\)".*/\1/p' "$TSUBASA_META")
+            tsubasa_port=$(sed -n 's/.*"port":\([0-9][0-9]*\).*/\1/p' "$TSUBASA_META")
+            tsubasa_network=$(sed -n 's/.*"network":"\([^"]*\)".*/\1/p' "$TSUBASA_META")
+            [ -x "$TSUBASA_BIN" ] || err 'Tsubasa 官方服务端程序不存在。'
+            "$TSUBASA_BIN" -config "$TSUBASA_CONFIG" -link "$tsubasa_host"
+            ;;
+        add)
+            [ "$#" -eq 1 ] || err '用法：sb-manager tsubasa add <设备名>'
+            [ -s "$TSUBASA_META" ] && [ -s "$TSUBASA_PEERS" ] || err 'Tsubasa 尚未安装。'
+            tsubasa_host=$(sed -n 's/.*"host":"\([^"]*\)".*/\1/p' "$TSUBASA_META"); tsubasa_port=$(sed -n 's/.*"port":\([0-9][0-9]*\).*/\1/p' "$TSUBASA_META"); tsubasa_network=$(sed -n 's/.*"network":"\([^"]*\)".*/\1/p' "$TSUBASA_META")
+            cp -p "$TSUBASA_PEERS" "$TSUBASA_PEERS.backup" || err '无法备份设备列表。'
+            if ! python3 "$TSUBASA_HELPER" add --file "$TSUBASA_PEERS" --network "$tsubasa_network" --host "$tsubasa_host" --port "$tsubasa_port" --name "$1" >/dev/null; then rm -f "$TSUBASA_PEERS.backup"; return 1; fi
+            tsubasa_detect_service_kind
+            if tsubasa_service_is_active; then
+                if ! tsubasa_service_reload; then mv -f "$TSUBASA_PEERS.backup" "$TSUBASA_PEERS"; tsubasa_service_reload || true; err '服务重载失败，已恢复原设备列表。'; fi
+            else
+                msg 'Tsubasa 当前未运行；新设备将在下次启动时生效。'
+            fi
+            rm -f "$TSUBASA_PEERS.backup"
+            msg "已添加 Tsubasa 设备：$1。"
+            tsubasa_command links
+            ;;
+        remove)
+            [ "$#" -eq 1 ] || err '用法：sb-manager tsubasa remove <设备名>'
+            [ -s "$TSUBASA_META" ] && [ -s "$TSUBASA_PEERS" ] || err 'Tsubasa 尚未安装。'
+            tsubasa_host=$(sed -n 's/.*"host":"\([^"]*\)".*/\1/p' "$TSUBASA_META"); tsubasa_port=$(sed -n 's/.*"port":\([0-9][0-9]*\).*/\1/p' "$TSUBASA_META"); tsubasa_network=$(sed -n 's/.*"network":"\([^"]*\)".*/\1/p' "$TSUBASA_META")
+            cp -p "$TSUBASA_PEERS" "$TSUBASA_PEERS.backup" || err '无法备份设备列表。'
+            if ! python3 "$TSUBASA_HELPER" remove --file "$TSUBASA_PEERS" --network "$tsubasa_network" --host "$tsubasa_host" --port "$tsubasa_port" --name "$1" >/dev/null; then rm -f "$TSUBASA_PEERS.backup"; return 1; fi
+            tsubasa_detect_service_kind
+            if tsubasa_service_is_active; then
+                if ! tsubasa_service_reload; then mv -f "$TSUBASA_PEERS.backup" "$TSUBASA_PEERS"; tsubasa_service_reload || true; err '服务重载失败，已恢复原设备列表。'; fi
+            else
+                msg 'Tsubasa 当前未运行；设备撤销将在下次启动时生效。'
+            fi
+            rm -f "$TSUBASA_PEERS.backup"
+            msg "已从 Tsubasa 设备列表撤销：$1。"
+            ;;
+        status)
+            [ -x "$TSUBASA_BIN" ] || err 'Tsubasa 尚未安装。'
+            tsubasa_detect_service_kind
+            "$TSUBASA_BIN" -version
+            tsubasa_service_status || true
+            ;;
+        logs)
+            if command -v journalctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then journalctl -u tsubasa-tun -n 100 --no-pager
+            elif [ -s /var/log/tsubasa-tun.log ]; then tail -n 100 /var/log/tsubasa-tun.log
+            else err '没有找到 Tsubasa 日志。'; fi
+            ;;
+        start|stop|restart)
+            [ -s "$TSUBASA_CONFIG" ] || err 'Tsubasa 尚未安装。'
+            tsubasa_detect_service_kind
+            case "$tsubasa_action" in
+                start) if [ "$TSUBASA_SERVICE_KIND" = systemd ]; then systemctl start tsubasa-tun; else rc-service tsubasa-tun start; fi ;;
+                stop) if [ "$TSUBASA_SERVICE_KIND" = systemd ]; then systemctl stop tsubasa-tun; else rc-service tsubasa-tun stop; fi ;;
+                restart) if [ "$TSUBASA_SERVICE_KIND" = systemd ]; then systemctl restart tsubasa-tun; else rc-service tsubasa-tun restart; fi ;;
+            esac
+            ;;
+        update)
+            [ -x "$TSUBASA_BIN" ] || err 'Tsubasa 尚未安装。'
+            tsubasa_detect_service_kind
+            "$TSUBASA_BIN" -update || err 'Tsubasa 官方签名更新失败。'
+            if tsubasa_service_is_active; then
+                tsubasa_service_reload || err 'Tsubasa 已更新，但服务重载失败；请运行 sb-manager tsubasa restart。'
+            else
+                msg 'Tsubasa 服务当前已停止；更新后的程序将在下次启动时运行。'
+            fi
+            msg 'Tsubasa 官方签名更新完成。'
+            ;;
+        uninstall)
+            [ -s "$TSUBASA_CONFIG" ] || err 'Tsubasa 尚未安装。'
+            printf '这将停止并移除 Tsubasa VPN、设备密钥和配置，不会卸载 sing-box。输入 yes 确认：'
+            IFS= read -r tsubasa_confirm || tsubasa_confirm=
+            [ "$tsubasa_confirm" = yes ] || { msg '已取消。'; return 0; }
+            tsubasa_detect_service_kind
+            if [ "$TSUBASA_SERVICE_KIND" = systemd ]; then
+                systemctl disable --now tsubasa-tun >/dev/null 2>&1 || err '无法安全停止 Tsubasa；未删除程序和配置。'
+                rm -f "$TSUBASA_SYSTEMD_UNIT"; systemctl daemon-reload || warn 'systemd daemon-reload 失败。'
+            else
+                if rc-service tsubasa-tun status >/dev/null 2>&1; then rc-service tsubasa-tun stop || err '无法安全停止 Tsubasa；未删除程序和配置。'; fi
+                rc-update del tsubasa-tun default >/dev/null 2>&1 || true; rm -f "$TSUBASA_OPENRC_UNIT"
+            fi
+            rm -f "$TSUBASA_BIN" "$TSUBASA_ENV" "$TSUBASA_CONFIG" "$TSUBASA_PEERS" "$TSUBASA_META" "$TSUBASA_HELPER" /var/log/tsubasa-tun.log
+            rm -rf /usr/share/doc/tsubasa
+            rm -f /usr/local/libexec/sb-manager/__pycache__/tsubasa_peers.*.pyc
+            rmdir "$TSUBASA_DIR" 2>/dev/null || true
+            msg 'Tsubasa 已移除。'
+            ;;
+        help|--help|-h)
+            cat <<'TSUBASA_HELP'
+Tsubasa VPN 管理命令：
+  sb-manager tsubasa install [域名或IPv4] [端口] [私有IPv4网段]
+  sb-manager tsubasa links
+  sb-manager tsubasa add <设备名>
+  sb-manager tsubasa remove <设备名>
+  sb-manager tsubasa status | logs | start | stop | restart | update | uninstall
+每台设备有独立密码和固定隧道 IPv4；最多 64 台。Tsubasa 与 sing-box 独立运行。
+TSUBASA_HELP
+            ;;
+        *) err '未知 Tsubasa 命令。运行 sb-manager tsubasa help 查看用法。' ;;
+    esac
+}
+# ---------------------------- End Tsubasa VPN ----------------------------
+
+tsubasa_menu() {
+    while :; do
+        printf '\n========== Tsubasa VPN / Yamabiko =========='
+        if [ -s "$TSUBASA_CONFIG" ]; then
+            printf '\n配置：%s | 设备数：' "$TSUBASA_CONFIG"
+            if [ -s "$TSUBASA_PEERS" ]; then grep -c '^\[' "$TSUBASA_PEERS" || printf '0'; else printf '0'; fi
+        else
+            printf '\n尚未安装 Tsubasa。'
+        fi
+        printf '\n1. 安装 / 更新配置 Tsubasa'
+        printf '\n2. 查看全部设备分享链接'
+        printf '\n3. 添加设备'
+        printf '\n4. 撤销设备'
+        printf '\n5. 查看服务状态'
+        printf '\n6. 查看最近日志'
+        printf '\n7. 启动服务'
+        printf '\n8. 停止服务'
+        printf '\n9. 重启服务'
+        printf '\n10. 官方签名更新'
+        printf '\n11. 卸载 Tsubasa（不影响 sing-box）'
+        printf '\n0. 返回主菜单\n请选择：'
+        IFS= read -r tsubasa_choice || tsubasa_choice=0
+        case "$tsubasa_choice" in
+            1) tsubasa_command install || true ;;
+            2) tsubasa_command links || true ;;
+            3)
+                printf '设备名称（1-32 位字母、数字、_ 或 -）：'
+                IFS= read -r tsubasa_device || tsubasa_device=
+                [ -n "$tsubasa_device" ] && tsubasa_command add "$tsubasa_device" || true
+                ;;
+            4)
+                printf '要撤销的设备名称：'
+                IFS= read -r tsubasa_device || tsubasa_device=
+                [ -n "$tsubasa_device" ] && tsubasa_command remove "$tsubasa_device" || true
+                ;;
+            5) tsubasa_command status || true ;;
+            6) tsubasa_command logs || true ;;
+            7) tsubasa_command start || true ;;
+            8) tsubasa_command stop || true ;;
+            9) tsubasa_command restart || true ;;
+            10) tsubasa_command update || true ;;
+            11) tsubasa_command uninstall || true ;;
+            0) return 0 ;;
             *) warn '无效选项。' ;;
         esac
     done
@@ -10142,6 +10898,11 @@ main() {
         acquire_manager_lock wait
     else
         acquire_manager_lock
+    fi
+    if [ "${1:-}" = tsubasa ]; then
+        shift
+        tsubasa_command "$@"
+        return $?
     fi
     if [ "${1:-}" = update ]; then
         shift
@@ -10258,6 +11019,10 @@ sb-manager subscription {setup|update|rotate}' ;; esac
             domain) shift; domain_suffix_command "$@" ;;
             cf) shift; cf_command "$@" ;;
         esac
+        return 0
+    fi
+    if [ -z "${1:-}" ] && [ -s "$TSUBASA_CONFIG" ] && [ ! -s "$STATE_FILE" ]; then
+        tsubasa_menu
         return 0
     fi
     guard_existing_manager_install

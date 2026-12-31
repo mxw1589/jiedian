@@ -1,36 +1,87 @@
-# Jiedian Manager 1.5.50
+# Jiedian Manager 1.5.51
 
-## 新增：多中转健康检测、落地主备切换和客户端入口导出
+## 1.5.51：Tsubasa 独立 VPN 集成
 
-- relay/landing 每 30 秒运行健康检测；升级后首次打开多中转菜单会为旧 profile 自动补装 timer。
-- 使用 WireGuard handshake + RX/TX 字节活动，结合可选 TCP 探测，隔离失联 Peer。
-- 同一 relay 上同组、相同端口范围的主备落地自动切换；主节点恢复后自动回切。
-- 检测本机真实 TCP/UDP 监听端口。
-- 从 `/etc/sing-box/nodes.txt` 生成指向不同中转 IP/域名的标准客户端分享 URI，输出独立链接、合并链接和优先级清单。
-- 自动备份状态、WireGuard、Jiedian 自有 nftables/systemd/sysctl 配置。
+- 新增 Tsubasa `tsubasa-tun` IPv4 全 IP VPN 服务，独立于 sing-box 入站和配置；本版本尚未集成 IPv6 双栈 peer 地址。
+- 固定使用经官方发布页校验的 Tsubasa 314.03 Linux amd64 / arm64 发行包；安装时逐个架构核对官方 SHA-256。
+- 服务端启用 `gateway`、`streams`、`fec`、`multi` 和 `transport=auto`；systemd / OpenRC 均可管理。
+- 每台客户端设备有独立密码与固定隧道 IPv4；最多 64 台，可添加、撤销和重新导出 `tsubasa://` 链接。
+- Tsubasa 与 sing-box 分离：不勾选 Tsubasa 不会删除已有 Tsubasa 服务；sing-box 的保留 / 覆盖策略不修改 Tsubasa。
+- 原有 Trojan、AnyTLS、VLESS、NaiveProxy、Shadowsocks 2022、Snell v6、TUIC、WARP、多中转和订阅功能保持原有实现。
 
-## 升级
-
-```bash
-unzip -o Jiedian_Manager_v1.5.50.zip
-cd Jiedian_Manager_v1.5.50
-sh install_jiedian_1.5.50.sh --check
-sh install_jiedian_1.5.50.sh
-```
-
-默认保留已有节点、证书、密钥和旧 `jiedian0`。多中转助手独立管理 `jd-*` 接口。
-
-## 管理命令
+## 安装 / 升级
 
 ```bash
-sb-manager network multi-network menu
-sb-manager network multi-network health-check
-sb-manager network multi-network listeners
-sb-manager network multi-network export-links
+unzip -o Jiedian_Manager_v1.5.51.zip
+cd Jiedian_Manager_v1.5.51
+sha256sum -c SHA256SUMS.txt
+sh install_jiedian_1.5.51.sh --check
+sh install_jiedian_1.5.51.sh
 ```
 
-详见 `docs/MULTI_RELAY_LANDING_CN.md`、`docs/RELEASE_1.5.50.md` 和 `docs/TEST_REPORT_1.5.50.md`。
+默认保留已有节点、证书、密钥和旧 `jiedian0`。已有安装默认只原地更新管理器；只有显式使用 `--replace` 才会应用预设覆盖协议。
+管理器更新和订阅维护：
 
-## 自动切换边界
+```bash
+sb-manager update --check
+sb-manager update
+sb-manager version
+sb-manager subscription update
+sb-manager subscription rotate
+```
 
-同一公网中转上的多个落地 Peer 可在服务端自动主备切换。不同公网中转 IP 的入口链接按优先级导出；客户端侧自动切换需要客户端本身支持 fallback/url-test 策略组。本工具不会远程配置第三方客户端。UDP 应用层可用性仍需真实客户端连接验证。
+`update --check` 只检查远程版本和完整性，不修改已安装管理器；正式更新使用 `sb-manager update`。
+
+网页安装器也可勾选 Tsubasa VPN。首次安装创建 `device1`；服务端需要 Linux `/dev/net/tun`、NET_ADMIN / NET_RAW 能力、nftables 或 iptables，并使用 TCP + UDP 监听端口。VPS 云安全组 / 服务商防火墙也必须放行该端口的 TCP 和 UDP。
+
+## Tsubasa 管理
+
+```bash
+sb-manager tsubasa links
+sb-manager tsubasa add laptop
+sb-manager tsubasa remove laptop
+sb-manager tsubasa status
+sb-manager tsubasa logs
+sb-manager tsubasa update
+sb-manager tsubasa uninstall
+```
+
+客户端使用官方 Yamabiko 导入 `tsubasa://` 链接；该链接不是 sing-box / Clash 节点。如需全局全隧道，在 Yamabiko 中设置 `[route] domestic = "none"`；再设置 `transport = "faketcp-auto"`、`paths = 4`，并启用 FEC。默认路由策略由客户端决定，分享链接不会替你修改路由策略。当前仅配置 IPv4 隧道；Yamabiko 默认阻止未配置进隧道的全局 IPv6 流量，避免旁路。更多部署限制、许可证和客户端步骤见 `docs/TSUBASA_INTEGRATION_CN.md`。
+
+## Cloudflare WARP / WireProxy
+
+Linux VPS 可使用 WireProxy 用户态 WireGuard 后端接入 WARP：
+
+```sh
+sb-manager warp wireproxy-install
+sb-manager warp status
+sb-manager warp repair
+```
+
+启用或停用 sing-box 的 WARP 出站：
+
+```sh
+sb-manager warp enable
+sb-manager warp disable
+```
+
+### Google / Gemini / YouTube 一键域名分流
+
+该分流规则覆盖 Google 搜索、Gemini、YouTube 视频与 API 常见域名（包括 `googlevideo.com`、`googleapis.com`），由 WARP 出站承载；规则与 Tsubasa 独立。
+
+```sh
+sb-manager warp enable
+sb-manager warp disable
+```
+
+## 许可证提示
+
+Tsubasa 与 Yamabiko 使用 PolyForm Noncommercial 1.0.0。个人非商业用途可按该许可证使用；商业用途须先取得作者单独授权；请结合实际用途阅读 PolyForm Noncommercial 1.0.0 完整条款，不要仅凭组织形式判断许可范围。Jiedian Manager 不授予 Tsubasa / Yamabiko 的商业使用权。上游说明其握手设计尚未经过独立安全审计，应将其视为私有链路保护，而不是已独立审计的公共传输协议。
+
+## 相关文档
+
+- `docs/TSUBASA_INTEGRATION_CN.md`
+- `THIRD_PARTY_NOTICES.md`
+- `docs/RELEASE_1.5.51.md`
+- `docs/TEST_REPORT_1.5.51.md`
+- `docs/MULTI_RELAY_LANDING_CN.md`

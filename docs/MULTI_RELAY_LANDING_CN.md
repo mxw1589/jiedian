@@ -1,4 +1,4 @@
-# Jiedian Manager 1.5.50：多中转 / 多 NAT 落地部署
+# Jiedian Manager 1.5.51：多中转 / 多 NAT 落地部署
 
 ## 1. 网络结构
 
@@ -14,7 +14,7 @@
 
 ## 2. 每台公网中转机
 
-1. 安装/升级到 1.5.50。
+1. 安装/升级到 1.5.51。
 2. 执行 `sb-manager network multi-network menu`，选择 `1. 添加一台中转机配置`。
 3. 输入名称（例如 `relay-a`），网段和 WireGuard UDP 端口建议使用自动分配值；确认出口网卡和 SSH 管理端口。
 4. 保存显示的中转公网 IP、公钥、隧道 IP 和 WireGuard UDP 端口。
@@ -22,7 +22,7 @@
 
 ## 3. 每台 NAT 落地机
 
-1. 安装/升级到 1.5.50。
+1. 安装/升级到 1.5.51。
 2. 执行 `sb-manager network multi-network menu`，选择 `2. 添加一台 NAT 落地配置`。
 3. 输入对应中转公网 IP/域名、WireGuard UDP 端口和中转公钥。
 4. 输入中转隧道 IP、本机隧道 IP；两者必须属于同一个 `/24`，例如中转 `10.90.0.1`、落地 `10.90.0.2`。

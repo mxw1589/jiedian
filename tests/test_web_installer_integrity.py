@@ -88,18 +88,42 @@ const manual=validate(cfgFromForm());
 fields.manualKeyPath.value="relative.pem";
 let relativePathRejected=false;
 try { validate(cfgFromForm()); } catch { relativePathRejected=true; }
-process.stdout.write(JSON.stringify({http,dns,manual,relativePathRejected}));`);
+for(const id of ["pTrojan","pAnytls","pWs","pArgo","pSS2022","pReality","pNaive","pAnyReality","pSnell","pTuic"]) fields[id].checked=false;
+fields.pTsubasa.checked=true;
+fields.tsubasaHost.value="vpn.example.com";
+fields.tsubasaNetwork.value="10.9.0.0/24";
+fields.tsubasaLicenseAccepted.checked=true;
+fields.portTsubasa.value="15300";
+nodeIpMode="dual";
+protocolPolicy="preserve";
+fields.certMode.value="none";
+const tsubasa=cfgFromForm();
+const tsubasaValidation=validate(tsubasa);
+let privateHostRejected=false;
+try { validate({...tsubasa,tsubasa_host:"192.168.1.10"}); } catch { privateHostRejected=true; }
+let reservedHostRejected=false;
+try { validate({...tsubasa,tsubasa_host:"192.0.0.3"}); } catch { reservedHostRejected=true; }
+process.stdout.write(JSON.stringify({http,dns,manual,relativePathRejected,tsubasa,tsubasaValidation,privateHostRejected,reservedHostRejected}));`);
 """
     configs = json.loads(subprocess.check_output(
         ["node", "-e", browser_script, str(ROOT / "index.html")], encoding="utf-8"
     ))
     assert configs["http"]["cert_mode"] == "http01"
     assert configs["http"]["protocol_policy"] == "preserve" and configs["http"]["node_ip_mode"] == "dual"
-    assert len(configs["http"]["protocols"]) == 10 and all(configs["http"]["protocols"].values())
+    assert len(configs["http"]["protocols"]) == 11 and all(configs["http"]["protocols"][key] for key in configs["http"]["protocols"] if key != "tsubasa") and configs["http"]["protocols"]["tsubasa"] is False
     assert configs["dns"]["cf_zone_name"] == "example.com" and configs["dns"]["cf_token"] == "fixture-token"
     assert configs["manual"]["manual_cert_path"] == "/etc/ssl/fullchain.pem"
     assert configs["manual"]["manual_key_path"] == "/etc/ssl/privkey.pem"
     assert not configs["manual"]["cf_token"] and configs["relativePathRejected"]
+    assert configs["tsubasa"]["schema"] == 13
+    assert configs["tsubasa"]["protocols"]["tsubasa"] is True
+    assert configs["tsubasa"]["tsubasa_host"] == "vpn.example.com"
+    assert configs["tsubasa"]["tsubasa_network"] == "10.9.0.0/24"
+    assert configs["tsubasa"]["tsubasa_license_accepted"] is True
+    assert configs["tsubasa"]["ports"]["tsubasa"] == "15300"
+    assert configs["tsubasaValidation"]["protocols"]["tsubasa"] is True
+    assert configs["privateHostRejected"] is True
+    assert configs["reservedHostRejected"] is True
 
     with tempfile.TemporaryDirectory(prefix="jiedian-web-command-") as td:
         generated = Path(td) / "generated-install.sh"
@@ -112,10 +136,10 @@ const snippet=html.slice(start,end);
 const RAW_URL=html.match(/const RAW_URL="([^"]+)";/)[1];
 const EXPECTED_VERSION=html.match(/const EXPECTED_VERSION="([^"]+)";/)[1];
 const EXPECTED_SHA256=html.match(/const EXPECTED_SHA256="([0-9a-f]{64})";/)[1];
-const protocolLabels={anytls:"AnyTLS",ws_tls:"直连 WS TLS",ws_argo:"Argo WS TLS",ss2022:"Shadowsocks 2022",vless_reality:"VLESS + Reality",naive:"NaiveProxy",anytls_reality:"AnyTLS + Reality",snell_v6:"Snell v6",tuic:"TUIC v5"};
+const protocolLabels={anytls:"AnyTLS",ws_tls:"直连 WS TLS",ws_argo:"Argo WS TLS",ss2022:"Shadowsocks 2022",vless_reality:"VLESS + Reality",naive:"NaiveProxy",anytls_reality:"AnyTLS + Reality",snell_v6:"Snell v6",tuic:"TUIC v5",tsubasa:"Tsubasa VPN"};
 const selectedNames=p=>Object.entries(protocolLabels).filter(([key])=>p[key]).map(([,label])=>label).join("、");
 const b64=s=>Buffer.from(s,"utf8").toString("base64");
-eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',node_ip_mode:'dual',protocols:{ws_argo:true}}));");
+eval(snippet+"; process.stdout.write(oneCommandText({schema:13,protocol_policy:'preserve',node_ip_mode:'dual',protocols:{ws_argo:true,tsubasa:true},tsubasa_host:'vpn.example.com',tsubasa_network:'10.9.0.0/24',tsubasa_license_accepted:true,ports:{ws_argo:'12345',tsubasa:'15300'}}));");
 """
         result = subprocess.run(
             ["node", "-e", node_script, str(ROOT / "index.html")],
@@ -125,6 +149,12 @@ eval(snippet+"; process.stdout.write(oneCommandText({protocol_policy:'preserve',
         subprocess.run(["sh", "-n", str(generated)], check=True)
         command = result.stdout
         assert "nohup sh \"$RUNNER\"" in command
+        assert "WEB_CONFIG_SCHEMA=13" in command and "WEB_TSUBASA_VPN=1" in command
+        encoded_cfg = re.search(r"printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d > \"\$CFG\"", command)
+        assert encoded_cfg, "Tsubasa JSON config payload missing from generated command"
+        payload = json.loads(__import__('base64').b64decode(encoded_cfg.group(1)))
+        assert payload["schema"] == 13 and payload["protocols"]["tsubasa"] is True
+        assert payload["tsubasa_host"] == "vpn.example.com" and payload["tsubasa_license_accepted"] is True
         assert "trap '' HUP" in command
         assert "printf '%s\\n' running" in command
         assert f"EXPECTED_SHA256='{expected.group(1)}'" in command

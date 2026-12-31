@@ -14,7 +14,7 @@ INSTALLED_NODES = runpy.run_path(str(ROOT / "scripts/sb-subscription.py"))["inst
 assert 'id="keepOldProtocols"' in HTML
 assert 'id="replaceOldProtocols"' in HTML
 assert 'let protocolPolicy="preserve"' in HTML
-assert 'schema:12,protocol_policy:protocolPolicy' in HTML
+assert 'schema:13,protocol_policy:protocolPolicy' in HTML
 assert "WEB_PROTOCOL_POLICY=1" in SOURCE
 assert "manual) CERT_MODE=manual" in SOURCE
 assert '.protocol_policy == "preserve" or .protocol_policy == "replace"' in SOURCE

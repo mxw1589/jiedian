@@ -1,4 +1,4 @@
-# Jiedian Manager 1.5.50：最简双机中转 + NAT 落地部署
+# Jiedian Manager 1.5.51：最简双机中转 + NAT 落地部署
 
 本指南针对 **Debian + systemd**，使用项目的 **Multi-Network Profile**。适用于：
 - 客户端 → 公网中转：所有本项目可公网监听的 TCP/UDP 协议；
@@ -46,7 +46,7 @@
 先把你已手动修改的 UDP 端口同步到管理器 Profile（避免 `multi.json` 仍保留旧端口、后续管理器重写配置时又改回去）：
 
 ```bash
-python3 /root/Jiedian_Manager_v1.5.50/scripts/sync_relay_port.py hinet-zz 58885
+python3 /root/Jiedian_Manager_v1.5.51/scripts/sync_relay_port.py hinet-zz 58885
 ```
 
 如果 ZIP 解压目录不是上述路径，请改成实际脚本路径。该命令会备份 `multi.json` 和 WireGuard 配置，再同步管理记录、持久配置和运行接口；不更换密钥。
