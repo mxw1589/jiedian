@@ -45,3 +45,14 @@
 - `tests/test_web_installer_integrity.py`、`tests/test_install_preset.py`、`tests/test_domain_split_updater.py`、`tests/test_tsubasa_integration.py`、`tests/test_project.py`：通过。
 - `sh -n`、`dash -n` 和 `sh install_jiedian_1.5.51.sh --check`：通过。
 - 未在真实 VPS 上执行安装或外网 VPN 握手；仍需在目标 VPS 上完成运行时验证。
+
+
+## Hotfix 2 回归测试（2026-12-31）
+
+- 修复 Tsubasa 首次安装时 `peers.toml` 尚未创建、却被预检要求必须存在的问题。
+- 新增回归测试：缺失文件会创建为普通文件并设置 `0600`；已有设备列表内容保持不变；符号链接会被拒绝且不会跟随写入。
+- 测试结果见随包提供的 `tests/test_tsubasa_integration.py` 和 `tests/run-tests.sh`。
+- 未在真实 VPS 上执行外网 VPN 握手；仍需在目标 VPS 上完成运行时验证。
+
+- Hotfix 2：`sh -n`、`dash -n`、`tests/test_tsubasa_integration.py`、`tests/test_web_installer_integrity.py`、`tests/test_install_preset.py`、`tests/test_domain_split_updater.py`、`tests/test_project.py` 和 `sh install_jiedian_1.5.51.sh --check` 均通过。
+- Hotfix 2 完整测试套件再次运行时，前面的 Shell、部署脚本、ACME、NaiveProxy 相关测试通过；运行停在 `tests/test_share_uri_fallback.py`，当前容器执行达到时限后终止。故完整测试套件仍未全部通过/完成，不作全绿声明。

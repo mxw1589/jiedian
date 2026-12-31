@@ -19,7 +19,7 @@ expected_version = re.search(r'const EXPECTED_VERSION="(\d+\.\d+\.\d+)";', html)
 assert expected_version, "expected version pin missing or malformed"
 assert (
     'const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh'
-    f'?v={expected_version.group(1)}-hotfix1";'
+    f'?v={expected_version.group(1)}-hotfix2";'
 ) in html, "installer must use the hotfix cache key for the pinned manager artifact"
 expected = re.search(r'const EXPECTED_SHA256="([0-9a-f]{64})";', html)
 assert expected, "expected SHA-256 pin missing or malformed"

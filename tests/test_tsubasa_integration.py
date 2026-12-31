@@ -40,6 +40,9 @@ assert 'tsubasa_preflight "$web_tsubasa_host" "$TSUBASA_PORT" "$web_tsubasa_netw
 assert 'tsubasa_check_capabilities() {' in manager and 'CapBnd:' in manager
 assert manager.count('tsubasa_check_capabilities') >= 3
 assert '[ ! -L "$TSUBASA_PEERS" ]' in manager and 'chown root:root "$TSUBASA_PEERS"' in manager and 'chmod 0600 "$TSUBASA_PEERS"' in manager
+assert 'install -d -m 0700 "$TSUBASA_DIR" || err' in manager
+assert 'if [ ! -e "$TSUBASA_PEERS" ]; then' in manager
+assert '(umask 077; : > "$TSUBASA_PEERS")' in manager
 assert 'tsubasa_check_singbox_port "$tsubasa_port"' in manager
 assert 'used_ports="${TSUBASA_PORT:-}"' in manager
 assert 'peers = "$TSUBASA_PEERS"' in manager
@@ -181,3 +184,60 @@ assert "314.03" in doc and "Yamabiko" in doc
 assert "IPv6 不会自动通过 Tsubasa" in doc
 
 print("PASS: Tsubasa 314.03 pin, systemd/OpenRC lifecycle, isolated service, per-device links, revocation, RFC1918 validation and 64-device limit")
+
+# A fresh install has no peers.toml yet. Preflight must create an empty,
+# root-only regular file without overwriting existing peer data or following
+# a symlink supplied at the peers path.
+preflight_match = re.search(r"(?ms)^tsubasa_preflight\(\) \{.*?^\}", manager)
+assert preflight_match, "Tsubasa preflight function missing"
+preflight_function = preflight_match.group(0).replace(
+    "    [ -c /dev/net/tun ] || err '当前 VPS 没有可用的 /dev/net/tun；请在服务商面板启用 TUN/TAP 或 NET_ADMIN 后重试。'\n",
+    "    : # unit test bypasses host-specific TUN availability\n",
+)
+preflight_script = r'''#!/bin/sh
+set -eu
+TSUBASA_DIR=$1
+TSUBASA_PEERS="$TSUBASA_DIR/peers.toml"
+TSUBASA_CONFIG="$TSUBASA_DIR/exit.toml"
+TSUBASA_HELPER=$2
+TSUBASA_SERVICE_KIND=
+err() { echo "$*" >&2; exit 1; }
+tsubasa_detect_service_kind() { TSUBASA_SERVICE_KIND=systemd; }
+tsubasa_install_dependencies() { :; }
+tsubasa_check_capabilities() { :; }
+install_tsubasa_peers_helper() { :; }
+tsubasa_port_available() { return 0; }
+tsubasa_check_singbox_port() { :; }
+tsubasa_ensure_binary() { :; }
+chown() { return 0; }
+''' + preflight_function + '\n' + r'''tsubasa_preflight vpn.example.com 15300 10.9.0.0/24
+[ -f "$TSUBASA_PEERS" ] && [ ! -L "$TSUBASA_PEERS" ]
+[ "$(stat -c %a "$TSUBASA_PEERS")" = 600 ]
+''' + '\n'
+with tempfile.TemporaryDirectory(prefix="jiedian-tsubasa-preflight-") as td:
+    peers_dir = Path(td) / "fresh"
+    subprocess.run(["sh", "-c", preflight_script, "preflight", str(peers_dir), str(helper)], check=True, timeout=10)
+    peers = peers_dir / "peers.toml"
+    assert peers.is_file() and peers.stat().st_mode & 0o777 == 0o600
+    assert peers.read_text(encoding="utf-8") == ""
+
+    # A pre-existing regular file is preserved by preflight.
+    existing_dir = Path(td) / "existing"
+    existing_dir.mkdir(mode=0o700)
+    existing_peers = existing_dir / "peers.toml"
+    original_peers = '[phone]\npassword = "' + ('a' * 64) + '"\nips = ["10.9.0.2"]\n'
+    existing_peers.write_text(original_peers, encoding="utf-8")
+    subprocess.run(["sh", "-c", preflight_script, "preflight", str(existing_dir), str(helper)], check=True, timeout=10)
+    assert existing_peers.read_text(encoding="utf-8") == original_peers
+
+    # A symlink is rejected and its target is not modified.
+    link_dir = Path(td) / "linked"
+    link_dir.mkdir(mode=0o700)
+    target = Path(td) / "target.toml"
+    target.write_text("do not follow\\n", encoding="utf-8")
+    (link_dir / "peers.toml").symlink_to(target)
+    rejected = subprocess.run(["sh", "-c", preflight_script, "preflight", str(link_dir), str(helper)], capture_output=True, text=True, timeout=10)
+    assert rejected.returncode != 0 and "不允许是符号链接" in rejected.stderr
+    assert target.read_text(encoding="utf-8") == "do not follow\\n"
+
+print("Tsubasa test: fresh preflight creates secure peers file; existing file is preserved; symlink is rejected", file=sys.stderr, flush=True)

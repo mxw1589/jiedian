@@ -10535,6 +10535,11 @@ tsubasa_preflight() {
     tsubasa_install_dependencies
     tsubasa_check_capabilities
     install_tsubasa_peers_helper
+    install -d -m 0700 "$TSUBASA_DIR" || err '无法创建 Tsubasa 配置目录。'
+    [ ! -L "$TSUBASA_PEERS" ] || err 'Tsubasa peers.toml 不允许是符号链接。'
+    if [ ! -e "$TSUBASA_PEERS" ]; then
+        (umask 077; : > "$TSUBASA_PEERS") || err '无法创建 Tsubasa 设备凭据文件。'
+    fi
     [ ! -L "$TSUBASA_PEERS" ] || err 'Tsubasa peers.toml 不允许是符号链接。'
     [ -f "$TSUBASA_PEERS" ] || err 'Tsubasa peers.toml 必须是普通文件。'
     chown root:root "$TSUBASA_PEERS" && chmod 0600 "$TSUBASA_PEERS" || err '无法将 Tsubasa 设备凭据文件保护为 root:root / 0600。'
