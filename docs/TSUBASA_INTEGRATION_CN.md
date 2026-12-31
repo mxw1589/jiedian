@@ -59,14 +59,15 @@ sb-manager tsubasa uninstall
 
 ## 客户端
 
-1. 安装官方 Yamabiko 客户端 / GUI：<https://github.com/AFK-in-RL/yamabiko>。
-2. 运行 `sb-manager tsubasa links`，复制目标设备对应的 `tsubasa://` 链接。
-3. 在 Yamabiko 面板粘贴链接并启动服务。不要把链接导入 sing-box / Clash。
-4. 建议客户端启用 FEC，并设置 `paths = 4`。链接由官方 `tsubasa-tun -link` 生成，包含设备密码、客户端网段和 `obfs=tls`；服务器根据设备密码将客户端映射到 `peers.toml` 中的固定 IP。Yamabiko 客户端建议设置 `transport = "faketcp-auto"`、`paths = 4`，并在 `[fec]` 下设置 `enabled = true`；服务端配置 `transport="auto"`、`fec=true`。fake-TCP 需要 Linux，或 Windows 上安装 Yamabiko 文档要求的 WinDivert；不具备条件时，请在 Yamabiko 中将 `transport` 设为 `udp`。
-5. 如果需要真正的全球全隧道（不绕过中国等地区的地址段），在 Yamabiko 的 `[route]` 中设置 `domestic = "none"`。Yamabiko 默认值为 `cn`，会让中国注册的地址直连。
+1. 安装官方 Yamabiko 客户端 / GUI：<https://github.com/AFK-in-RL/yamabiko>。建议客户端与服务端都使用 314.03 或更新版本。
+2. `sb-manager tsubasa links` 仍可输出官方 `tsubasa://` 分享链接；该链接适合导入 Yamabiko 面板，但不会替客户端设置全局路由、DNS、FEC 或多路径参数。
+3. 更推荐生成完整客户端配置：`sb-manager tsubasa profile device1 udp`。它会在 `/root/tsubasa-client-profiles/` 生成权限为 0600 的 TOML 文件，包含设备固定 IPv4、`route.domestic = "none"`、DNS、FEC、`paths = 4` 和 TLS-prefix obfuscation。配置文件含设备密码，必须保密。
+4. 默认 profile 使用 UDP。只有在客户端网络对 UDP 限速、丢弃或阻断时，再生成 `sb-manager tsubasa profile device1 faketcp-auto`。Windows fake-TCP 需要 Yamabiko 官方说明中的 WinDivert 组件；没有该组件时使用 UDP。服务端 `transport = "auto"` 已支持两种传输。
+5. 以管理员身份启动 Yamabiko 并加载生成的 TOML。日志应出现 `the exit takes streams`；若显示 `PACKET MODE, NOT STREAMS`，检查客户端版本以及服务端 `streams = true`。
 6. 本版本只给 Tsubasa 分配 IPv4 隧道地址，尚未集成 IPv6 双栈地址。Yamabiko 默认会阻止未配置进隧道的全局 IPv6 流量，避免 IPv6 从本地网络旁路；只有明确希望 IPv6 直连时才设置 `route.ipv6 = "direct"`。如需 IPv6 也经过 Tsubasa，需等待管理器增加双栈地址和 peer 映射支持。
-7. 查看 Yamabiko 日志，确认出现 `the exit takes streams`，以确认 TCP Streams 正常协商。
+7. 若 Google / YouTube 仍不可访问，运行 `sb-manager tsubasa diagnose` 检查 VPS 出口，再检查 Yamabiko 面板的 Names / Connections 页面是否把目标域名和连接送入 tunnel。
 
+更详细的排障见 `docs/TSUBASA_CONNECTIVITY_TROUBLESHOOTING_CN.md`。
 
 ## 安全注意
 

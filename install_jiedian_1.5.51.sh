@@ -7,8 +7,8 @@ set -eu
 umask 077
 
 VERSION='1.5.51'
-EXPECTED_SHA256='02ed3fd14eae49102b00525d2dcba344ab1f424e6a9cb5cc49b822b3141b9610'
-RAW_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.51-hotfix2'
+EXPECTED_SHA256='21ddce159bbfa872a514814354b13a1e0d89dffbd5ec45533e3a28dd8ec4e6bb'
+RAW_URL='https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.51-hotfix3'
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd)
 LOCAL_MANAGER="$SCRIPT_DIR/sb-manager-debian-alpine.sh"
 CONFIG_PRESERVE="$SCRIPT_DIR/install-config/jiedian-1.5.51-preserve.json"
@@ -143,7 +143,9 @@ for marker in \
     'network_tools_command()' \
     'network_ensure_tools()' \
     'JIEDIAN_NETWORK_TOOLS_B64' \
-    'WEB_INSTALL_INTEGRITY=1'; do
+    'WEB_INSTALL_INTEGRITY=1' \
+    'WEB_TSUBASA_VPN=1' \
+    'WEB_TSUBASA_YAMABIKO_PROFILE=1'; do
     grep -Fq -- "$marker" "$MANAGER" || fail "管理器缺少必要功能标记：$marker。"
 done
 

@@ -6,6 +6,7 @@
 - 固定使用经官方发布页校验的 Tsubasa 314.03 Linux amd64 / arm64 发行包；安装时逐个架构核对官方 SHA-256。
 - 服务端启用 `gateway`、`streams`、`fec`、`multi` 和 `transport=auto`；systemd / OpenRC 均可管理。
 - 每台客户端设备有独立密码与固定隧道 IPv4；最多 64 台，可添加、撤销和重新导出 `tsubasa://` 链接。
+- Hotfix 3 新增完整 Yamabiko 客户端 TOML 生成（全隧道路由、DNS、FEC、4 paths、UDP / faketcp-auto 双模式）和 VPS Google / YouTube 出站诊断。
 - Tsubasa 与 sing-box 分离：不勾选 Tsubasa 不会删除已有 Tsubasa 服务；sing-box 的保留 / 覆盖策略不修改 Tsubasa。
 - 原有 Trojan、AnyTLS、VLESS、NaiveProxy、Shadowsocks 2022、Snell v6、TUIC、WARP、多中转和订阅功能保持原有实现。
 
@@ -38,6 +39,9 @@ sb-manager subscription rotate
 
 ```bash
 sb-manager tsubasa links
+sb-manager tsubasa profile laptop udp
+sb-manager tsubasa profile laptop faketcp-auto
+sb-manager tsubasa diagnose
 sb-manager tsubasa add laptop
 sb-manager tsubasa remove laptop
 sb-manager tsubasa status
@@ -46,7 +50,7 @@ sb-manager tsubasa update
 sb-manager tsubasa uninstall
 ```
 
-客户端使用官方 Yamabiko 导入 `tsubasa://` 链接；该链接不是 sing-box / Clash 节点。如需全局全隧道，在 Yamabiko 中设置 `[route] domestic = "none"`；再设置 `transport = "faketcp-auto"`、`paths = 4`，并启用 FEC。默认路由策略由客户端决定，分享链接不会替你修改路由策略。当前仅配置 IPv4 隧道；Yamabiko 默认阻止未配置进隧道的全局 IPv6 流量，避免旁路。更多部署限制、许可证和客户端步骤见 `docs/TSUBASA_INTEGRATION_CN.md`。
+客户端可继续导入官方 `tsubasa://` 链接；该链接不是 sing-box / Clash 节点，也不会自动修改 Yamabiko 路由。推荐使用 `sb-manager tsubasa profile device1 udp` 生成完整客户端 TOML；若客户端网络限制 UDP，再试 `sb-manager tsubasa profile device1 faketcp-auto`（Windows 需 WinDivert）。运行 `sb-manager tsubasa diagnose` 检查 VPS 端出站、DNS 和服务状态。当前仅配置 IPv4 隧道；Yamabiko 默认阻止未配置进隧道的全局 IPv6 流量，避免旁路。更多说明见 `docs/TSUBASA_INTEGRATION_CN.md` 和 `docs/TSUBASA_CONNECTIVITY_TROUBLESHOOTING_CN.md`。
 
 ## Cloudflare WARP / WireProxy
 
@@ -81,6 +85,7 @@ Tsubasa 与 Yamabiko 使用 PolyForm Noncommercial 1.0.0。个人非商业用途
 ## 相关文档
 
 - `docs/TSUBASA_INTEGRATION_CN.md`
+- `docs/TSUBASA_CONNECTIVITY_TROUBLESHOOTING_CN.md`
 - `THIRD_PARTY_NOTICES.md`
 - `docs/RELEASE_1.5.51.md`
 - `docs/TEST_REPORT_1.5.51.md`

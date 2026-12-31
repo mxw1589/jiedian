@@ -138,7 +138,7 @@
     <div class="notice">Tsubasa 将作为独立服务运行，使用 <code>tsubasa://</code> 链接；客户端必须使用 Yamabiko 导入，不能导入 sing-box / Clash。服务端为每台设备生成独立密码并绑定固定隧道 IPv4（最多 64 台）；分享链接的 ip 参数是客户端网段，服务器按密码分配对应固定 IP，撤销设备后旧链接失效。</div>
     <div class="field"><label for="tsubasaHost">客户端连接地址 <i class="mark req">必填</i></label><input id="tsubasaHost" placeholder="例如 vpn.example.com 或 VPS 公网 IPv4" autocomplete="off" aria-errormessage="tsubasaHostError"><span id="tsubasaHostError" class="hint field-error hidden">请填写有效的公网域名或公网 IPv4。</span></div>
     <div class="field"><label for="tsubasaNetwork">私有 IPv4 隧道网段</label><input id="tsubasaNetwork" value="10.9.0.0/24" placeholder="10.9.0.0/24"></div>
-    <div class="field"><label for="portTsubasa">服务端口（TCP + UDP）</label><span class="hint">默认 15300；服务端启用 UDP + fake-TCP 自动传输、FEC 和 TCP Streams；当前版本为 IPv4 隧道，IPv6 不配置进 Tsubasa。生成的设备链接包含 obfs=tls 与隧道网段；固定 IP 由服务器按设备密码映射。如需全球全隧道，Yamabiko 设置 [route] domestic = "none"（默认 cn 会让中国地址直连）；本版本只分配 IPv4，Yamabiko 默认阻止未进入隧道的全局 IPv6，避免旁路。Windows 使用 fake-TCP 需安装 WinDivert，否则将 transport 设为 udp。建议 transport = "faketcp-auto"、paths = 4、[fec] enabled = true。请在 VPS 防火墙和云安全组同时放行 TCP、UDP。</span></div>
+    <div class="field"><label for="portTsubasa">服务端口（TCP + UDP）</label><span class="hint">默认 15300；服务端启用 UDP / fake-TCP 自动传输、FEC 和 TCP Streams。注意：tsubasa:// 分享链接不会自动设置客户端路由、DNS、FEC 和 paths。安装后可运行 sb-manager tsubasa profile device1 udp 生成完整客户端 TOML（全隧道、DNS、FEC、paths=4）；默认 UDP 通常更低开销，只有 UDP 被限速 / 阻断时再试 faketcp-auto。Windows fake-TCP 需 WinDivert。当前为 IPv4 隧道，IPv6 未配置进 Tsubasa。请在 VPS 防火墙和云安全组同时放行 TCP、UDP。</span></div>
     <label class="footnote"><input id="tsubasaLicenseAccepted" type="checkbox" style="width:auto"> 我确认 Tsubasa 与 Yamabiko 仅作非商业用途，或已分别取得所需商业授权（PolyForm Noncommercial 1.0.0）。</label>
     <div class="footnote">首次安装会创建 device1 链接。后续运行 <code>sb-manager tsubasa</code> 可添加/撤销设备、查看链接、日志和更新。服务端需要 VPS 提供 <code>/dev/net/tun</code>、NET_ADMIN 权限及 nftables 或 iptables；不支持未启用 TUN 的受限容器。隧道网段不得与 VPS、客户端 LAN、Docker 或其他 VPN 网段重叠。上游握手尚未经过独立审计，建议仅用于你控制的私有链路。</div>
   </div>
@@ -265,9 +265,9 @@
 </div>
 <script>
 "use strict";
-const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.51-hotfix2";
+const RAW_URL="https://raw.githubusercontent.com/mxw1589/jiedian/main/sb-manager-debian-alpine.sh?v=1.5.51-hotfix3";
 const EXPECTED_VERSION="1.5.51";
-const EXPECTED_SHA256="02ed3fd14eae49102b00525d2dcba344ab1f424e6a9cb5cc49b822b3141b9610";
+const EXPECTED_SHA256="21ddce159bbfa872a514814354b13a1e0d89dffbd5ec45533e3a28dd8ec4e6bb";
 const UNINSTALL_COMMAND="sb-manager uninstall";
 const INVALID_PORT_MESSAGE="已启用协议的手动端口必须是 1024–65535 的整数。";
 const $=id=>document.getElementById(id);
@@ -555,6 +555,7 @@ require_marker 'WEB_CONFIG_MODE=1'
 require_marker 'WEB_CONFIG_SCHEMA=13'
 require_marker 'WEB_CONFIG_SCHEMA=12'
 require_marker 'WEB_TSUBASA_VPN=1'
+require_marker 'WEB_TSUBASA_YAMABIKO_PROFILE=1'
 require_marker 'WEB_PROTOCOL_POLICY=1'
 require_marker 'WEB_NODE_IP_MODE=1'
 require_marker 'WEB_UNIVERSAL_NAT_RELAY=1'

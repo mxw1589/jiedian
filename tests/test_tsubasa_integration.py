@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +53,11 @@ assert 'systemctl reload tsubasa-tun' in manager
 assert 'start-stop-daemon --signal HUP --pidfile "$pidfile"' in manager
 assert 'sb-manager tsubasa add <设备名>' in manager
 assert 'sb-manager tsubasa remove <设备名>' in manager
+assert 'sb-manager tsubasa profile <设备名> [udp|faketcp-auto]' in manager
+assert 'chmod 0600 \"$tsubasa_profile_tmp\"' in manager and 'chmod 0700 \"$tsubasa_profile_dir\"' in manager
+assert 'yamabiko-$1-udp.toml' in manager and '/root/tsubasa-client-profiles' in manager
+assert 'tsubasa_diagnose() {' in manager and 'VPS HTTPS：$tsubasa_diag_domain' in manager
+assert 'route.domestic = \"none\"' in helper_text or 'domestic = \"none\"' in helper_text
 assert 'install -m 0644 \"$tsubasa_license_file\" /usr/share/doc/tsubasa/LICENSE' in manager
 assert 'install -m 0644 \"$tsubasa_notice_file\" /usr/share/doc/tsubasa/NOTICE' in manager
 assert "printf '32. Tsubasa VPN / Yamabiko 设备管理\\n'" in manager
@@ -73,7 +79,7 @@ assert '[ -s "$STATE_FILE" ] || [ -s /etc/sing-box/config.json ]' in manager
 assert 'WEB_CONFIG_SCHEMA=13' in manager and 'WEB_TSUBASA_VPN=1' in html
 assert 'schema:13' in html and 'protocols.tsubasa' in html
 assert 'id="pTsubasa"' in html and 'id="tsubasaLicenseAccepted"' in html
-assert 'transport = \"faketcp-auto\"' in html and 'paths = 4' in html and '[fec] enabled = true' in html and 'domestic = \"none\"' in html
+assert "sb-manager tsubasa profile device1 udp" in html and "faketcp-auto" in html and "paths=4" in html
 
 # The standalone test helper and the helper embedded into the remote manager
 # must be byte-for-byte identical.
@@ -130,6 +136,20 @@ with tempfile.TemporaryDirectory(prefix="jiedian-tsubasa-test-") as td:
     run("add", "--host", "192.168.1.10", "--port", "15300", "--name", "private-host", ok=False)
     run("validate", "--host", "vpn.example.com")
     run("validate", "--host", "not a host", ok=False)
+    # Client profile includes the device's fixed address and full-tunnel defaults.
+    profile_udp = run("profile", "--host", "vpn.example.com", "--port", "15300", "--name", "phone", "--transport", "udp")
+    cfg_udp = tomllib.loads(profile_udp.stdout)
+    assert cfg_udp["password"] and cfg_udp["exits"] == ["phone=vpn.example.com:15300"]
+    assert cfg_udp["tun-addr"] == "10.9.0.3/24"
+    assert cfg_udp["transport"] == "udp" and cfg_udp["paths"] == 4 and cfg_udp["reorder"] is True
+    assert cfg_udp["dns"] == ["1.1.1.1", "8.8.8.8"]
+    assert cfg_udp["route"]["domestic"] == "none"
+    assert cfg_udp["fec"]["enabled"] is True
+    assert cfg_udp["obfs"]["enabled"] is True and cfg_udp["obfs"]["prefix"] == "tls"
+    profile_fake = run("profile", "--host", "vpn.example.com", "--port", "15300", "--name", "phone", "--transport", "faketcp-auto")
+    assert tomllib.loads(profile_fake.stdout)["transport"] == "faketcp-auto"
+    run("profile", "--host", "vpn.example.com", "--port", "15300", "--name", "missing", ok=False)
+    run("profile", "--host", "vpn.example.com", "--port", "15300", "--name", "../escape", ok=False)
     run("validate", "--host", "vpn.example.com", "--port", "70000", ok=False)
     run("remove", "--host", "vpn.example.com", "--port", "15300", "--name", "device1")
     after = run("list", "--host", "vpn.example.com", "--port", "15300")
@@ -140,7 +160,7 @@ with tempfile.TemporaryDirectory(prefix="jiedian-tsubasa-test-") as td:
     for network in ("172.32.0.0/16", "10.0.0.0/15", "10.9.0.0/31", "127.0.0.0/24"):
         run("validate", network=network, ok=False)
 
-print("Tsubasa test: peer lifecycle checks passed", file=sys.stderr, flush=True)
+print("Tsubasa test: peer lifecycle and Yamabiko profile checks passed", file=sys.stderr, flush=True)
 with tempfile.TemporaryDirectory(prefix="jiedian-tsubasa-capacity-") as td:
     peers = Path(td) / "peers.toml"
     rows = ["# capacity fixture", ""]
@@ -183,7 +203,7 @@ assert "TUN" in doc and "NET_ADMIN" in doc and "TCP、UDP" in doc
 assert "314.03" in doc and "Yamabiko" in doc
 assert "IPv6 不会自动通过 Tsubasa" in doc
 
-print("PASS: Tsubasa 314.03 pin, systemd/OpenRC lifecycle, isolated service, per-device links, revocation, RFC1918 validation and 64-device limit")
+print("PASS: Tsubasa 314.03 pin, systemd/OpenRC lifecycle, isolated service, per-device links, revocation, RFC1918 validation, 64-device limit, and Yamabiko full-tunnel profiles")
 
 # A fresh install has no peers.toml yet. Preflight must create an empty,
 # root-only regular file without overwriting existing peer data or following

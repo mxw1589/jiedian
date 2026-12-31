@@ -56,3 +56,38 @@
 
 - Hotfix 2：`sh -n`、`dash -n`、`tests/test_tsubasa_integration.py`、`tests/test_web_installer_integrity.py`、`tests/test_install_preset.py`、`tests/test_domain_split_updater.py`、`tests/test_project.py` 和 `sh install_jiedian_1.5.51.sh --check` 均通过。
 - Hotfix 2 完整测试套件再次运行时，前面的 Shell、部署脚本、ACME、NaiveProxy 相关测试通过；运行停在 `tests/test_share_uri_fallback.py`，当前容器执行达到时限后终止。故完整测试套件仍未全部通过/完成，不作全绿声明。
+
+
+## Hotfix 3 新增功能验证（2026-12-31）
+
+- 新增客户端 profile 生成测试：TOML 语法、设备密码、固定隧道 IPv4、UDP / faketcp-auto、`domestic = "none"`、DNS、FEC、paths 和 obfs 参数。
+- 新增 VPS 诊断命令静态检查；真实 VPS 出站和客户端隧道连通性仍须在目标机器验证。
+- 客户端配置文件含设备密钥，生成后写入 root-only 目录与文件（0700 / 0600）。
+
+## Hotfix 3 验证结果（2026-12-31）
+
+### 已执行并通过
+
+- `sh -n sb-manager-debian-alpine.sh`：通过。
+- `busybox ash -n sb-manager-debian-alpine.sh`：通过。
+- `dash -n sb-manager-debian-alpine.sh`：通过。
+- `sh -n install_jiedian_1.5.51.sh` 与 `sh -n scripts/update-domain-split-hotfix.sh`：通过。
+- `node --check`：网页内联 JavaScript 语法通过。
+- `python3 tests/test_tsubasa_integration.py`：通过。新增验证两种 Yamabiko profile 的 TOML 解析、peer 固定地址、全隧道路由、DNS、FEC、4 paths、reorder、TLS-prefix obfuscation，以及未知设备 / 非法设备名拒绝。
+- `python3 tests/test_web_installer_integrity.py`：通过。
+- `python3 tests/test_install_preset.py`：通过。
+- `python3 tests/test_install_preserve_default.py`：通过。
+- `python3 tests/test_domain_split_updater.py`：通过。
+- `python3 tests/test_network_tools_embedded.py`：通过。
+- `python3 tests/test_acme_ec384_policy.py`：通过。
+- `python3 tests/test_project.py`：通过。
+- `sh install_jiedian_1.5.51.sh --check`：通过；只做静态完整性检查，未修改系统。
+- 管理器 SHA-256、网页 SHA-256、release.json、安装器 SHA-256 与 hotfix3 缓存 URL 已同步。
+
+### 仍未完成的真实环境验证
+
+- 当前构建环境没有可用的 `/dev/net/tun` 和所需网络 capability，未能在这里启动真实 Tsubasa 服务端。
+- 未执行用户 VPS 到 Google / YouTube 的真实出站探测，也未执行用户终端上的 Yamabiko 握手、DNS 和浏览器访问测试。
+- 完整项目 `tests/run-tests.sh` 本轮未执行完毕，因此不能宣称全项目测试全部通过。
+
+Hotfix 3 已完成静态与针对性自动化测试；是否解决用户当前 VPS / 客户端上的 Google、YouTube 访问问题，必须再运行 `sb-manager tsubasa diagnose` 并检查 Yamabiko 客户端日志确认。
