@@ -14,6 +14,8 @@ assert "# WEB_NODE_IP_MODE=1" in SOURCE
 assert "WEB_CONFIG_SCHEMA=12" in SOURCE
 assert 'schema:13,protocol_policy:protocolPolicy,node_ip_mode:nodeIpMode' in HTML
 assert 'let nodeIpMode="dual"' in HTML
+assert 'id="nodeIpRequiredDual"' in HTML
+assert 'require_dual_stack:requireDualStack' in HTML
 assert "IPv4 公网入口 / 映射地址" in HTML and "NAT64 仅作为 IPv4 出站诊断" in HTML
 assert all(f'id="{x}"' in HTML for x in ("nodeIpDual", "nodeIpV4", "nodeIpV6"))
 assert 'node_ip_mode:$node_ip_mode' in SOURCE
@@ -67,12 +69,12 @@ NAIVE_RESOLVE = extract("naive_client_server_address", "write_naive_client_profi
 ORIGIN_HELPERS = "\n".join(extract(name) for name in (
     "valid_ipv4_address", "valid_ipv6_literal", "valid_ipv6_address",
     "native_route_source", "detect_origin_ip", "node_ip_mode_label",
-    "node_mode_allows_ipv4", "node_mode_allows_ipv6",
+    "node_mode_allows_ipv4", "node_mode_allows_ipv6", "node_ip_origin",
 ))
 base_lines = [
     "#!/bin/sh", "set -eu",
     "err() { printf '%s\\n' \"$*\" >&2; exit 1; }",
-    "warn() { :; }", "msg() { :; }",
+    "warn() { :; }", "msg() { :; }", "first_public_subscription_ip() { return 0; }",
     'valid_main_address() { [ -n "$1" ] && case "$1" in *:*) return 1;; esac; }',
     "ipv6_kernel_enabled() { return 0; }",
     'detect_nat64_public_ipv4() { printf "%s\\n" 8.8.8.8; }',
@@ -89,14 +91,15 @@ base_lines = [
 base = "\n".join(base_lines) + "\n" + ORIGIN_HELPERS + "\n"
 with tempfile.TemporaryDirectory(prefix="jiedian-node-family-validation-") as td:
     harness = Path(td) / "resolve.sh"
-    def run_resolve(mode, v4="", v6="", detect4="", detect6="", route4="", route6="", naive_only=False):
+    def run_resolve(mode, v4="", v6="", detect4="", detect6="", route4="", route6="", naive_only=False, strict=False, ws_only=False):
         vars_text = "\n".join([
-            "NEED_ORIGIN=1", f'NODE_IP_MODE="{mode}"',
+            f"NEED_ORIGIN={int(not ws_only)}", f'NODE_IP_MODE="{mode}"',
+            f"WEB_REQUIRE_DUAL_STACK={int(strict)}", "WS_USE_ORIGINS=0",
             f'ORIGIN_ADDR="{v4}"', f'ORIGIN_IPV6="{v6}"',
-            f"ENABLE_ANYTLS={int(not naive_only)}", "ENABLE_VLESS_REALITY=0",
+            f"ENABLE_ANYTLS={int(not naive_only and not ws_only)}", "ENABLE_VLESS_REALITY=0",
             f"ENABLE_NAIVE={int(naive_only)}",
             "ENABLE_ANYTLS_REALITY=0", "ENABLE_SS2022=0",
-            "ENABLE_SNELL_V6=0", "ENABLE_WS_TLS=0", "ENABLE_WS_ARGO=0",
+            "ENABLE_SNELL_V6=0", f"ENABLE_WS_TLS={int(ws_only)}", "ENABLE_WS_ARGO=0",
             'WS_SERVER=""', 'ARGO_SERVER=""',
             f'DETECT4="{detect4}"', f'DETECT6="{detect6}"',
             f'ROUTE4="{route4}"', f'ROUTE6="{route6}"',
@@ -125,6 +128,18 @@ with tempfile.TemporaryDirectory(prefix="jiedian-node-family-validation-") as td
     assert run_resolve("ipv6", v4=ipv4, route4=ipv4).returncode != 0
     assert run_resolve("ipv4", v4="proxy.example.test", route4=ipv4, naive_only=True).returncode != 0
     assert run_resolve("dual", v4="proxy.example.test", v6=ipv6, route4=ipv4, route6=ipv6, naive_only=True).returncode == 0
+    for ws_only in (False, True):
+        strict_dual = run_resolve("dual", detect4=ipv4, detect6=ipv6,
+                                  route4=ipv4, route6=ipv6, strict=True,
+                                  ws_only=ws_only)
+        assert strict_dual.returncode == 0, strict_dual.stderr
+        assert strict_dual.stdout.strip() == f"dual {ipv4} {ipv6}"
+        strict_missing = run_resolve("dual", detect6=ipv6, route6=ipv6,
+                                     strict=True, ws_only=ws_only)
+        assert strict_missing.returncode != 0 and "补齐 IPv4" in strict_missing.stderr
+        strict_missing = run_resolve("dual", detect4=ipv4, route4=ipv4,
+                                     strict=True, ws_only=ws_only)
+        assert strict_missing.returncode != 0 and "补齐 IPv6" in strict_missing.stderr
 print("PASS: true dual stack, IPv6-only fallback, IPv4-only fallback, and public NAT mappings")
 
 if shutil.which("jq"):
@@ -261,7 +276,7 @@ native_route_source() {
     case "$1" in 4) printf '%s' "$ROUTE4";; 6) printf '%s' "$ROUTE6";; esac
 }
 detect_origin_ip() { [ "$1" != 4 ] || printf '%s' "$DETECT4"; }
-valid_ipv4_address() { [ "$1" = 80.80.80.10 ]; }
+valid_ipv4_address() { case "$1" in 80.80.80.10|81.81.81.10) return 0;; *) return 1;; esac; }
 valid_ipv6_address() { [ "$1" = 2a01:4f9::10 ]; }
 ipv6_kernel_enabled() { return 0; }
 first_public_subscription_ip() { return 0; }
@@ -270,6 +285,13 @@ build_config() {
     printf '%s|%s|%s|%s\n' "$NODE_IP_MODE" "$ORIGIN_ADDR" "$ORIGIN_IPV6" "$WS_USE_ORIGINS"
 }
 show_nodes() { printf 'exported\n'; }
+curl() {
+    case "$*" in
+        "-4 --noproxy * -fsS --connect-timeout 3 --max-time 5 https://api.ipify.org")
+            [ -n "${EGRESS4:-}" ] && printf '%s\n' "$EGRESS4" ;;
+        *) return 1 ;;
+    esac
+}
 ask_value() { IFS= read -r REPLY || REPLY=$2; }
 
 ROUTE4=80.80.80.10 ROUTE6=2a01:4f9::10 DETECT4=80.80.80.10
@@ -279,6 +301,10 @@ ROUTE4=80.80.80.10 ROUTE6=2a01:4f9::10 DETECT4=80.80.80.10
 printf '3\n' | change_node_ip_mode | grep -q 'dual|80.80.80.10|2a01:4f9::10|1'
 ROUTE4=10.0.0.20 DETECT4=
 [ "$(change_node_ip_mode dual 80.80.80.10 -)" = "$(printf 'dual|80.80.80.10|2a01:4f9::10|1\nexported')" ]
+[ "$(EGRESS4=81.81.81.10 change_node_ip_mode dual auto </dev/null)" = "$(printf 'dual|81.81.81.10|2a01:4f9::10|1\nexported')" ]
+[ "$(EGRESS4=81.81.81.10 change_node_ip_mode dual 80.80.80.10 </dev/null)" = "$(printf 'dual|80.80.80.10|2a01:4f9::10|1\nexported')" ]
+[ "$(ROUTE4=80.80.80.10 change_node_ip_mode dual </dev/null)" = "$(printf 'dual|80.80.80.10|2a01:4f9::10|1\nexported')" ]
+if EGRESS4=private change_node_ip_mode dual </dev/null; then exit 1; fi
 if change_node_ip_mode dual </dev/null; then exit 1; fi
 if change_node_ip_mode dual not-an-address </dev/null; then exit 1; fi
 if FAIL_BUILD=1 change_node_ip_mode dual 80.80.80.10 -; then exit 1; fi
@@ -288,7 +314,7 @@ if change_node_ip_mode dual 80.80.80.10 -; then exit 1; fi
 result = subprocess.run(["sh", "-s"], input=switcher + "\n" + switch_test,
                         encoding="utf-8", capture_output=True)
 assert result.returncode == 0, (result.stdout, result.stderr)
-print("PASS: CLI family switching, NAT mapping, missing ingress, and build failure")
+print("PASS: CLI family switching, automatic IPv4, manual NAT mapping, missing ingress, and build failure")
 
 import runpy
 

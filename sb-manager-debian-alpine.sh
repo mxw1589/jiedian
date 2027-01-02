@@ -5732,10 +5732,17 @@ resolve_install_addresses() {
     fi
     case "$NODE_IP_MODE" in
         dual)
-            # "dual" is the web UI's automatic mode: keep dual-stack only when
-            # both address families have a native route and a usable ingress
-            # endpoint. NAT64 is reported separately and never counts as IPv4.
-            if [ -n "$usable_v4" ] && [ -n "$usable_v6" ]; then
+            if [ "${WEB_REQUIRE_DUAL_STACK:-0}" = 1 ]; then
+                [ "$NEED_ORIGIN" = 1 ] || [ "$ENABLE_WS_TLS" = 1 ] ||
+                    err 'IPv4 + IPv6 需要至少一个直连协议。仅使用 Argo 时，请选自动检测。'
+                ORIGIN_ADDR=$(node_ip_origin 4 "$ORIGIN_ADDR" </dev/null) ||
+                    err 'IPv4 + IPv6 未应用：请补齐 IPv4 公网入口和原生 IPv4 路由。'
+                ORIGIN_IPV6=$(node_ip_origin 6 "$ORIGIN_IPV6" </dev/null) ||
+                    err 'IPv4 + IPv6 未应用：请补齐 IPv6 公网入口和原生 IPv6 路由。'
+                if [ "$ENABLE_WS_TLS" = 1 ]; then WS_USE_ORIGINS=1; fi
+                msg 'IPv4 / IPv6 双栈条件满足，将生成两种地址族的直连节点。'
+            # Without an explicit dual-stack request, the legacy mode is automatic.
+            elif [ -n "$usable_v4" ] && [ -n "$usable_v6" ]; then
                 NODE_IP_MODE=dual
                 msg 'IPv4 / IPv6 双栈条件满足：将生成双族客户端入口，服务端使用双栈监听，出站保留两种原生地址族。'
             elif [ -n "$usable_v6" ]; then
@@ -5912,6 +5919,10 @@ install_from_config() {
     fi
     install_progress 35 '安装系统依赖并检查 sing-box 内核'
     install_dependencies_and_core
+    if [ "${WEB_REQUIRE_DUAL_STACK:-0}" = 1 ] && ! command -v python3 >/dev/null 2>&1; then
+        if [ "$OS_FAMILY" = alpine ]; then apk add --no-cache python3 || err '无法安装 Python 3。'
+        else debian_install_packages --no-install-recommends python3 || err '无法安装 Python 3。'; fi
+    fi
     install_progress 50 '检测 IPv4 / IPv6 网络并分配端口'
     resolve_install_addresses
     PREVIOUS_ANYTLS_PORT=${PREVIOUS_ANYTLS_PORT:-}; PREVIOUS_WS_PORT=${PREVIOUS_WS_PORT:-}
@@ -6323,6 +6334,8 @@ install_web_config() {
         (.ports.tsubasa == null or (.ports.tsubasa | text))
        else true end) and
       (if .schema == 13 then (.protocols.tsubasa | type == "boolean") and (.tsubasa_host == null or (.tsubasa_host | text)) and (.tsubasa_network == null or (.tsubasa_network | text)) and (.tsubasa_license_accepted == null or (.tsubasa_license_accepted | type == "boolean")) else true end) and
+      (.require_dual_stack == null or .require_dual_stack == false or
+        (.schema == 13 and .node_ip_mode == "dual" and .require_dual_stack == true)) and
       (.argo_mode == null or .argo_mode == "fixed" or (.schema >= 11 and .argo_mode == "quick")) and
       ([.origin_ipv4,.origin_ipv6,.ws_server,.argo_server,.ws_mode,.argo_host,.argo_tunnel_name,.argo_token,.tls_domain,.ws_host,.reality_sni,.node_label,.node_prefix,.snell_v6_mode,.tuic_congestion_control,.node_ip_mode,.cert_mode,.cf_zone_name,.cf_token,.cf_email,.cf_zone_id,.manual_cert_path,.manual_key_path]
         | all(. == null or text)) and
@@ -6408,6 +6421,7 @@ install_web_config() {
     ARGO_TOKEN=$(web_string argo_token)
     ORIGIN_ADDR=$(web_string origin_ipv4); ORIGIN_IPV6=$(web_string origin_ipv6)
     NODE_IP_MODE=$(jq -r '.node_ip_mode // "dual"' "$web_cfg")
+    WEB_REQUIRE_DUAL_STACK=$(jq -r 'if .require_dual_stack == true then 1 else 0 end' "$web_cfg")
     case "$NODE_IP_MODE" in dual|ipv4|ipv6) ;; *) err '节点 IP 类型无效。' ;; esac
     WS_SERVER=$(web_ws_setting ws_server "${web_previous_ws_server:-}")
     TLS_DOMAIN=$(web_string tls_domain); WS_HOST=$(web_ws_setting ws_host "${web_previous_ws_host:-}")
@@ -7156,8 +7170,25 @@ node_ip_origin() {
         warn "缺少原生 IPv$family 路由，请检查 VPS 网络配置与服务商支持。" >&2
         return 1
     fi
+    if [ "$current_address" = auto ]; then current_address=""; fi
     if [ -z "$current_address" ]; then
         current_address=$(detect_origin_ip "$family" "$route_source")
+    fi
+    if [ -z "$current_address" ] && [ "$family" = 4 ] && [ "${3:-}" = allow-egress ]; then
+        if valid_ipv4_address "$route_source" && first_public_subscription_ip "$route_source" >/dev/null; then
+            current_address=$route_source
+            msg "检测到本机 IPv4 路由源地址：$current_address" >&2
+        else
+            for ipv4_lookup_url in https://api.ipify.org https://ipv4.icanhazip.com; do
+                ipv4_candidate=$(curl -4 --noproxy '*' -fsS --connect-timeout 3 --max-time 5 \
+                    "$ipv4_lookup_url" 2>/dev/null) || continue
+                if valid_ipv4_address "$ipv4_candidate" && first_public_subscription_ip "$ipv4_candidate" >/dev/null; then
+                    current_address=$ipv4_candidate
+                    warn "自动检测到 IPv4 公网出口：$current_address。若使用 NAT，请确认该地址及节点端口可用于公网入站。"
+                    break
+                fi
+            done
+        fi
     fi
     if [ -z "$current_address" ] && [ -t 0 ]; then
         ask_value "请输入 IPv$family 公网入口（NAT 填公网映射地址）" '' >&2
@@ -7179,7 +7210,7 @@ node_ip_origin() {
 
 change_node_ip_mode() (
     if [ "$#" -gt 3 ]; then
-        err '用法：sb-manager nodes ip [ipv4|ipv6|dual [IPv4地址或- [IPv6地址或-]]]'
+        err '用法：sb-manager nodes ip [ipv4|ipv6|dual [IPv4地址、auto 或- [IPv6地址、auto 或-]]]'
     fi
     load_state
     derive_runtime_needs
@@ -7198,7 +7229,7 @@ change_node_ip_mode() (
     fi
     case "$requested_mode" in
         ipv4|ipv6|dual) ;;
-        *) err '用法：sb-manager nodes ip [ipv4|ipv6|dual [IPv4地址或- [IPv6地址或-]]]' ;;
+        *) err '用法：sb-manager nodes ip [ipv4|ipv6|dual [IPv4地址、auto 或- [IPv6地址、auto 或-]]]' ;;
     esac
     [ "$NEED_ORIGIN" = 1 ] || [ "$ENABLE_WS_TLS" = 1 ] || {
         warn '当前没有可按源站 IP 生成节点的直连协议。'
@@ -7212,7 +7243,7 @@ change_node_ip_mode() (
     [ "$requested_ipv6" != - ] || requested_ipv6=$ORIGIN_IPV6
     NODE_IP_MODE=$requested_mode
     if node_mode_allows_ipv4; then
-        ORIGIN_ADDR=$(node_ip_origin 4 "$requested_ipv4") || return 1
+        ORIGIN_ADDR=$(node_ip_origin 4 "$requested_ipv4" allow-egress) || return 1
     fi
     if node_mode_allows_ipv6; then
         ORIGIN_IPV6=$(node_ip_origin 6 "$requested_ipv6") || return 1
