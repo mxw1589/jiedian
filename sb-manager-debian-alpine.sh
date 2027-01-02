@@ -85,7 +85,7 @@ STATE_FILE="$APP_DIR/manager.json"
 SUBSCRIPTION_BIN=/usr/local/sbin/sb-subscription
 SUBSCRIPTION_SERVICE=sb-manager-subscription
 SUBSCRIPTION_RENEWAL=/etc/cron.d/sb-manager-subscription
-SUBSCRIPTION_SHA256='f57bf2fae4c84213f8820d547506b18a145b1e241c83acaed860aa5dd80cbf3e'
+SUBSCRIPTION_SHA256='ce5bf4df46199a29f66a367e78f41da788edd77b033a89fb2b7f5824d1f74fad'
 WARP_STATE_FILE="$APP_DIR/warp-routing.json"
 WARP_OUTBOUND_STATE_FILE="$APP_DIR/warp-outbound.json"
 WARP_PROXY_PORT=40000
@@ -105,6 +105,7 @@ CF_ZONE_ID_FILE="$APP_DIR/cloudflare-zone-id"
 CF_ZONE_NAME=""
 NODE_PREFIX=""
 NODE_IP_MODE=dual
+WS_USE_ORIGINS=0
 ENABLE_TROJAN=0
 TROJAN_PORT=""
 TROJAN_PASSWORD=""
@@ -3526,12 +3527,13 @@ save_state() {
       --arg cf_zone_name "$CF_ZONE_NAME" \
       --arg node_prefix "$NODE_PREFIX" \
       --arg node_ip_mode "$NODE_IP_MODE" \
+      --arg ws_use_origins "${WS_USE_ORIGINS:-0}" \
       --arg enable_anytls "$ENABLE_ANYTLS" \
       --arg enable_ws_tls "$ENABLE_WS_TLS" \
       --arg enable_vless_reality "$ENABLE_VLESS_REALITY" \
       --arg enable_naive "$ENABLE_NAIVE" \
       --arg enable_anytls_reality "$ENABLE_ANYTLS_REALITY" \
-      "$PORT_HISTORY_FILTER"'{enabled_trojan:($enable_trojan=="1"),trojan_port:(if $enable_trojan!="1" then null else ($trojan_port|tonumber) end),trojan_password:$trojan_password,origin_addr:$origin_addr,origin_ipv6:$origin_ipv6,preferred_ip:$preferred_ip,preferred_ipv6:$preferred_ipv6,ws_server:$ws_server,enabled_ws_argo:($enable_ws_argo=="1"),enabled_ss2022:($enable_ss2022=="1"),ss2022_port:(if $enable_ss2022=="1" then ($ss2022_port|tonumber) else null end),ss2022_password:$ss2022_password,enabled_snell_v6:($enable_snell_v6=="1"),snell_v6_port:(if $enable_snell_v6=="1" then ($snell_v6_port|tonumber) else null end),snell_v6_psk:$snell_v6_psk,snell_v6_mode:$snell_v6_mode,enabled_tuic:($enable_tuic=="1"),tuic_port:(if $enable_tuic=="1" then ($tuic_port|tonumber) else null end),tuic_uuid:$tuic_uuid,tuic_password:$tuic_password,tuic_congestion_control:$tuic_congestion_control,argo_port:(if $enable_ws_argo=="1" then ($argo_port|tonumber) else null end),argo_mode:$argo_mode,argo_server:$argo_server,argo_uuid:$argo_uuid,argo_path:$argo_path,argo_host:$argo_host,argo_tunnel_name:$argo_tunnel_name,tls_domain:$tls_domain,ws_host:$ws_host,reality_sni:$reality_sni,enabled_anytls:($enable_anytls=="1"),enabled_ws_tls:($enable_ws_tls=="1"),enabled_vless_reality:($enable_vless_reality=="1"),enabled_naive:($enable_naive=="1"),enabled_anytls_reality:($enable_anytls_reality=="1"),anytls_port:(if $enable_anytls=="1" then ($anytls_port|tonumber) else null end),ws_port:(if $enable_ws_tls=="1" then ($ws_port|tonumber) else null end),reality_port:(if $enable_vless_reality=="1" then ($reality_port|tonumber) else null end),naive_port:(if $enable_naive=="1" then ($naive_port|tonumber) else null end),anyreality_port:(if $enable_anytls_reality=="1" then ($anyreality_port|tonumber) else null end),naive_username:$naive_username,naive_password:$naive_password,anyreality_password:$anyreality_password,anyreality_private:$anyreality_private,anyreality_public:$anyreality_public,anyreality_sid:$anyreality_sid,anytls_password:$anytls_password,ws_uuid:$ws_uuid,reality_uuid:$reality_uuid,reality_private:$reality_private,reality_public:$reality_public,reality_sid:$reality_sid,ws_path:$ws_path,cert_file:$cert_file,key_file:$key_file,cert_mode:$cert_mode,cf_zone_name:$cf_zone_name,node_prefix:$node_prefix,node_ip_mode:$node_ip_mode} | .port_history = ($saved_ports + active_ports)' > "$tmp"; then
+      "$PORT_HISTORY_FILTER"'{enabled_trojan:($enable_trojan=="1"),trojan_port:(if $enable_trojan!="1" then null else ($trojan_port|tonumber) end),trojan_password:$trojan_password,origin_addr:$origin_addr,origin_ipv6:$origin_ipv6,preferred_ip:$preferred_ip,preferred_ipv6:$preferred_ipv6,ws_server:$ws_server,enabled_ws_argo:($enable_ws_argo=="1"),enabled_ss2022:($enable_ss2022=="1"),ss2022_port:(if $enable_ss2022=="1" then ($ss2022_port|tonumber) else null end),ss2022_password:$ss2022_password,enabled_snell_v6:($enable_snell_v6=="1"),snell_v6_port:(if $enable_snell_v6=="1" then ($snell_v6_port|tonumber) else null end),snell_v6_psk:$snell_v6_psk,snell_v6_mode:$snell_v6_mode,enabled_tuic:($enable_tuic=="1"),tuic_port:(if $enable_tuic=="1" then ($tuic_port|tonumber) else null end),tuic_uuid:$tuic_uuid,tuic_password:$tuic_password,tuic_congestion_control:$tuic_congestion_control,argo_port:(if $enable_ws_argo=="1" then ($argo_port|tonumber) else null end),argo_mode:$argo_mode,argo_server:$argo_server,argo_uuid:$argo_uuid,argo_path:$argo_path,argo_host:$argo_host,argo_tunnel_name:$argo_tunnel_name,tls_domain:$tls_domain,ws_host:$ws_host,reality_sni:$reality_sni,enabled_anytls:($enable_anytls=="1"),enabled_ws_tls:($enable_ws_tls=="1"),enabled_vless_reality:($enable_vless_reality=="1"),enabled_naive:($enable_naive=="1"),enabled_anytls_reality:($enable_anytls_reality=="1"),anytls_port:(if $enable_anytls=="1" then ($anytls_port|tonumber) else null end),ws_port:(if $enable_ws_tls=="1" then ($ws_port|tonumber) else null end),reality_port:(if $enable_vless_reality=="1" then ($reality_port|tonumber) else null end),naive_port:(if $enable_naive=="1" then ($naive_port|tonumber) else null end),anyreality_port:(if $enable_anytls_reality=="1" then ($anyreality_port|tonumber) else null end),naive_username:$naive_username,naive_password:$naive_password,anyreality_password:$anyreality_password,anyreality_private:$anyreality_private,anyreality_public:$anyreality_public,anyreality_sid:$anyreality_sid,anytls_password:$anytls_password,ws_uuid:$ws_uuid,reality_uuid:$reality_uuid,reality_private:$reality_private,reality_public:$reality_public,reality_sid:$reality_sid,ws_path:$ws_path,cert_file:$cert_file,key_file:$key_file,cert_mode:$cert_mode,cf_zone_name:$cf_zone_name,node_prefix:$node_prefix,node_ip_mode:$node_ip_mode,ws_use_origins:($ws_use_origins=="1")} | .port_history = ($saved_ports + active_ports)' > "$tmp"; then
         rm -f "$tmp"
         warn '无法生成 manager.json；原有管理状态未更改。'
         return 1
@@ -3613,6 +3615,7 @@ load_state() {
     CF_ZONE_NAME=$(jq -r '.cf_zone_name // ""' "$STATE_FILE")
     NODE_PREFIX=$(jq -r '.node_prefix // .node_label // ""' "$STATE_FILE")
     NODE_IP_MODE=$(jq -r '.node_ip_mode // "dual"' "$STATE_FILE")
+    WS_USE_ORIGINS=$(jq -r 'if .ws_use_origins == true then 1 else 0 end' "$STATE_FILE")
     case "$NODE_IP_MODE" in dual|ipv4|ipv6) ;; *) NODE_IP_MODE=dual ;; esac
     if [ "$ENABLE_WS_TLS" = 1 ] && jq -e 'has("enabled_ws_argo") | not' "$STATE_FILE" >/dev/null &&
         [ "$(jq -r '.ws_mode // "direct"' "$STATE_FILE")" = argo ]; then
@@ -4187,7 +4190,16 @@ node_address_allowed() {
 
 ws_direct_node_addresses() {
     ws_endpoint=${WS_SERVER:-${TLS_DOMAIN:-}}
-    [ -z "$ws_endpoint" ] || printf '%s\n' "$ws_endpoint"
+    if [ "${WS_USE_ORIGINS:-0}" = 1 ]; then
+        # A preferred endpoint remains available alongside explicit origin nodes.
+        {
+            if node_mode_allows_ipv4; then printf '%s\n' "$ORIGIN_ADDR"; fi
+            if node_mode_allows_ipv6; then printf '%s\n' "$ORIGIN_IPV6"; fi
+            if node_address_allowed "$ws_endpoint"; then printf '%s\n' "$ws_endpoint"; fi
+        } | awk 'NF && !seen[$0]++'
+    else
+        [ -z "$ws_endpoint" ] || printf '%s\n' "$ws_endpoint"
+    fi
 }
 
 first_public_subscription_ip() {
@@ -5728,10 +5740,10 @@ resolve_install_addresses() {
                 msg 'IPv4 / IPv6 双栈条件满足：将生成双族客户端入口，服务端使用双栈监听，出站保留两种原生地址族。'
             elif [ -n "$usable_v6" ]; then
                 NODE_IP_MODE=ipv6
-                warn '自动选择仅 IPv6 节点；可用的 IPv4 系统路由仍可用于 sing-box 出站。'
+                warn '缺少可用的 IPv4 原生路由或公网入口，自动选择仅 IPv6。补齐后可运行 sb-manager nodes ip dual 添加 IPv4 节点。'
             elif [ -n "$usable_v4" ]; then
                 NODE_IP_MODE=ipv4
-                warn '仅检测到可用的 IPv4 原生入口与出站路由，自动降级为 IPv4-only。'
+                warn '缺少可用的 IPv6 原生路由或公网入口，自动选择仅 IPv4。补齐后可运行 sb-manager nodes ip dual 添加 IPv6 节点。'
             else
                 err '未检测到可用的 IPv4 或 IPv6 网络；直连协议需要至少一种可用的公网入口与对应原生出站路由。'
             fi
@@ -7135,6 +7147,81 @@ change_ports() {
     if [ "$ENABLE_WS_ARGO" = 1 ] && [ "$ARGO_PORT" != "$old_argo" ]; then argo_connection_info; fi
     msg '请同步修改其他已安装直连协议的云安全组、系统防火墙和 NAT 映射。'
 }
+
+node_ip_origin() {
+    family=$1
+    current_address=$2
+    route_source=$(native_route_source "$family")
+    if [ -z "$route_source" ]; then
+        warn "缺少原生 IPv$family 路由，请检查 VPS 网络配置与服务商支持。" >&2
+        return 1
+    fi
+    if [ -z "$current_address" ]; then
+        current_address=$(detect_origin_ip "$family" "$route_source")
+    fi
+    if [ -z "$current_address" ] && [ -t 0 ]; then
+        ask_value "请输入 IPv$family 公网入口（NAT 填公网映射地址）" '' >&2
+        current_address=$(trim_value "$REPLY")
+    fi
+    case "$family" in
+        4) valid_ipv4_address "$current_address" ;;
+        6) ipv6_kernel_enabled && valid_ipv6_address "$current_address" ;;
+    esac || {
+        warn "缺少有效的 IPv$family 公网入口。可在命令中指定地址，NAT VPS 请使用服务商分配的映射地址。" >&2
+        return 1
+    }
+    first_public_subscription_ip "$current_address" >/dev/null || {
+        warn "IPv$family 入口必须是公网数值地址。" >&2
+        return 1
+    }
+    printf '%s\n' "$current_address"
+}
+
+change_node_ip_mode() (
+    if [ "$#" -gt 3 ]; then
+        err '用法：sb-manager nodes ip [ipv4|ipv6|dual [IPv4地址或- [IPv6地址或-]]]'
+    fi
+    load_state
+    derive_runtime_needs
+    requested_mode=${1:-}
+    if [ "$#" -eq 0 ]; then
+        printf '\n当前节点 IP 类型：%s\n' "$(node_ip_mode_label)"
+        printf '1. 仅 IPv4\n2. 仅 IPv6\n3. IPv4 + IPv6（补齐缺少的地址族）\n0. 返回\n'
+        ask_value '请选择' 0
+        case "$REPLY" in
+            1) requested_mode=ipv4 ;;
+            2) requested_mode=ipv6 ;;
+            3) requested_mode=dual ;;
+            0) return 0 ;;
+            *) err '无效选项。' ;;
+        esac
+    fi
+    case "$requested_mode" in
+        ipv4|ipv6|dual) ;;
+        *) err '用法：sb-manager nodes ip [ipv4|ipv6|dual [IPv4地址或- [IPv6地址或-]]]' ;;
+    esac
+    [ "$NEED_ORIGIN" = 1 ] || [ "$ENABLE_WS_TLS" = 1 ] || {
+        warn '当前没有可按源站 IP 生成节点的直连协议。'
+        return 1
+    }
+    stored_ipv4=$ORIGIN_ADDR
+    if ! valid_ipv4_address "$stored_ipv4"; then stored_ipv4=""; fi
+    requested_ipv4=${2:-$stored_ipv4}
+    requested_ipv6=${3:-$ORIGIN_IPV6}
+    [ "$requested_ipv4" != - ] || requested_ipv4=$stored_ipv4
+    [ "$requested_ipv6" != - ] || requested_ipv6=$ORIGIN_IPV6
+    NODE_IP_MODE=$requested_mode
+    if node_mode_allows_ipv4; then
+        ORIGIN_ADDR=$(node_ip_origin 4 "$requested_ipv4") || return 1
+    fi
+    if node_mode_allows_ipv6; then
+        ORIGIN_IPV6=$(node_ip_origin 6 "$requested_ipv6") || return 1
+    fi
+    if [ "$ENABLE_WS_TLS" = 1 ]; then WS_USE_ORIGINS=1; fi
+    build_config || return 1
+    msg "节点 IP 类型已更新：$(node_ip_mode_label)"
+    show_nodes with-subscriptions
+)
 
 change_origin_addresses() {
     [ "$NEED_ORIGIN" = 1 ] || [ "$ENABLE_WS_TLS" = 1 ] || { warn '当前已安装协议不需要源站地址。'; return 0; }
@@ -10054,6 +10141,7 @@ menu() {
         printf '30. 退出\n'
         printf '31. 中转 / 落地部署中心（公网 IP / NAT 通用）\n'
         printf '32. Tsubasa VPN / Yamabiko 设备管理\n'
+        printf '33. 添加或切换 IPv4 / IPv6 节点（当前：%s）\n' "$(node_ip_mode_label)"
         printf '请选择：'
         IFS= read -r choice || choice=30
         case "$choice" in
@@ -10105,6 +10193,7 @@ menu() {
             30|0) exit 0 ;;
             31) network_tools_menu ;;
             32) tsubasa_menu ;;
+            33) change_node_ip_mode || true ;;
             *) warn '无效选项。' ;;
         esac
     done
@@ -11221,12 +11310,17 @@ sb-manager install-web-config /path/to/config.json'
                 copy_tuic_nodes
                 return $?
                 ;;
+            ip)
+                shift 2
+                change_node_ip_mode "$@"
+                return $?
+                ;;
             add|create|wizard) shift 2; set -- add-nodes "$@" ;;
             remove) shift 2; set -- remove-nodes "$@" ;;
             regenerate) shift 2; set -- regenerate-nodes "$@" ;;
             refresh) [ "$#" -eq 2 ] || err '用法：sb-manager nodes refresh'; set -- refresh-argo-nodes ;;
             check) [ "$#" -eq 2 ] || err '用法：sb-manager nodes check'; set -- check-installed-nodes ;;
-            *) err '用法：sb-manager nodes [copy|naive-copy|tuic-copy|add|wizard|remove|regenerate|refresh|check]' ;;
+            *) err '用法：sb-manager nodes [copy|naive-copy|tuic-copy|ip|add|wizard|remove|regenerate|refresh|check]' ;;
         esac
     fi
     if [ "${1:-}" = ws-check ] || [ "${1:-}" = ws-diagnose ]; then

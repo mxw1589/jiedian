@@ -37,7 +37,7 @@ choice_numbers = [
     for number in row.split('|')
     if number != '0'
 ]
-assert visible_numbers == choice_numbers == list(range(1, 33))
+assert visible_numbers == choice_numbers == list(range(1, 34))
 manifest = json.loads((root / "release.json").read_text(encoding="utf-8"))
 manager_sha = hashlib.sha256((root / "sb-manager-debian-alpine.sh").read_bytes()).hexdigest()
 assert manifest["version"] == version

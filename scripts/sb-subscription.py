@@ -193,8 +193,13 @@ def installed_nodes(state):
         host = state.get("argo_host")
         add_ws("vless+ws+tls-argo", preferred or host, 443, state.get("ws_uuid"), state.get("ws_path"), host, host)
     elif state.get("enabled_ws_tls", True):
-        add_ws("vless+ws+tls", preferred or tls_domain, state.get("ws_port"),
-               state.get("ws_uuid"), state.get("ws_path"), tls_domain, state.get("ws_host") or tls_domain)
+        edge = preferred or tls_domain
+        endpoints = [edge]
+        if state.get("ws_use_origins") is True:
+            endpoints = [*origins, edge] if allowed_host(edge, ip_mode) else origins
+        for host in dict.fromkeys(endpoints):
+            add_ws("vless+ws+tls", host, state.get("ws_port"),
+                   state.get("ws_uuid"), state.get("ws_path"), tls_domain, state.get("ws_host") or tls_domain)
     if state.get("enabled_ws_argo"):
         if state.get("argo_mode") == "quick":
             host = server = quick_hostname(state.get("argo_port"))

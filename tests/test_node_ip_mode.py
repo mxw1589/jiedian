@@ -241,3 +241,76 @@ if shutil.which("jq"):
     print("PASS: AnyTLS + Reality client JSON follows selected family")
 else:
     print("SKIP: jq unavailable; client JSON profile tests skipped")
+
+
+# Test explicit switching without touching the host network or services.
+switcher = "\n".join(extract(name) for name in (
+    "node_ip_origin", "node_ip_mode_label", "node_mode_allows_ipv4",
+    "node_mode_allows_ipv6",
+))
+start = SOURCE.index("change_node_ip_mode() (")
+switcher += "\n" + SOURCE[start:SOURCE.index("\n)\n", start) + 2]
+switch_test = r"""
+set -eu
+load_state() { NODE_IP_MODE=ipv6; ORIGIN_ADDR=; ORIGIN_IPV6=2a01:4f9::10; ENABLE_WS_TLS=1; }
+derive_runtime_needs() { NEED_ORIGIN=1; }
+warn() { printf '%s\n' "$*" >&2; }
+msg() { :; }
+err() { warn "$*"; exit 1; }
+native_route_source() {
+    case "$1" in 4) printf '%s' "$ROUTE4";; 6) printf '%s' "$ROUTE6";; esac
+}
+detect_origin_ip() { [ "$1" != 4 ] || printf '%s' "$DETECT4"; }
+valid_ipv4_address() { [ "$1" = 80.80.80.10 ]; }
+valid_ipv6_address() { [ "$1" = 2a01:4f9::10 ]; }
+ipv6_kernel_enabled() { return 0; }
+first_public_subscription_ip() { return 0; }
+build_config() {
+    [ "${FAIL_BUILD:-0}" = 0 ] || return 1
+    printf '%s|%s|%s|%s\n' "$NODE_IP_MODE" "$ORIGIN_ADDR" "$ORIGIN_IPV6" "$WS_USE_ORIGINS"
+}
+show_nodes() { printf 'exported\n'; }
+ask_value() { IFS= read -r REPLY || REPLY=$2; }
+
+ROUTE4=80.80.80.10 ROUTE6=2a01:4f9::10 DETECT4=80.80.80.10
+[ "$(change_node_ip_mode dual)" = "$(printf 'dual|80.80.80.10|2a01:4f9::10|1\nexported')" ]
+[ "$(change_node_ip_mode ipv4)" = "$(printf 'ipv4|80.80.80.10|2a01:4f9::10|1\nexported')" ]
+[ "$(change_node_ip_mode ipv6)" = "$(printf 'ipv6||2a01:4f9::10|1\nexported')" ]
+printf '3\n' | change_node_ip_mode | grep -q 'dual|80.80.80.10|2a01:4f9::10|1'
+ROUTE4=10.0.0.20 DETECT4=
+[ "$(change_node_ip_mode dual 80.80.80.10 -)" = "$(printf 'dual|80.80.80.10|2a01:4f9::10|1\nexported')" ]
+if change_node_ip_mode dual </dev/null; then exit 1; fi
+if change_node_ip_mode dual not-an-address </dev/null; then exit 1; fi
+if FAIL_BUILD=1 change_node_ip_mode dual 80.80.80.10 -; then exit 1; fi
+ROUTE4=
+if change_node_ip_mode dual 80.80.80.10 -; then exit 1; fi
+"""
+result = subprocess.run(["sh", "-s"], input=switcher + "\n" + switch_test,
+                        encoding="utf-8", capture_output=True)
+assert result.returncode == 0, (result.stdout, result.stderr)
+print("PASS: CLI family switching, NAT mapping, missing ingress, and build failure")
+
+import runpy
+
+installed_nodes = runpy.run_path(str(ROOT / "scripts/sb-subscription.py"))["installed_nodes"]
+state = {
+    "enabled_ws_tls": True,
+    "ws_use_origins": True,
+    "ws_server": "2a01:4f9::10",
+    "origin_addr": "80.80.80.10",
+    "origin_ipv6": "2a01:4f9::10",
+    "tls_domain": "ws.example.test",
+    "ws_port": 12345,
+    "ws_uuid": "30dd5957-678f-424a-9c12-e1ff202d4512",
+    "ws_path": "/ws",
+}
+for mode, expected in (
+    ("dual", ["80.80.80.10", "2a01:4f9::10"]),
+    ("ipv4", ["80.80.80.10"]),
+    ("ipv6", ["2a01:4f9::10"]),
+):
+    state["node_ip_mode"] = mode
+    assert [node["server"] for node in installed_nodes(state)] == expected
+state["ws_use_origins"] = False
+assert [node["server"] for node in installed_nodes(state)] == ["2a01:4f9::10"]
+print("PASS: direct WS subscription exports selected origin families without duplicates")

@@ -92,3 +92,17 @@ Tsubasa 与 Yamabiko 使用 PolyForm Noncommercial 1.0.0。个人非商业用途
 - `docs/RELEASE_1.5.51.md`
 - `docs/TEST_REPORT_1.5.51.md`
 - `docs/MULTI_RELAY_LANDING_CN.md`
+
+### 快捷切换节点 IP 类型
+
+在 VPS 上运行 `sb-manager`，选择 **33**，或者直接运行以下命令。
+
+```sh
+sb-manager nodes ip
+sb-manager nodes ip ipv4
+sb-manager nodes ip ipv6
+sb-manager nodes ip dual
+sb-manager nodes ip dual 你的公网IPv4 你的公网IPv6
+```
+
+只指定 IPv6 时，IPv4 参数位置填写 `-` 以沿用现有地址或自动检测。选择双栈时，两族都需要原生路由和公网入口。NAT VPS 需填写服务商提供的入站映射地址并配置端口转发。切换会重新应用监听配置并重启 sing-box，沿用现有协议、端口和凭据。直连 WS 会同时导出所选地址族的公网入口和匹配的优选入口。成功后刷新客户端订阅。
